@@ -144,6 +144,9 @@ for (const name of readdirSync(stage)) {
   } else if (dirOnly && name === 'win-unpacked') {
     // 免安装目录留在临时目录里跑，不往仓库拷：仓库内的 asar 会被编辑器占住。
     console.log(`\n[pack] 免安装目录（临时，可直接跑里面的 Toolset.exe）：\n  ${from}`)
+    // --dir 不写 app-update.yml，这一份跑起来查不到更新源，属正常。
+    console.log('[pack] 注意：--dir 不生成 app-update.yml，免安装目录里验证不到自动更新，')
+    console.log('[pack]       更新要装 NSIS 包或跑完整 npm run pack:win 才能验证。')
   }
 }
 
