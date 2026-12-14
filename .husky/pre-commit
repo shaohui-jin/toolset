@@ -1,0 +1,11 @@
+# 提交前只做「快速能拦住」的检查：格式 + lint。
+# 类型检查和构建放在 npm run verify / CI，避免每次提交都等几十秒。
+npx prettier --check . || {
+  echo "格式不通过。先运行 npm run format 再提交。"
+  exit 1
+}
+
+npx eslint . || {
+  echo "lint 不通过。先运行 npm run lint:fix 看能否自动修。"
+  exit 1
+}

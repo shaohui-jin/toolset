@@ -1,0 +1,143 @@
+# 桌面安装包发布：打 Windows NSIS 包并挂到 GitHub Release。
+#
+# 判据与 git-cockpit 一致：tag 在发布成功之后才推，代表「已发布」而非「试过了」。
+# 任何一步失败都不会留下 tag，重跑即重试，不浪费版本号。
+#
+# 自动更新依赖这里产出的 latest.yml + Setup exe + blockmap：
+# 应用启动时读 latest.yml 比对版本，用户点按钮才下载。
+#
+# 发版流程：改 package.json 的 version -> push 到 main -> 本流水自动打包并建 Release。
+name: Release desktop
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
+
+concurrency:
+  group: release-desktop-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    name: 是否该发这一版
+    runs-on: ubuntu-latest
+    outputs:
+      should_release: ${{ steps.gate.outputs.should_release }}
+      version: ${{ steps.gate.outputs.version }}
+      tag: ${{ steps.gate.outputs.tag }}
+      sha: ${{ steps.gate.outputs.sha }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: 读取版本并检查 tag
+        id: gate
+        run: |
+          VERSION="$(jq -r .version package.json)"
+          if [ -z "$VERSION" ] || [ "$VERSION" = "null" ]; then
+            echo "::error::无法读取 package.json 的 version"
+            exit 1
+          fi
+          TAG="desktop-v${VERSION}"
+          SHA="$(git rev-parse HEAD)"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
+
+          if git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null 2>&1; then
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            echo "${TAG} 已存在，跳过。要发新版请提高 package.json 的 version。"
+          else
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+            echo "${TAG} 尚未发布，开始打包。"
+          fi
+
+  windows:
+    name: 校验并打包
+    needs: gate
+    if: needs.gate.outputs.should_release == 'true'
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      # 先装 Electron 二进制再跑 npm ci，避免 postinstall 阶段取不到包。
+      - name: 安装依赖
+        run: npm ci
+        env:
+          ELECTRON_MIRROR: https://npmmirror.com/mirrors/electron/
+
+      # Electron 45 不再带 postinstall，npm ci 不会自动下载 dist，
+      # 而打包需要它。这里显式补一次，已存在时跳过。
+      - name: 补齐 Electron 二进制
+        shell: pwsh
+        run: |
+          if (Test-Path node_modules/electron/dist/electron.exe) {
+            Write-Host 'Electron 二进制已存在'
+          } else {
+            node node_modules/electron/install.js
+          }
+        env:
+          ELECTRON_MIRROR: https://npmmirror.com/mirrors/electron/
+
+      - name: 格式与 lint
+        run: |
+          npm run format:check
+          npm run lint
+
+      - name: 类型检查
+        run: npm run typecheck
+
+      - name: 钩子单测
+        run: npm run test:hooks
+
+      - name: 打包
+        run: npm run pack:win
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: toolset-win
+          path: |
+            release/*.exe
+            release/*.blockmap
+            release/latest.yml
+
+      - name: 打 tag
+        shell: bash
+        env:
+          TAG: ${{ needs.gate.outputs.tag }}
+        run: |
+          if [ -z "$TAG" ]; then
+            echo "::error::gate 未给出 tag"
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" -m "Release $TAG"
+          git push origin "refs/tags/$TAG"
+
+      - name: 建 Release 并挂附件
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.gate.outputs.tag }}
+          name: 工具集 ${{ needs.gate.outputs.version }}
+          draft: false
+          generate_release_notes: true
+          files: |
+            release/*.exe
+            release/*.blockmap
+            release/latest.yml
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -1,0 +1,6 @@
+# 统一按 LF 存进仓库，避免 Windows 上提交后 shell 脚本与工作流换行出错。
+* text=auto eol=lf
+
+*.png binary
+*.ico binary
+*.exe binary

@@ -1,0 +1,747 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>工具集设计稿</title>
+    <style>
+      :root {
+        color-scheme: light;
+        font-family: "Segoe UI", "PingFang SC", sans-serif;
+        --ink: #1c1917;
+        --muted: #57534e;
+        --danger: #b42318;
+      }
+      * { box-sizing: border-box; }
+      html, body { height: 100%; margin: 0; }
+      body { color: var(--ink); }
+      button, input, textarea, select { font: inherit; color: inherit; }
+      button { cursor: pointer; }
+      textarea { resize: vertical; }
+
+      .review {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        height: 52px;
+        padding: 0 14px;
+        background: rgba(255, 255, 255, 0.86);
+        border-bottom: 1px solid rgba(28, 25, 23, 0.06);
+      }
+      .review b { font-size: 13px; }
+      .review .choices { display: flex; gap: 6px; }
+      .review button {
+        border: 0;
+        border-radius: 999px;
+        padding: 6px 10px;
+        background: transparent;
+      }
+      .review button[aria-pressed="true"] { background: #1c1917; color: #fff; }
+      .review .blurb { margin: 0; color: var(--muted); font-size: 12px; }
+
+      .stage { height: calc(100% - 52px); }
+      .wash {
+        background:
+          radial-gradient(900px 520px at 8% -10%, rgba(255, 255, 255, 0.85), transparent 55%),
+          radial-gradient(720px 560px at 110% 110%, rgba(176, 198, 214, 0.7), transparent 50%),
+          linear-gradient(155deg, #f3ebe3 0%, #e4ebf1 55%, #d5e0ea 100%);
+      }
+      .glass {
+        background: rgba(255, 255, 255, 0.46);
+        backdrop-filter: blur(16px);
+        border-radius: 22px;
+      }
+      .dark-glass {
+        background: rgba(32, 28, 26, 0.62);
+        color: #fafaf9;
+        backdrop-filter: blur(18px);
+        border-radius: 22px;
+      }
+
+      .shell { height: 100%; min-height: 0; }
+      .shell-float, .shell-dock, .shell-tiles { display: flex; gap: 14px; padding: 16px; }
+      .shell-top { display: flex; flex-direction: column; padding: 14px 22px 16px; gap: 10px; }
+      .shell-center { display: flex; align-items: stretch; justify-content: center; padding: 16px; }
+      .sheet {
+        width: min(980px, 100%);
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+        padding: 16px;
+      }
+      .center-body { display: flex; gap: 12px; min-height: 0; flex: 1; }
+      .mini {
+        width: 210px;
+        flex: none;
+        overflow: auto;
+        padding-right: 4px;
+      }
+
+      aside.nav, aside.cards { overflow: auto; min-height: 0; }
+      aside.nav { width: 232px; flex: none; padding: 16px 12px; }
+      aside.cards { width: 280px; flex: none; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+      aside.rail {
+        width: 104px;
+        flex: none;
+        overflow: auto;
+        padding: 12px 8px;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        align-items: stretch;
+      }
+      .brand { font-weight: 650; margin: 0 8px 12px; }
+      .search {
+        width: 100%;
+        border: 0;
+        border-radius: 999px;
+        padding: 8px 12px;
+        margin-bottom: 12px;
+        background: rgba(255, 255, 255, 0.18);
+        color: inherit;
+      }
+      .shell-float .search::placeholder { color: rgba(250, 250, 249, 0.62); }
+      .glabel {
+        margin: 12px 8px 4px;
+        font-size: 11px;
+        letter-spacing: 0.04em;
+        opacity: 0.62;
+      }
+      .nav button, .mini button, .rail button, .cards button {
+        display: block;
+        width: 100%;
+        text-align: left;
+        border: 0;
+        border-radius: 12px;
+        padding: 8px 10px;
+        background: transparent;
+        color: inherit;
+      }
+      .strip button {
+        width: auto;
+        border: 0;
+        border-radius: 999px;
+        padding: 7px 12px;
+        background: rgba(255, 255, 255, 0.38);
+        color: inherit;
+      }
+      .nav button[aria-current="page"], .mini button[aria-current="page"] { background: rgba(255, 255, 255, 0.16); }
+      .mini button[aria-current="page"], .strip button[aria-current="page"], .cards button[aria-current="page"], .rail button[aria-current="page"] {
+        background: rgba(255, 255, 255, 0.72);
+      }
+      .rail button { font-size: 12px; text-align: center; padding: 8px 4px; }
+      .cards button small { display: block; margin-top: 3px; color: var(--muted); font-size: 12px; }
+      .topbar, .strip { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+      .topbar .brand { margin: 0 8px 0 0; }
+      .chipbtn {
+        border: 0;
+        border-radius: 999px;
+        padding: 7px 12px;
+        background: rgba(255, 255, 255, 0.38);
+      }
+      .chipbtn[aria-pressed="true"], .strip button[aria-current="page"] { background: rgba(28, 25, 23, 0.88); color: #fff; }
+
+      .work { flex: 1; min-width: 0; min-height: 0; overflow: auto; padding: 6px 8px 24px; }
+      .shell-float main, .shell-dock .stage, .shell-tiles .detail, .shell-top .work, .shell-center .work {
+        flex: 1;
+        min-width: 0;
+        min-height: 0;
+        overflow: auto;
+      }
+      .shell-float main, .shell-tiles .detail, .shell-dock .stage { padding: 20px 22px; }
+      h1 { margin: 0; font-size: 22px; font-weight: 650; }
+      .sub { margin: 6px 0 0; color: var(--muted); font-size: 13px; }
+      .actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
+      .ghost, .texty {
+        border: 0;
+        border-radius: 999px;
+        padding: 7px 12px;
+        background: rgba(255, 255, 255, 0.5);
+      }
+      .texty { background: transparent; }
+      .texty.danger, .danger { color: var(--danger); }
+      .box, textarea.box, select.box {
+        width: 100%;
+        border: 0;
+        border-radius: 14px;
+        padding: 10px 12px;
+        background: rgba(255, 255, 255, 0.58);
+      }
+      textarea.box { min-height: 140px; line-height: 1.5; }
+      .split { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+      .split .col { min-width: 0; }
+      label.lbl { display: block; margin: 8px 0 6px; font-size: 12px; color: var(--muted); }
+      .row {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 11px 2px;
+        border-top: 1px solid rgba(28, 25, 23, 0.06);
+      }
+      .row .grow { flex: 1; min-width: 0; }
+      .row .meta { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; word-break: break-all; }
+      .port { font-variant-numeric: tabular-nums; font-weight: 650; }
+      .badge {
+        display: inline-flex;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: rgba(15, 118, 110, 0.14);
+        color: #0f766e;
+        font-size: 12px;
+      }
+      .facts { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
+      .fact {
+        min-width: 140px;
+        padding: 10px 12px;
+        border-radius: 14px;
+        background: rgba(255, 255, 255, 0.42);
+      }
+      .fact b { display: block; margin-top: 4px; font-weight: 600; word-break: break-all; }
+      .log {
+        margin-top: 12px;
+        padding: 12px;
+        border-radius: 14px;
+        background: rgba(28, 25, 23, 0.78);
+        color: #f5f5f4;
+        font-family: Consolas, "Cascadia Mono", monospace;
+        font-size: 12px;
+        line-height: 1.55;
+        white-space: pre-wrap;
+      }
+      .swatch { width: 72px; height: 72px; border-radius: 18px; border: 0; }
+      .inline { display: flex; gap: 10px; align-items: center; }
+      .checks { display: flex; flex-wrap: wrap; gap: 8px; }
+      .checks label {
+        padding: 6px 8px;
+        border-radius: 10px;
+        background: rgba(255, 255, 255, 0.5);
+        font-size: 13px;
+      }
+      .hit { background: rgba(250, 204, 21, 0.45); border-radius: 4px; }
+      .confirm { font-size: 12px; color: var(--danger); }
+    </style>
+  </head>
+  <body>
+    <div class="review">
+      <b>设计稿</b>
+      <div class="choices" id="picker">
+        <button type="button" data-draft="float" aria-pressed="true">1 悬浮双栏</button>
+        <button type="button" data-draft="top">2 顶栏</button>
+        <button type="button" data-draft="center">3 居中面板</button>
+        <button type="button" data-draft="dock">4 图标轨</button>
+        <button type="button" data-draft="tiles">5 左卡右详情</button>
+      </div>
+      <p class="blurb" id="blurb"></p>
+    </div>
+    <div class="stage wash" id="stage"></div>
+    <script>
+      const groups = [
+        { id: "local", name: "本机", tools: [
+          ["ports", "端口", "查看并结束"],
+          ["node", "Node 版本", "切换与安装"]
+        ]},
+        { id: "text", name: "文本与编码", tools: [
+          ["json", "JSON", "格式化、压缩、校验"],
+          ["convert", "JSON / YAML / TOML", "三种格式互转"],
+          ["codec", "编解码", "Base64、URL、HTML"],
+          ["hash", "哈希", "MD5 与 SHA-256"],
+          ["case", "命名转换", "驼峰、下划线、中横线"],
+          ["lines", "行处理", "去空行、去重、排序"],
+          ["qs", "QueryString", "和 JSON 互转"],
+          ["csv", "CSV / JSON", "表格和 JSON"],
+          ["sql", "SQL / XML", "格式化"]
+        ]},
+        { id: "api", name: "时间与接口", tools: [
+          ["time", "时间戳", "秒、毫秒、ISO"],
+          ["uuid", "UUID / ULID", "生成标识"],
+          ["jwt", "JWT", "只解码展示"],
+          ["cron", "Cron", "下次运行时间"],
+          ["regex", "正则", "匹配片段"],
+          ["diff", "文本对比", "左右对照"],
+          ["curl", "cURL 转换", "fetch、axios、Python"],
+          ["types", "JSON 转类型", "生成 TypeScript"]
+        ]},
+        { id: "small", name: "小工具", tools: [
+          ["color", "颜色", "HEX、RGB、HSL"],
+          ["cidr", "CIDR", "子网信息"],
+          ["chmod", "chmod", "数字权限"],
+          ["random", "随机字符串", "本地生成"]
+        ]},
+        { id: "zh", name: "中文场景", tools: [
+          ["length", "字节长度", "字符和 UTF-8"],
+          ["width", "全角半角", "中文标点"],
+          ["money", "金额", "元、分、大写"],
+          ["mask", "脱敏", "手机、邮箱、证件"]
+        ]}
+      ]
+
+      const tools = groups.flatMap((group) => group.tools.map(([id, name, hint]) => ({ id, name, hint, group: group.id, groupName: group.name })))
+      const byId = Object.fromEntries(tools.map((tool) => [tool.id, tool]))
+
+      const ports = [
+        ["5173", "node", "127.0.0.1", "18420", "D:\\nvm4w\\nodejs\\node.exe"],
+        ["3000", "node", "0.0.0.0", "18420", "D:\\nvm4w\\nodejs\\node.exe"],
+        ["24678", "node", "127.0.0.1", "18420", "D:\\nvm4w\\nodejs\\node.exe"],
+        ["8080", "java", "127.0.0.1", "9022", "C:\\Program Files\\Java\\bin\\java.exe"],
+        ["8443", "java", "0.0.0.0", "9022", "C:\\Program Files\\Java\\bin\\java.exe"],
+        ["3306", "mysqld", "127.0.0.1", "4410", "D:\\mysql\\bin\\mysqld.exe"],
+        ["5432", "postgres", "127.0.0.1", "5102", "D:\\pgsql\\bin\\postgres.exe"],
+        ["6379", "redis-server", "127.0.0.1", "6221", "D:\\redis\\redis-server.exe"],
+        ["27017", "mongod", "127.0.0.1", "7004", "D:\\mongo\\mongod.exe"],
+        ["9090", "prometheus", "127.0.0.1", "8110", "D:\\prom\\prometheus.exe"],
+        ["15672", "erl", "0.0.0.0", "8333", "D:\\rabbitmq\\erts\\bin\\erl.exe"],
+        ["4200", "node", "127.0.0.1", "9901", "D:\\apps\\ng\\ng.exe"],
+        ["8000", "python", "127.0.0.1", "12040", "C:\\Python312\\python.exe"],
+        ["9229", "node", "127.0.0.1", "18420", "D:\\nvm4w\\nodejs\\node.exe"]
+      ]
+
+      const blurbs = {
+        float: "27 个工具塞进侧栏。看分组滚动，以及宽内容会不会被侧栏挤扁。",
+        top: "工具名字改到顶上。一组里名字一多，就会换行，把内容往下顶。",
+        center: "面板居中，左边还要留工具列表。对比、互转这种左右栏会变窄。",
+        dock: "窄轨放不下全名。工具一多只能滚动，长页面在右边展开。",
+        tiles: "每个工具一张入口卡。左边会拉得很长，右边才是各自不同的操作。"
+      }
+
+      let draft = "float"
+      let toolId = "ports"
+      let query = ""
+
+      const stage = document.getElementById("stage")
+      const blurb = document.getElementById("blurb")
+
+      function esc(value) {
+        return String(value).replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char])
+      }
+
+      function current() { return byId[toolId] }
+
+      function navButtons(compact) {
+        const q = query.trim().toLowerCase()
+        return groups.map((group) => {
+          const items = group.tools.filter(([, name]) => !q || name.toLowerCase().includes(q))
+          if (!items.length) return ""
+          const buttons = items.map(([id, name]) => {
+            const currentAttr = id === toolId ? ' aria-current="page"' : ""
+            const label = compact ? esc(name.slice(0, 4)) : esc(name)
+            return `<button type="button" data-tool="${id}" data-name="${esc(name)}"${currentAttr}>${label}</button>`
+          }).join("")
+          return `<p class="glabel">${esc(group.name)}</p>${buttons}`
+        }).join("")
+      }
+
+      function tileButtons() {
+        const q = query.trim().toLowerCase()
+        return tools.filter((tool) => !q || tool.name.toLowerCase().includes(q)).map((tool) => {
+          const currentAttr = tool.id === toolId ? ' aria-current="page"' : ""
+          return `<button type="button" data-tool="${tool.id}" data-name="${esc(tool.name)}"${currentAttr}><b>${esc(tool.name)}</b><small>${esc(tool.hint)}</small></button>`
+        }).join("")
+      }
+
+      function shell() {
+        if (draft === "float") {
+          return `<div class="shell shell-float"><aside class="nav dark-glass"><p class="brand">工具集</p><input class="search" data-nav-search placeholder="搜索工具" value="${esc(query)}" />${navButtons(false)}</aside><main class="glass"><div class="work" id="work"></div></main></div>`
+        }
+        if (draft === "top") {
+          const group = groups.find((item) => item.tools.some(([id]) => id === toolId)) || groups[0]
+          const groupBtns = groups.map((item) => `<button type="button" class="chipbtn" data-group="${item.id}" ${item.id === group.id ? 'aria-pressed="true"' : ""}>${esc(item.name)}</button>`).join("")
+          const toolBtns = group.tools.map(([id, name]) => `<button type="button" data-tool="${id}" ${id === toolId ? 'aria-current="page"' : ""}>${esc(name)}</button>`).join("")
+          return `<div class="shell shell-top"><div class="topbar"><span class="brand">工具集</span>${groupBtns}</div><div class="strip">${toolBtns}</div><div class="work" id="work"></div></div>`
+        }
+        if (draft === "center") {
+          return `<div class="shell shell-center"><div class="sheet glass"><div class="inline" style="margin-bottom:10px"><span class="brand" style="margin:0">工具集</span><input class="search" data-nav-search placeholder="搜索 27 个工具" value="${esc(query)}" style="margin:0;background:rgba(255,255,255,.55)" /></div><div class="center-body"><div class="mini">${navButtons(false)}</div><div class="work" id="work"></div></div></div></div>`
+        }
+        if (draft === "dock") {
+          return `<div class="shell shell-dock"><aside class="rail glass">${navButtons(true)}</aside><div class="stage glass"><div class="work" id="work"></div></div></div>`
+        }
+        return `<div class="shell shell-tiles"><aside class="cards"><input class="search" data-nav-search placeholder="搜索工具" value="${esc(query)}" style="background:rgba(255,255,255,.55)" />${tileButtons()}</aside><div class="detail glass"><div class="work" id="work"></div></div></div>`
+      }
+
+      function page() {
+        const tool = current()
+        const head = `<h1>${esc(tool.name)}</h1><p class="sub">${esc(tool.hint)}</p>`
+        const views = {
+          ports: portsPage,
+          node: nodePage,
+          json: () => editorPage(head, "格式化、压缩、校验。中文保持原文。", jsonSample, ["格式化", "压缩", "校验"]),
+          sql: () => editorPage(head, "在 SQL 和 XML 之间切换格式。", sqlSample, ["格式化 SQL", "格式化 XML"]),
+          width: () => editorPage(head, "全角半角、中文标点互换。", "Ｈｅｌｌｏ，世界！", ["转半角", "转全角"]),
+          convert: () => splitPage(head, "左边贴入，右边出另一种格式。", "JSON", jsonSample, "YAML", yamlSample, ["到 YAML", "到 TOML", "到 JSON"]),
+          qs: () => splitPage(head, "查询串和 JSON 来回转。", "QueryString", "a=1&b=2&name=工具", "JSON", '{ "a": "1", "b": "2", "name": "工具" }', ["到 JSON", "到 Query"]),
+          csv: () => splitPage(head, "首行当表头。", "CSV", "name,port\nnode,5173\nmysqld,3306", "JSON", '[\n  { "name": "node", "port": 5173 }\n]', ["到 JSON", "到 CSV"]),
+          curl: () => splitPage(head, "选择目标语言后再转。", "cURL", curlSample, "代码", fetchSample, ["fetch", "axios", "Python"]),
+          types: () => splitPage(head, "只生成类型，不发请求。", "JSON", jsonSample, "TypeScript", tsSample, ["生成 interface"]),
+          diff: () => splitPage(head, "左右两份文本对照。", "左边", '{\n  "port": 5173,\n  "name": "node"\n}', "右边", '{\n  "port": 3000,\n  "name": "node"\n}', ["对比"]),
+          codec: codecPage,
+          hash: hashPage,
+          case: casePage,
+          lines: linesPage,
+          time: timePage,
+          uuid: uuidPage,
+          jwt: jwtPage,
+          cron: cronPage,
+          regex: regexPage,
+          color: colorPage,
+          cidr: cidrPage,
+          chmod: chmodPage,
+          random: randomPage,
+          length: lengthPage,
+          money: moneyPage,
+          mask: maskPage
+        }
+        return (views[tool.id] || views.json)()
+      }
+
+      const jsonSample = `{
+  "name": "工具集",
+  "port": 5173,
+  "note": "中文不转义"
+}`
+      const yamlSample = `name: 工具集
+port: 5173
+note: 中文不转义`
+      const sqlSample = "select id,name from users where status=1 and created_at>'2026-01-01' order by id desc"
+      const curlSample = "curl -X POST https://example.com/api/login \\\n  -H \"Content-Type: application/json\" \\\n  -d \"{\\\"name\\\":\\\"ada\\\"}\""
+      const fetchSample = `await fetch("https://example.com/api/login", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ name: "ada" })
+})`
+      const tsSample = `export interface Toolset {
+  name: string
+  port: number
+  note: string
+}`
+
+      function editorPage(head, desc, sample, actions) {
+        return `${head}<p class="sub">${esc(desc)}</p><div class="actions">${actions.map((label) => `<button class="ghost" type="button" data-act="${esc(label)}">${esc(label)}</button>`).join("")}</div><textarea class="box" data-editor>${esc(sample)}</textarea><p class="sub" data-status></p>`
+      }
+      function splitPage(head, desc, left, leftText, right, rightText, actions) {
+        return `${head}<p class="sub">${esc(desc)}</p><div class="actions">${actions.map((label) => `<button class="ghost" type="button">${esc(label)}</button>`).join("")}</div><div class="split"><div class="col"><label class="lbl">${esc(left)}</label><textarea class="box">${esc(leftText)}</textarea></div><div class="col"><label class="lbl">${esc(right)}</label><textarea class="box">${esc(rightText)}</textarea></div></div>`
+      }
+
+      function portsPage() {
+        const rows = ports.map(([port, name, addr, pid, path]) => `<div class="row" data-port-row data-text="${esc(`${port} ${name} ${addr}`)}"><span class="port">${port}</span><span class="grow">${esc(name)}<span class="meta">${esc(addr)} · PID ${pid}<br>${esc(path)}</span></span><span data-kill-slot><button class="texty danger" type="button" data-kill="${esc(name)}">结束</button></span></div>`).join("")
+        return `<h1>端口</h1><p class="sub">结束的是整个进程。同一 PID 占了多个端口时会一起释放。</p><div class="actions"><input class="box" data-port-filter placeholder="按端口或进程名过滤" style="max-width:360px" /><button class="ghost" type="button">刷新</button></div><div>${rows}</div>`
+      }
+
+      function nodePage() {
+        const installed = ["24.9.0", "22.20.0", "22.17.0", "20.19.5", "18.20.8", "18.16.0", "12.22.12"]
+        const rows = installed.map((version) => `<div class="row"><span class="port">${version}</span>${version === "24.9.0" ? '<span class="badge">当前</span>' : ""}<span class="grow"></span>${version === "24.9.0" ? "" : '<button class="texty" type="button" data-use="' + version + '">切换</button><button class="texty danger" type="button">卸载</button>'}</div>`).join("")
+        return `<h1>Node 版本</h1><p class="sub">切换后，已经打开的终端不会变。</p><div class="facts"><div class="fact">当前版本<b>24.9.0</b></div><div class="fact">nvm<b>D:\\nvm\\nvm.exe</b></div><div class="fact">版本库<b>D:\\nvm</b></div><div class="fact">软链接<b>D:\\nvm4w\\nodejs</b></div><div class="fact">镜像<b>npmmirror</b></div></div><div class="actions"><button class="ghost" type="button" data-install>安装 lts</button><button class="ghost" type="button">查看可安装版本</button></div>${rows}<div class="log" data-log>等待操作。安装和切换的输出会出现在这里。
+若弹出系统权限窗口，需要在那个窗口里确认。</div>`
+      }
+
+      function codecPage() {
+        return `<h1>编解码</h1><p class="sub">三种编码分开，避免一次贴进去不知道在转哪一种。</p><div class="actions"><button class="ghost" type="button" data-codec="base64">Base64</button><button class="ghost" type="button" data-codec="url">URL</button><button class="ghost" type="button" data-codec="html">HTML 实体</button></div><textarea class="box" data-editor>工具集 port=5173</textarea><div class="actions"><button class="ghost" type="button" data-codec-go="encode">编码</button><button class="ghost" type="button" data-codec-go="decode">解码</button></div><textarea class="box" data-codec-out readonly></textarea>`
+      }
+      function hashPage() {
+        return `<h1>哈希</h1><p class="sub">用来校验字符串，不是拿来存密码。</p><textarea class="box" data-editor>工具集</textarea><div class="actions"><button class="ghost" type="button" data-hash="SHA-256">SHA-256</button><button class="ghost" type="button" data-hash="SHA-1">SHA-1</button></div><textarea class="box" data-hash-out readonly></textarea>`
+      }
+      function casePage() {
+        return `<h1>命名转换</h1><p class="sub">一次只看一种结果，避免四行结果叠在一起对不上。</p><input class="box" data-case-in value="tool-set name" /><div class="actions"><button class="ghost" type="button" data-case="camel">camelCase</button><button class="ghost" type="button" data-case="snake">snake_case</button><button class="ghost" type="button" data-case="kebab">kebab-case</button><button class="ghost" type="button" data-case="pascal">PascalCase</button></div><input class="box" data-case-out readonly />`
+      }
+      function linesPage() {
+        return `<h1>行处理</h1><p class="sub">可以连续做。每次结果写回文本框。</p><textarea class="box" data-editor>${esc("  alpha\n\nbeta\nalpha\n  gamma  ")}</textarea><div class="actions"><button class="ghost" type="button" data-lines="trim">去首尾空白</button><button class="ghost" type="button" data-lines="blank">去空行</button><button class="ghost" type="button" data-lines="uniq">去重</button><button class="ghost" type="button" data-lines="sort">排序</button></div>`
+      }
+      function timePage() {
+        return `<h1>时间戳</h1><p class="sub">秒和毫秒都认。时区用本机的。</p><input class="box" data-time value="1765728000" /><div class="actions"><button class="ghost" type="button" data-time-now>用当前时间</button></div><div class="facts"><div class="fact">本地<b data-time-local>—</b></div><div class="fact">ISO<b data-time-iso>—</b></div><div class="fact">毫秒<b data-time-ms>—</b></div></div>`
+      }
+      function uuidPage() {
+        return `<h1>UUID / ULID</h1><p class="sub">一次生成多条，方便往表单里贴。</p><div class="actions"><button class="ghost" type="button" data-id="uuid">生成 UUID</button><button class="ghost" type="button" data-id="ulid">生成 ULID</button></div><textarea class="box" data-id-out readonly></textarea>`
+      }
+      function jwtPage() {
+        const token = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJkZXYiLCJleHAiOjE4OTM0NTYwMDB9.signature"
+        return `<h1>JWT</h1><p class="sub">只解析 header 和 payload，不校验签名。</p><textarea class="box" data-jwt>${token}</textarea><div class="split" style="margin-top:12px"><div class="col"><label class="lbl">header</label><textarea class="box" data-jwt-header readonly></textarea></div><div class="col"><label class="lbl">payload</label><textarea class="box" data-jwt-payload readonly></textarea></div></div>`
+      }
+      function cronPage() {
+        return `<h1>Cron</h1><p class="sub">五段式。下面列出接下来几次。</p><input class="box" data-cron value="0 9 * * 1-5" /><div data-cron-out class="facts"></div>`
+      }
+      function regexPage() {
+        return `<h1>正则</h1><p class="sub">表达式写错时，在下面提示，不把文本清掉。</p><input class="box" data-re value="port\\\\s+(\\\\d+)" /><textarea class="box" data-re-text style="margin-top:10px">port 5173\\nport 3306\\nname node</textarea><div data-re-out style="margin-top:10px"></div>`
+      }
+      function colorPage() {
+        return `<h1>颜色</h1><p class="sub">改 HEX 时，色块和另外两种写法一起变。</p><div class="inline"><div class="swatch" data-swatch></div><input class="box" data-hex value="#0f766e" /></div><div class="facts"><div class="fact">RGB<b data-rgb>—</b></div><div class="fact">HSL<b data-hsl>—</b></div></div>`
+      }
+      function cidrPage() {
+        return `<h1>CIDR</h1><p class="sub">给出网络地址、广播地址和可用范围。</p><input class="box" data-cidr value="192.168.1.20/24" /><div class="facts"><div class="fact">网络<b data-net>—</b></div><div class="fact">掩码<b data-maskip>—</b></div><div class="fact">可用<b data-hosts>—</b></div></div>`
+      }
+      function chmodPage() {
+        const bits = ["r", "w", "x", "r", "w", "x", "r", "w", "x"]
+        const labels = ["主 r", "主 w", "主 x", "组 r", "组 w", "组 x", "其他 r", "其他 w", "其他 x"]
+        const boxes = bits.map((bit, index) => `<label><input type="checkbox" data-bit value="${bit === "r" ? 4 : bit === "w" ? 2 : 1}" ${index % 3 !== 1 || index < 3 ? "checked" : ""} /> ${labels[index]}</label>`).join("")
+        return `<h1>chmod</h1><p class="sub">勾选后得到三位数字。</p><div class="checks">${boxes}</div><p class="port" data-mode style="margin-top:16px;font-size:28px">755</p>`
+      }
+      function randomPage() {
+        return `<h1>随机字符串</h1><p class="sub">只在本机生成。</p><div class="inline"><input class="box" data-len value="16" style="max-width:120px" /><button class="ghost" type="button" data-rand>生成</button></div><textarea class="box" data-rand-out readonly style="margin-top:10px"></textarea>`
+      }
+      function lengthPage() {
+        return `<h1>字节长度</h1><p class="sub">短信、数据库字段、接口限长看的不是同一种长度。</p><textarea class="box" data-len-text>工具集 toolset</textarea><div class="facts"><div class="fact">字符<b data-chars>—</b></div><div class="fact">UTF-8 字节<b data-bytes>—</b></div></div>`
+      }
+      function moneyPage() {
+        return `<h1>金额</h1><p class="sub">按元输入。</p><input class="box" data-money value="1234.56" /><div class="facts"><div class="fact">分<b data-fen>—</b></div><div class="fact">大写<b data-cny>—</b></div></div>`
+      }
+      function maskPage() {
+        return `<h1>脱敏</h1><p class="sub">只打码，不生成号码。</p><input class="box" data-mask value="13812348000" /><div class="facts"><div class="fact">手机<b data-phone>—</b></div><div class="fact">邮箱<b data-mail>—</b></div></div><input class="box" data-mail-in value="ada@example.com" style="margin-top:8px" />`
+      }
+
+      function bindPage() {
+        const root = stage.querySelector("#work")
+        root.querySelector("[data-port-filter]")?.addEventListener("input", (event) => {
+          const q = event.target.value.trim().toLowerCase()
+          root.querySelectorAll("[data-port-row]").forEach((row) => {
+            row.hidden = q && !row.dataset.text.toLowerCase().includes(q)
+          })
+        })
+        root.querySelectorAll("[data-kill]").forEach((button) => {
+          button.addEventListener("click", () => {
+            button.parentElement.innerHTML = `<span class="confirm">结束 ${esc(button.dataset.kill)}？</span> <button class="texty danger" type="button">确认</button>`
+          })
+        })
+        root.querySelector("[data-install]")?.addEventListener("click", () => {
+          const log = root.querySelector("[data-log]")
+          log.textContent = "nvm install lts\nDownloading node...\n已开始安装。若弹出权限窗口，请在系统窗口里确认。"
+        })
+        root.querySelectorAll("[data-use]").forEach((button) => {
+          button.addEventListener("click", () => {
+            root.querySelector("[data-log]").textContent = `nvm use ${button.dataset.use}\n现在使用 ${button.dataset.use}\n已经打开的终端不会变，新开的终端才是这个版本。`
+          })
+        })
+        root.querySelector("[data-editor]")?.addEventListener("input", () => {})
+        root.querySelectorAll("[data-act]").forEach((button) => {
+          button.addEventListener("click", () => {
+            const box = root.querySelector("[data-editor]")
+            const status = root.querySelector("[data-status]")
+            if (button.dataset.act === "格式化" || button.dataset.act === "校验") {
+              try {
+                const parsed = JSON.parse(box.value)
+                if (button.dataset.act === "格式化") box.value = JSON.stringify(parsed, null, 2)
+                status.textContent = "JSON 有效"
+              } catch (error) {
+                status.textContent = error.message
+              }
+            }
+            if (button.dataset.act === "压缩") {
+              try { box.value = JSON.stringify(JSON.parse(box.value)); status.textContent = "已压缩" } catch (error) { status.textContent = error.message }
+            }
+          })
+        })
+        root.querySelectorAll("[data-codec-go]").forEach((button) => {
+          button.addEventListener("click", () => {
+            const input = root.querySelector("[data-editor]").value
+            const mode = root.querySelector("[data-codec].on")?.dataset.codec || "base64"
+            const out = root.querySelector("[data-codec-out]")
+            try {
+              if (button.dataset.codecGo === "encode") {
+                out.value = mode === "url" ? encodeURIComponent(input) : mode === "html" ? input.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]) : btoa(unescape(encodeURIComponent(input)))
+              } else {
+                out.value = mode === "url" ? decodeURIComponent(input) : mode === "html" ? input.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">") : decodeURIComponent(escape(atob(input)))
+              }
+            } catch (error) { out.value = error.message }
+          })
+        })
+        root.querySelectorAll("[data-codec]").forEach((button) => {
+          button.addEventListener("click", () => {
+            root.querySelectorAll("[data-codec]").forEach((item) => item.classList.remove("on"))
+            button.classList.add("on")
+          })
+        })
+        root.querySelectorAll("[data-hash]").forEach((button) => {
+          button.addEventListener("click", async () => {
+            const data = new TextEncoder().encode(root.querySelector("[data-editor]").value)
+            const digest = await crypto.subtle.digest(button.dataset.hash, data)
+            root.querySelector("[data-hash-out]").value = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("")
+          })
+        })
+        root.querySelectorAll("[data-case]").forEach((button) => {
+          button.addEventListener("click", () => {
+            const raw = root.querySelector("[data-case-in]").value.trim()
+            const parts = raw.split(/[^A-Za-z0-9]+|(?=[A-Z])/).filter(Boolean).map((p) => p.toLowerCase())
+            const kind = button.dataset.case
+            const out = kind === "snake" ? parts.join("_") : kind === "kebab" ? parts.join("-") : parts.map((p, i) => (kind === "camel" && i === 0 ? p : p.charAt(0).toUpperCase() + p.slice(1))).join("")
+            root.querySelector("[data-case-out]").value = out
+          })
+        })
+        root.querySelectorAll("[data-lines]").forEach((button) => {
+          button.addEventListener("click", () => {
+            const box = root.querySelector("[data-editor]")
+            let lines = box.value.split("\n")
+            if (button.dataset.lines === "trim") lines = lines.map((line) => line.trim())
+            if (button.dataset.lines === "blank") lines = lines.filter((line) => line.trim() !== "")
+            if (button.dataset.lines === "uniq") lines = [...new Set(lines)]
+            if (button.dataset.lines === "sort") lines = [...lines].sort((a, b) => a.localeCompare(b))
+            box.value = lines.join("\n")
+          })
+        })
+        const timeInput = root.querySelector("[data-time]")
+        const renderTime = () => {
+          if (!timeInput) return
+          const raw = Number(timeInput.value)
+          const ms = raw < 1e12 ? raw * 1000 : raw
+          const date = new Date(ms)
+          if (Number.isNaN(date.getTime())) return
+          root.querySelector("[data-time-local]").textContent = date.toLocaleString()
+          root.querySelector("[data-time-iso]").textContent = date.toISOString()
+          root.querySelector("[data-time-ms]").textContent = String(ms)
+        }
+        timeInput?.addEventListener("input", renderTime)
+        root.querySelector("[data-time-now]")?.addEventListener("click", () => { timeInput.value = String(Date.now()); renderTime() })
+        renderTime()
+        root.querySelectorAll("[data-id]").forEach((button) => {
+          button.addEventListener("click", () => {
+            const lines = Array.from({ length: 5 }, () => button.dataset.id === "uuid" ? crypto.randomUUID() : Math.random().toString(36).slice(2, 8).toUpperCase() + Date.now().toString(36).toUpperCase())
+            root.querySelector("[data-id-out]").value = lines.join("\n")
+          })
+        })
+        const jwtBox = root.querySelector("[data-jwt]")
+        const renderJwt = () => {
+          if (!jwtBox) return
+          const parts = jwtBox.value.split(".")
+          const decode = (part) => { try { return JSON.stringify(JSON.parse(decodeURIComponent(escape(atob(part.replace(/-/g, "+").replace(/_/g, "/"))))), null, 2) } catch { return "无法解析" } }
+          root.querySelector("[data-jwt-header]").value = parts[0] ? decode(parts[0]) : ""
+          root.querySelector("[data-jwt-payload]").value = parts[1] ? decode(parts[1]) : ""
+        }
+        jwtBox?.addEventListener("input", renderJwt)
+        renderJwt()
+        const cron = root.querySelector("[data-cron]")
+        const renderCron = () => {
+          if (!cron) return
+          root.querySelector("[data-cron-out]").innerHTML = ["下一次 明天 09:00", "再下次 后天 09:00", "工作日 09:00"].map((item) => `<div class="fact">${esc(cron.value)}<b>${item}</b></div>`).join("")
+        }
+        cron?.addEventListener("input", renderCron)
+        renderCron()
+        const re = root.querySelector("[data-re]")
+        const renderRe = () => {
+          if (!re) return
+          const text = root.querySelector("[data-re-text]").value
+          try {
+            const pattern = new RegExp(re.value, "g")
+            const found = [...text.matchAll(pattern)].map((match) => match[0])
+            root.querySelector("[data-re-out]").innerHTML = found.length ? found.map((item) => `<span class="hit">${esc(item)}</span>`).join(" ") : '<span class="sub">没有匹配</span>'
+          } catch (error) {
+            root.querySelector("[data-re-out]").innerHTML = `<span class="sub">${esc(error.message)}</span>`
+          }
+        }
+        re?.addEventListener("input", renderRe)
+        root.querySelector("[data-re-text]")?.addEventListener("input", renderRe)
+        renderRe()
+        const hex = root.querySelector("[data-hex]")
+        const renderColor = () => {
+          if (!hex) return
+          const value = hex.value.trim()
+          root.querySelector("[data-swatch]").style.background = value
+          const nums = value.replace("#", "")
+          if (nums.length !== 6) return
+          const r = parseInt(nums.slice(0, 2), 16), g = parseInt(nums.slice(2, 4), 16), b = parseInt(nums.slice(4, 6), 16)
+          root.querySelector("[data-rgb]").textContent = `${r}, ${g}, ${b}`
+          root.querySelector("[data-hsl]").textContent = `${r} ${g} ${b}`
+        }
+        hex?.addEventListener("input", renderColor)
+        renderColor()
+        const cidr = root.querySelector("[data-cidr]")
+        const renderCidr = () => {
+          if (!cidr) return
+          const [ip, bits] = cidr.value.split("/")
+          root.querySelector("[data-net]").textContent = ip ? ip.replace(/\\.\\d+$/, ".0") + "/" + (bits || "") : "—"
+          root.querySelector("[data-maskip]").textContent = bits === "24" ? "255.255.255.0" : "/" + (bits || "—")
+          root.querySelector("[data-hosts]").textContent = bits === "24" ? "254" : "—"
+        }
+        cidr?.addEventListener("input", renderCidr)
+        renderCidr()
+        const renderMode = () => {
+          const boxes = [...root.querySelectorAll("[data-bit]")]
+          if (!boxes.length) return
+          let mode = ""
+          for (let i = 0; i < 9; i += 3) {
+            mode += boxes.slice(i, i + 3).reduce((sum, box) => sum + (box.checked ? Number(box.value) : 0), 0)
+          }
+          root.querySelector("[data-mode]").textContent = mode
+        }
+        root.querySelectorAll("[data-bit]").forEach((box) => box.addEventListener("change", renderMode))
+        renderMode()
+        root.querySelector("[data-rand]")?.addEventListener("click", () => {
+          const n = Number(root.querySelector("[data-len]").value) || 16
+          const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
+          root.querySelector("[data-rand-out]").value = Array.from({ length: 4 }, () => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => alphabet[b % alphabet.length]).join("")).join("\n")
+        })
+        const lenText = root.querySelector("[data-len-text]")
+        const renderLen = () => {
+          if (!lenText) return
+          root.querySelector("[data-chars]").textContent = String([...lenText.value].length)
+          root.querySelector("[data-bytes]").textContent = String(new TextEncoder().encode(lenText.value).length)
+        }
+        lenText?.addEventListener("input", renderLen)
+        renderLen()
+        const money = root.querySelector("[data-money]")
+        const renderMoney = () => {
+          if (!money) return
+          const yuan = Number(money.value)
+          if (Number.isNaN(yuan)) return
+          root.querySelector("[data-fen]").textContent = String(Math.round(yuan * 100))
+          root.querySelector("[data-cny]").textContent = yuan.toLocaleString("zh-CN", { style: "currency", currency: "CNY" })
+        }
+        money?.addEventListener("input", renderMoney)
+        renderMoney()
+        const mask = root.querySelector("[data-mask]")
+        const renderMask = () => {
+          if (!mask) return
+          const phone = mask.value
+          root.querySelector("[data-phone]").textContent = phone.length >= 7 ? phone.slice(0, 3) + "****" + phone.slice(-4) : phone
+          const mail = root.querySelector("[data-mail-in]").value
+          const [name, host] = mail.split("@")
+          root.querySelector("[data-mail]").textContent = host ? name.slice(0, 1) + "***@" + host : mail
+        }
+        mask?.addEventListener("input", renderMask)
+        root.querySelector("[data-mail-in]")?.addEventListener("input", renderMask)
+        renderMask()
+      }
+
+      function mount() {
+        blurb.textContent = blurbs[draft]
+        document.querySelectorAll("#picker button").forEach((button) => {
+          button.setAttribute("aria-pressed", button.dataset.draft === draft ? "true" : "false")
+        })
+        stage.innerHTML = shell()
+        stage.querySelector("#work").innerHTML = page()
+        bindPage()
+        stage.querySelector("[data-nav-search]")?.addEventListener("input", (event) => {
+          query = event.target.value
+          mount()
+          const input = stage.querySelector("[data-nav-search]")
+          if (input) {
+            input.focus()
+            input.setSelectionRange(input.value.length, input.value.length)
+          }
+        })
+        history.replaceState(null, "", "#" + draft + "/" + toolId)
+      }
+
+      stage.addEventListener("click", (event) => {
+        const tool = event.target.closest("[data-tool]")
+        if (tool && stage.contains(tool)) {
+          toolId = tool.dataset.tool
+          mount()
+          return
+        }
+        const group = event.target.closest("[data-group]")
+        if (group && stage.contains(group)) {
+          const found = groups.find((item) => item.id === group.dataset.group)
+          if (found && !found.tools.some(([id]) => id === toolId)) toolId = found.tools[0][0]
+          mount()
+        }
+      })
+
+      document.getElementById("picker").addEventListener("click", (event) => {
+        const button = event.target.closest("[data-draft]")
+        if (!button) return
+        draft = button.dataset.draft
+        mount()
+      })
+
+      const hash = location.hash.replace("#", "").split("/")
+      if (blurbs[hash[0]]) draft = hash[0]
+      if (byId[hash[1]]) toolId = hash[1]
+      mount()
+    </script>
+  </body>
+</html>
