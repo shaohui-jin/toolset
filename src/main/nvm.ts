@@ -1,7 +1,12 @@
 import { spawn } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import type { NvmInstalled, NvmSnapshot } from '../shared/contract'
+import type {
+  InstallableVersion,
+  MirrorOption,
+  NvmInstalled,
+  NvmSnapshot
+} from '../shared/contract'
 
 const VERSION = /^\d+\.\d+\.\d+$/
 const INSTALL_ALIASES = new Set(['lts', 'latest'])
@@ -9,6 +14,33 @@ const USE_ALIASES = new Set(['lts', 'latest', 'newest'])
 
 /** nvm-windows 装在别处时，`where.exe nvm` 会先命中它；这是这台机器上的兜底位置。 */
 const FALLBACK_EXE = 'D:\\nvm\\nvm.exe'
+
+/**
+ * 可选镜像。latest 由 nvm 的 checkVersionExceedsLatest 决定能否装新版本 ——
+ * npmmirror 的 latest 别名长期停在 24.9.0，装 26.x 会被误判「未发布」。
+ */
+const MIRRORS: { name: string; url: string; npmUrl: string }[] = [
+  {
+    name: '腾讯云',
+    url: 'https://mirrors.cloud.tencent.com/nodejs-release/',
+    npmUrl: 'https://mirrors.cloud.tencent.com/npm/'
+  },
+  {
+    name: '清华 TUNA',
+    url: 'https://mirrors.tuna.tsinghua.edu.cn/nodejs-release/',
+    npmUrl: 'https://mirrors.tuna.tsinghua.edu.cn/npm/'
+  },
+  {
+    name: 'nodejs.org 官方',
+    url: 'https://nodejs.org/dist/',
+    npmUrl: 'https://registry.npmjs.org/'
+  },
+  {
+    name: 'npmmirror（latest 陈旧）',
+    url: 'https://npmmirror.com/mirrors/node/',
+    npmUrl: 'https://npmmirror.com/mirrors/npm/'
+  }
+]
 
 export type LineSink = (line: string) => void
 
@@ -48,12 +80,26 @@ interface Settings {
   root: string | null
   symlink: string | null
   mirror: string | null
+  npmMirror: string | null
 }
 
-/** 读 nvm.exe 旁边的 settings.txt。键名是 `root` / `path` / `node_mirror`。 */
+/**
+ * 读 nvm.exe 旁边的 settings.txt。
+ *
+ * 软链接地址优先读 `path:`，缺失时回退环境变量 NVM_SYMLINK ——
+ * nvm 1.2.2 的 saveSettings() 有 bug：它写 `originalpath` 却不写 `path`，
+ * 所以只要执行过 `nvm node_mirror`，settings.txt 里的 path 行就会消失。
+ * 而 nvm use 用的是环境变量，功能不受影响，只有我们自己读文件时会读到空。
+ */
 export function readSettings(exePath: string): Settings {
   const file = join(dirname(exePath), 'settings.txt')
-  const empty: Settings = { root: null, symlink: null, mirror: null }
+  const fromEnv = process.env.NVM_SYMLINK || null
+  const empty: Settings = {
+    root: null,
+    symlink: fromEnv,
+    mirror: null,
+    npmMirror: null
+  }
   if (!existsSync(file)) return empty
 
   const map = new Map<string, string>()
@@ -63,8 +109,9 @@ export function readSettings(exePath: string): Settings {
   }
   return {
     root: map.get('root') ?? null,
-    symlink: map.get('path') ?? null,
-    mirror: map.get('node_mirror') ?? null
+    symlink: map.get('path') ?? fromEnv,
+    mirror: map.get('node_mirror') ?? null,
+    npmMirror: map.get('npm_mirror') ?? null
   }
 }
 
@@ -169,13 +216,16 @@ export function parseAvailable(output: string): string[] {
 
 export async function readSnapshot(onLine?: LineSink): Promise<NvmSnapshot> {
   const exePath = resolveExe()
-  const settings = exePath ? readSettings(exePath) : { root: null, symlink: null, mirror: null }
+  const settings = exePath
+    ? readSettings(exePath)
+    : { root: null, symlink: null, mirror: null, npmMirror: null }
   if (!exePath) {
     return {
       exePath: null,
       root: settings.root,
       symlink: settings.symlink,
       mirror: settings.mirror,
+      npmMirror: settings.npmMirror,
       current: null,
       installed: []
     }
@@ -188,16 +238,245 @@ export async function readSnapshot(onLine?: LineSink): Promise<NvmSnapshot> {
     root: settings.root,
     symlink: settings.symlink,
     mirror: settings.mirror,
+    npmMirror: settings.npmMirror,
     current: installed.find((item) => item.current)?.version ?? null,
     installed
   }
 }
 
-export async function listAvailable(onLine?: LineSink): Promise<string[]> {
+/* ---------- 镜像 ---------- */
+
+const TIMEOUT_MS = 15_000
+
+/** 读某镜像 `latest/SHASUMS256.txt`，取出它认为的最新版本。取不到返回 null。 */
+async function probeLatest(nodeUrl: string): Promise<string | null> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS)
+  try {
+    const res = await fetch(`${nodeUrl}latest/SHASUMS256.txt`, {
+      signal: controller.signal,
+      redirect: 'follow'
+    })
+    if (!res.ok) return null
+    const text = await res.text()
+    // 从 `node-v<ver>-arm64.msi` 这类行里取版本号
+    const match = text.match(/node-v(\d+\.\d+\.\d+)-[^\s]*\.msi/)
+    return match?.[1] ?? null
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** 列出候选镜像，并标注各自的 latest 版本和哪个正在用。 */
+export async function listMirrors(): Promise<MirrorOption[]> {
+  const exePath = resolveExe()
+  const current = exePath ? readSettings(exePath).mirror : null
+  const normalize = (url: string): string => url.replace(/\/+$/, '').toLowerCase()
+  const activeUrl = current ? normalize(current) : null
+
+  return Promise.all(
+    MIRRORS.map(async (item) => ({
+      name: item.name,
+      url: item.url,
+      npmUrl: item.npmUrl,
+      latest: await probeLatest(item.url),
+      active: activeUrl !== null && normalize(item.url) === activeUrl
+    }))
+  )
+}
+
+/**
+ * 就地改写 settings.txt 里的镜像两行，其余行原样保留。
+ *
+ * 为什么不用 `nvm node_mirror` 命令：nvm 1.2.2 的 saveSettings() 会整份重写文件，
+ * 但它漏写了 `path`（只写 `originalpath`），于是每切一次镜像，软链接配置就从
+ * settings.txt 消失。功能上 nvm use 依赖环境变量还能跑，但配置被破坏是不可接受的。
+ *
+ * 这里自己改两行：保留原有全部键值、保留 CRLF；若 `path` 已缺失则用环境变量补回。
+ */
+export function writeMirrorSettings(
+  file: string,
+  nodeUrl: string,
+  npmUrl: string
+): { content: string; restoredPath: boolean } {
+  const original = existsSync(file) ? readFileSync(file, 'utf8') : ''
+  const eol = original.includes('\r\n') ? '\r\n' : '\n'
+  const lines = original.split(/\r?\n/)
+
+  let setNode = false
+  let setNpm = false
+  const out: string[] = []
+  for (const line of lines) {
+    const match = line.match(/^\s*([A-Za-z_]+)\s*:/)
+    const key = match?.[1]?.toLowerCase()
+    if (key === 'node_mirror') {
+      out.push(`node_mirror: ${nodeUrl}`)
+      setNode = true
+      continue
+    }
+    if (key === 'npm_mirror') {
+      out.push(`npm_mirror: ${npmUrl}`)
+      setNpm = true
+      continue
+    }
+    out.push(line)
+  }
+
+  // 去掉尾部空行，稍后统一补一个换行
+  while (out.length > 0 && out[out.length - 1].trim() === '') out.pop()
+
+  if (!setNode) out.push(`node_mirror: ${nodeUrl}`)
+  if (!setNpm) out.push(`npm_mirror: ${npmUrl}`)
+
+  // path 被 nvm 的 bug 抹掉时补回来，否则界面和后续读配置都会丢软链接
+  let restoredPath = false
+  const hasPath = out.some((line) => /^\s*path\s*:/i.test(line))
+  const envSymlink = process.env.NVM_SYMLINK
+  if (!hasPath && envSymlink) {
+    out.push(`path: ${envSymlink}`)
+    restoredPath = true
+  }
+
+  return { content: `${out.join(eol)}${eol}`, restoredPath }
+}
+
+/**
+ * 切换镜像。自己改 settings.txt —— 见 writeMirrorSettings 里对上游 bug 的说明。
+ * 改前备份，改后重新读一遍校验；不一致就恢复备份并报错。
+ */
+export async function setMirror(
+  nodeUrl: unknown,
+  npmUrl: unknown,
+  onLine?: LineSink
+): Promise<NvmSnapshot> {
+  const node = assertMirrorUrl(nodeUrl)
+  const npm = assertMirrorUrl(npmUrl)
   const exePath = resolveExe()
   if (!exePath) throw new Error('没有找到 nvm.exe')
-  const result = await runNvm(exePath, ['list', 'available'], onLine)
-  return parseAvailable(ensureOk(result, ['list', 'available']))
+
+  const settingsFile = join(dirname(exePath), 'settings.txt')
+  if (!existsSync(settingsFile)) throw new Error(`找不到 ${settingsFile}`)
+
+  onLine?.(`准备切换到 node_mirror=${node}`)
+  const original = readFileSync(settingsFile, 'utf8')
+  const backup = `${settingsFile}.bak`
+  try {
+    copyFileSync(settingsFile, backup)
+    onLine?.(`已备份 settings.txt 到 ${backup}`)
+  } catch {
+    onLine?.('备份 settings.txt 失败，继续切换')
+  }
+
+  const { content, restoredPath } = writeMirrorSettings(settingsFile, node, npm)
+  writeFileSync(settingsFile, content, 'utf8')
+  if (restoredPath) onLine?.('检测到 settings.txt 缺少 path 行，已按 NVM_SYMLINK 补回')
+
+  const after = readSettings(exePath)
+  const same = (a: string | null, b: string): boolean =>
+    (a ?? '').replace(/\/+$/, '').toLowerCase() === b.replace(/\/+$/, '').toLowerCase()
+  if (!same(after.mirror, node) || !same(after.npmMirror, npm)) {
+    // 校验失败就恢复原文件，别留下半成品配置
+    writeFileSync(settingsFile, original, 'utf8')
+    throw new Error(
+      `镜像写入后校验不一致，已恢复原配置：node=${after.mirror ?? '空'}，npm=${after.npmMirror ?? '空'}`
+    )
+  }
+  onLine?.('镜像已切换并校验通过')
+
+  return readSnapshot()
+}
+
+function assertMirrorUrl(url: unknown): string {
+  if (typeof url !== 'string' || !url.trim()) throw new Error('镜像地址不能为空')
+  const value = url.trim()
+  let parsed: URL
+  try {
+    parsed = new URL(value)
+  } catch {
+    throw new Error('镜像地址不是合法 URL')
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error('镜像地址只支持 http 或 https')
+  }
+  return value
+}
+
+/* ---------- 可安装版本 ---------- */
+
+interface IndexEntry {
+  version?: string
+  date?: string
+  lts?: string | boolean
+  files?: string[]
+}
+
+/** 列表最多展示这么多个版本。602 个全列出来界面会糊成一片。 */
+const MAX_LIST = 60
+
+/**
+ * 从镜像的 index.json 取真实存在的版本。
+ *
+ * `nvm list available` 会列出没有 64 位 Windows 包的版本（0.12.x 之类），
+ * 点了必然装不上。这里只保留 files 里确实有 `win-x64-zip` 的，
+ * 并排除 alpha / rc 这类预发布。
+ */
+export async function listInstallable(onLine?: LineSink): Promise<InstallableVersion[]> {
+  const exePath = resolveExe()
+  if (!exePath) throw new Error('没有找到 nvm.exe')
+  const mirror = readSettings(exePath).mirror ?? 'https://nodejs.org/dist/'
+
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS * 2)
+  try {
+    const res = await fetch(`${mirror}index.json`, {
+      signal: controller.signal,
+      redirect: 'follow'
+    })
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    const parsed = (await res.json()) as unknown
+    if (!Array.isArray(parsed)) throw new Error('index.json 格式不对')
+
+    const seen = new Set<string>()
+    const result: InstallableVersion[] = []
+    for (const raw of parsed as IndexEntry[]) {
+      const version = (raw.version ?? '').replace(/^v/, '')
+      if (!VERSION.test(version)) continue
+      if (!Array.isArray(raw.files) || !raw.files.includes('win-x64-zip')) continue
+      if (seen.has(version)) continue
+      seen.add(version)
+      result.push({
+        version,
+        date: raw.date ?? '',
+        lts: raw.lts ?? false,
+        fromIndex: true
+      })
+    }
+
+    if (result.length === 0) throw new Error('index.json 里没有可用的 64 位 Windows 版本')
+
+    return result
+      .sort((a, b) => {
+        const left = a.version.split('.').map(Number)
+        const right = b.version.split('.').map(Number)
+        for (let i = 0; i < 3; i++) {
+          if ((left[i] ?? 0) !== (right[i] ?? 0)) return (right[i] ?? 0) - (left[i] ?? 0)
+        }
+        return 0
+      })
+      .slice(0, MAX_LIST)
+  } catch (error) {
+    // 回退到 nvm 自带列表，并明确告诉用户这份列表可能含装不上的版本
+    const text = error instanceof Error ? error.message : String(error)
+    onLine?.(`无法从镜像读取版本列表（${text}），改用 nvm 自带列表`)
+    const fallback = await runNvm(exePath, ['list', 'available'])
+    const parsed = parseAvailable(ensureOk(fallback, ['list', 'available']))
+    onLine?.('注意：nvm 自带列表可能包含没有 64 位 Windows 包的版本')
+    return parsed.map((version) => ({ version, date: '', lts: false, fromIndex: false }))
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 export async function useVersion(version: unknown, onLine?: LineSink): Promise<string> {

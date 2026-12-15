@@ -312,8 +312,29 @@ export interface NvmSnapshot {
   root: string | null
   symlink: string | null
   mirror: string | null
+  npmMirror: string | null
   current: string | null
   installed: NvmInstalled[]
+}
+
+/** 可切换的 node 镜像。latest 是该镜像 `latest/SHASUMS256.txt` 报告的版本。 */
+export interface MirrorOption {
+  name: string
+  url: string
+  npmUrl: string
+  /** 该镜像当前 latest 指向的版本。取不到为 null。 */
+  latest: string | null
+  /** 是当前正在用的镜像。 */
+  active: boolean
+}
+
+/** 可安装版本：来自镜像的真实 index.json，且确认有 win-x64 包。 */
+export interface InstallableVersion {
+  version: string
+  date: string
+  lts: string | boolean
+  /** 这份列表是否来自镜像的 index.json（false 表示回退到 nvm 自带列表）。 */
+  fromIndex: boolean
 }
 
 /**
@@ -350,7 +371,9 @@ export interface ToolsetApi {
   /** pids 是预览里确认过的进程；不传时按查询重新解析。 */
   killByQuery: (query: string, pids?: number[]) => Promise<Result<KillOutcome>>
   nvmSnapshot: () => Promise<Result<NvmSnapshot>>
-  nvmAvailable: () => Promise<Result<string[]>>
+  nvmAvailable: () => Promise<Result<InstallableVersion[]>>
+  nvmMirrors: () => Promise<Result<MirrorOption[]>>
+  nvmSetMirror: (nodeUrl: string, npmUrl: string) => Promise<Result<NvmSnapshot>>
   nvmUse: (version: string) => Promise<Result<string>>
   nvmInstall: (version: string) => Promise<Result<string>>
   nvmUninstall: (version: string) => Promise<Result<string>>
@@ -423,6 +446,8 @@ export const IPC = {
   portsKillQuery: 'ports:kill-query',
   nvmSnapshot: 'nvm:snapshot',
   nvmAvailable: 'nvm:available',
+  nvmMirrors: 'nvm:mirrors',
+  nvmSetMirror: 'nvm:set-mirror',
   nvmUse: 'nvm:use',
   nvmInstall: 'nvm:install',
   nvmUninstall: 'nvm:uninstall',

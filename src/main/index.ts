@@ -7,7 +7,15 @@ import * as disk from './disk'
 import * as recommend from './recommend'
 import * as hosts from './hosts'
 import * as image from './image'
-import { installVersion, listAvailable, readSnapshot, uninstallVersion, useVersion } from './nvm'
+import {
+  installVersion,
+  listInstallable,
+  listMirrors,
+  readSnapshot,
+  setMirror,
+  uninstallVersion,
+  useVersion
+} from './nvm'
 import {
   assertKillMode,
   assertPid,
@@ -98,7 +106,12 @@ function registerIpc(): void {
     return killProcess(value.pid, value.mode)
   })
   handle(IPC.nvmSnapshot, (_payload, sink) => readSnapshot(sink))
-  handle(IPC.nvmAvailable, (_payload, sink) => listAvailable(sink))
+  handle(IPC.nvmAvailable, (_payload, sink) => listInstallable(sink))
+  handle(IPC.nvmMirrors, async () => listMirrors())
+  handle(IPC.nvmSetMirror, async (payload, sink) => {
+    const value = (payload ?? {}) as { nodeUrl?: unknown; npmUrl?: unknown }
+    return setMirror(value.nodeUrl, value.npmUrl, sink)
+  })
   handle(IPC.nvmUse, (payload, sink) => useVersion(payload, sink))
   handle(IPC.nvmInstall, (payload, sink) => installVersion(payload, sink))
   handle(IPC.nvmUninstall, (payload, sink) => uninstallVersion(payload, sink))

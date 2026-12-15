@@ -310,6 +310,46 @@ button:disabled {
   word-break: break-all;
 }
 
+/* 可点击的 fact（镜像那一格）：外观与普通卡片一致，但有悬停反馈。 */
+.fact-button {
+  border: 0;
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.fact-button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.fact-button:disabled {
+  cursor: default;
+}
+
+/* 镜像候选行：名称在左，latest 版本在右。 */
+.mirror-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  border: 0;
+  padding: 5px 8px;
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--fs-meta);
+  text-align: left;
+  cursor: pointer;
+}
+
+.mirror-row:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.6);
+}
+
+.mirror-row:disabled {
+  cursor: default;
+  opacity: 0.7;
+}
+
 .row {
   display: flex;
   align-items: center;

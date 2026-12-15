@@ -1,14 +1,23 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import type { NvmSnapshot } from '../../../shared/contract'
+import type { InstallableVersion, MirrorOption, NvmSnapshot } from '../../../shared/contract'
 
 const info = ref<NvmSnapshot | null>(null)
+/** 页面级故障：nvm 未检测到、快照读不到。操作失败只进输出区，不放这里。 */
 const error = ref<string | null>(null)
 const loading = ref(true)
 
-const available = ref<string[]>([])
+const available = ref<InstallableVersion[]>([])
 const availableLoaded = ref(false)
 const availableLoading = ref(false)
+/** 列表是否来自镜像 index.json。false 时提示它可能含装不上的版本。 */
+const availableFromIndex = ref(true)
+
+const mirrors = ref<MirrorOption[]>([])
+const mirrorOpen = ref(false)
+const mirrorBusy = ref(false)
+const customNode = ref('')
+const customNpm = ref('')
 
 const busy = ref<string | null>(null)
 const busyLabel = ref('')
@@ -26,7 +35,7 @@ const installedSet = computed(
   () => new Set((info.value?.installed ?? []).map((item) => item.version))
 )
 const installable = computed(() =>
-  available.value.filter((version) => !installedSet.value.has(version))
+  available.value.filter((item) => !installedSet.value.has(item.version))
 )
 
 let stopOutput: (() => void) | undefined
@@ -73,7 +82,8 @@ async function runAction(
   const result = await action()
   streamOutput.value = false
   if (!result.ok) {
-    error.value = result.error ?? '执行失败'
+    // 操作失败只进输出区，不再往顶部塞一份 —— 成功与失败都在同一个地方看。
+    log.value.push(`✗ ${label}失败：${result.error ?? '执行失败'}`)
     notice.value = null
   }
   busy.value = null
@@ -84,20 +94,65 @@ async function runAction(
 async function loadAvailable(): Promise<void> {
   if (availableLoading.value) return
   availableLoading.value = true
-  error.value = null
   log.value = []
+  streamOutput.value = true
   const result = await window.toolset.nvmAvailable()
-  availableLoading.value = false
+  streamOutput.value = false
   if (result.ok) {
     available.value = result.data
     availableLoaded.value = true
+    availableFromIndex.value = result.data.every((item) => item.fromIndex)
+    if (!availableFromIndex.value) {
+      log.value.push('这份列表来自 nvm 自带的 available，可能包含没有 64 位 Windows 包的版本')
+    }
   } else {
-    error.value = result.error
+    log.value.push(`✗ 取版本列表失败：${result.error}`)
+  }
+  availableLoading.value = false
+}
+
+/* ---------- 镜像 ---------- */
+
+async function openMirrors(): Promise<void> {
+  mirrorOpen.value = !mirrorOpen.value
+  if (!mirrorOpen.value || mirrors.value.length > 0) return
+  const result = await window.toolset.nvmMirrors()
+  if (result.ok) mirrors.value = result.data
+  else log.value.push(`✗ 读取镜像列表失败：${result.error}`)
+}
+
+async function switchMirror(option: MirrorOption): Promise<void> {
+  if (mirrorBusy.value) return
+  mirrorBusy.value = true
+  log.value = []
+  streamOutput.value = true
+  const result = await window.toolset.nvmSetMirror(option.url, option.npmUrl)
+  streamOutput.value = false
+  mirrorBusy.value = false
+  if (result.ok) {
+    info.value = result.data
+    mirrors.value = []
+    mirrorOpen.value = false
+    notice.value = `已切到${option.name}。可安装版本列表已重置，重新取一次即可。`
+    available.value = []
+    availableLoaded.value = false
+    await load()
+  } else {
+    log.value.push(`✗ 切换镜像失败：${result.error}`)
   }
 }
 
+async function applyCustomMirror(): Promise<void> {
+  const node = customNode.value.trim()
+  const npm = customNpm.value.trim()
+  if (!node || !npm) {
+    log.value.push('✗ 自定义镜像需要同时填 node 和 npm 两个地址')
+    return
+  }
+  await switchMirror({ name: '自定义镜像', url: node, npmUrl: npm, latest: null, active: false })
+}
+
 async function doSwitch(version: string): Promise<void> {
-  error.value = null
   await runAction(`use:${version}`, '切换', async () => {
     const result = await window.toolset.nvmUse(version)
     if (!result.ok) return { ok: false, error: result.error }
@@ -127,7 +182,6 @@ async function doSwitch(version: string): Promise<void> {
 async function doInstall(version: string): Promise<void> {
   const value = version.trim()
   if (!value) return
-  error.value = null
   await runAction(`install:${value}`, '安装', async () => {
     const result = await window.toolset.nvmInstall(value)
     if (result.ok) {
@@ -202,8 +256,40 @@ onUnmounted(() => {
         <div class="fact">
           软链接<b>{{ info?.symlink ?? '—' }}</b>
         </div>
-        <div class="fact">
-          镜像<b>{{ info?.mirror ?? '—' }}</b>
+        <button class="fact fact-button" type="button" :disabled="mirrorBusy" @click="openMirrors">
+          镜像（点击切换）<b>{{ info?.mirror ?? '—' }}</b>
+        </button>
+      </div>
+
+      <!-- 镜像候选：每项显示它 latest 指向的版本，陈旧的一眼能看出来 -->
+      <div v-if="mirrorOpen" class="confirm">
+        <p><b>选择 Node 镜像</b></p>
+        <p class="meta">
+          nvm 判断「版本是否已发布」靠的是镜像的 latest 别名。latest 陈旧时会误报「not yet
+          released」，装不了新版本。
+        </p>
+        <div class="target-list">
+          <button
+            v-for="option in mirrors"
+            :key="option.url"
+            class="mirror-row"
+            type="button"
+            :disabled="mirrorBusy || option.active"
+            @click="switchMirror(option)"
+          >
+            <span class="target-name">{{ option.name }}</span>
+            <span v-if="option.active" class="badge">当前</span>
+            <span class="target-ports"> latest {{ option.latest ?? '取不到' }} </span>
+          </button>
+          <p v-if="mirrors.length === 0" class="empty">正在探测各镜像…</p>
+        </div>
+        <div class="toolbar">
+          <input v-model="customNode" type="text" placeholder="自定义 node 镜像地址" />
+          <input v-model="customNpm" type="text" placeholder="自定义 npm 镜像地址" />
+          <button class="ghost" type="button" :disabled="mirrorBusy" @click="applyCustomMirror">
+            应用
+          </button>
+          <button class="texty" type="button" @click="mirrorOpen = false">关闭</button>
         </div>
       </div>
 
@@ -228,7 +314,8 @@ onUnmounted(() => {
       </div>
 
       <p v-if="notice" class="notice">{{ notice }}</p>
-      <p v-if="error" class="notice danger">{{ error }}</p>
+      <!-- 页面级故障（快照都读不到）才在这里显示；操作成败统一看下面的输出区 -->
+      <p v-if="error && !info" class="notice danger">{{ error }}</p>
 
       <h2 class="sect">已安装</h2>
       <p v-if="!info || info.installed.length === 0" class="empty">没有已安装的版本</p>
@@ -268,16 +355,20 @@ onUnmounted(() => {
           安装
         </button>
       </div>
+      <p v-if="availableLoaded && installable.length === 0" class="empty">
+        可安装的版本都已经装过了
+      </p>
       <div v-if="availableLoaded" class="versions">
         <button
-          v-for="version in installable"
-          :key="version"
+          v-for="item in installable"
+          :key="item.version"
           class="texty"
           type="button"
           :disabled="Boolean(busy)"
-          @click="doInstall(version)"
+          :title="item.date ? `发布于 ${item.date}` : ''"
+          @click="doInstall(item.version)"
         >
-          {{ version }}
+          {{ item.version }}
         </button>
       </div>
 

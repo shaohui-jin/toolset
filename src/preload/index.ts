@@ -20,6 +20,8 @@ import {
   type MigratePlan,
   type MigrateResult,
   type NvmSnapshot,
+  type InstallableVersion,
+  type MirrorOption,
   type PickedImage,
   type PortProcess,
   type RegistrySpeed,
@@ -38,7 +40,10 @@ const toolset: ToolsetApi = {
   killByQuery: (query: string, pids?: number[]): Promise<Result<KillOutcome>> =>
     ipcRenderer.invoke(IPC.portsKillQuery, { query, pids }),
   nvmSnapshot: (): Promise<Result<NvmSnapshot>> => ipcRenderer.invoke(IPC.nvmSnapshot),
-  nvmAvailable: (): Promise<Result<string[]>> => ipcRenderer.invoke(IPC.nvmAvailable),
+  nvmAvailable: (): Promise<Result<InstallableVersion[]>> => ipcRenderer.invoke(IPC.nvmAvailable),
+  nvmMirrors: (): Promise<Result<MirrorOption[]>> => ipcRenderer.invoke(IPC.nvmMirrors),
+  nvmSetMirror: (nodeUrl: string, npmUrl: string): Promise<Result<NvmSnapshot>> =>
+    ipcRenderer.invoke(IPC.nvmSetMirror, { nodeUrl, npmUrl }),
   nvmUse: (version: string): Promise<Result<string>> => ipcRenderer.invoke(IPC.nvmUse, version),
   nvmInstall: (version: string): Promise<Result<string>> =>
     ipcRenderer.invoke(IPC.nvmInstall, version),
