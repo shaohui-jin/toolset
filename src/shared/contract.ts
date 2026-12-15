@@ -6,6 +6,300 @@ export interface PortProcess {
   exePath: string
   addresses: string[]
   ports: number[]
+  /** 本机同名进程总数。chrome 这类软件一个端口背后往往有几十个同名进程。 */
+  sameNameCount: number
+}
+
+/** 结束范围：只结束这个 PID，或结束所有同名进程。`query` 用于按输入框解析出的目标批量结束。 */
+export type KillMode = 'single' | 'all-by-name' | 'query'
+
+export interface KillOutcome {
+  name: string
+  mode: KillMode
+  killed: number
+  /**
+   * 轮到自己之前就已经退出的进程数。按名批量结束时很常见：
+   * 主进程被结束后，子进程会跟着一起退出，这时 Stop-Process 会报「找不到进程」，
+   * 但那不是失败。单独计数，不混进 failed，也别显示成「没结束」。
+   */
+  vanished: number
+  /** 结束失败的 PID 与系统原文，常见原因是权限不够。 */
+  failed: { pid: number; error: string }[]
+}
+
+export type KillTargetKind = 'pid' | 'name' | 'port'
+
+export interface KillTargetProcess {
+  pid: number
+  name: string
+  exePath: string
+  ports: number[]
+  /** 该进程是否在监听端口。按名字结束时，没监听的进程也会被列出来。 */
+  listening: boolean
+}
+
+export interface KillTarget {
+  /** 解析失败时为 null，此时看 note。 */
+  kind: KillTargetKind | null
+  /** 给人看的解析结论，例如「按进程名 chrome.exe」。 */
+  label: string
+  processes: KillTargetProcess[]
+  /** 命中了保护名单的原因，此时不允许执行。 */
+  blocked: string | null
+  /** 没找到目标或查询无效时的说明。 */
+  note: string | null
+}
+
+/* ---------- npm 源 ---------- */
+
+export interface RegistrySource {
+  id: string
+  name: string
+  url: string
+}
+
+export interface RegistrySpeed {
+  id: string
+  name: string
+  url: string
+  /** 元数据请求耗时（毫秒），两轮取中位数。超时为 null。 */
+  metaMs: number | null
+  /** tarball 下载速度 MB/s，两轮取中位数。超时为 null。 */
+  mbps: number | null
+  /** 失败原因。测通时为 null。 */
+  error: string | null
+}
+
+export interface RegistryState {
+  /** 当前 ~/.npmrc 里的 registry，没有配置时为 null。 */
+  current: string | null
+  /** ~/.npmrc 的实际路径。 */
+  userconfig: string
+  sources: RegistrySource[]
+  speeds: RegistrySpeed[]
+  hasBackup: boolean
+}
+
+/* ---------- 磁盘扫描与迁移 ---------- */
+
+export type DiskNodeState =
+  /** 可以正常勾选、迁移、删除 */
+  | 'normal'
+  /** 系统目录或目录根本身，禁止操作 */
+  | 'protected'
+  /** 已经是 junction，展开会跟随，不重复统计体积 */
+  | 'link'
+  /** 和当前扫描根同卷，迁移到同卷没有意义 */
+  | 'sameVolume'
+
+export interface DiskNode {
+  path: string
+  name: string
+  /** 目录还是文件。文件不参与 junction 迁移。 */
+  kind: 'dir' | 'file'
+  /**
+   * 字节数。文件就是文件大小，目录是递归总和。
+   * null 表示后台还在统计 —— 目录体积要递归整棵子树，大目录（比如 C:\Windows）
+   * 要几十秒，不能让它挡住列表渲染，所以先出名字、体积后填。
+   */
+  size: number | null
+  /** 文件数。null 同 size，表示还没统计。 */
+  files: number | null
+  /** 该层内是否还有子项可展开。 */
+  expandable: boolean
+  state: DiskNodeState
+  /** 状态说明或警告，直接给人看。 */
+  note: string | null
+  /** 体积是否来自缓存（没真正扫盘）。界面据此提示「缓存」并省掉转圈。 */
+  fromCache: boolean
+}
+
+/** 单个节点的体积统计结果，逐项推给界面填坑。 */
+export interface DiskNodeSize {
+  /** 属于哪次列表请求，用来丢弃切盘后的过期事件。 */
+  root: string
+  path: string
+  size: number
+  files: number
+  /** true 表示命中缓存，没真正扫盘。界面可以据此区分「秒出」与「刚算完」。 */
+  cached: boolean
+}
+
+export interface DiskListing {
+  /** 当前列的是哪个目录（盘符根或子目录）。 */
+  root: string
+  /** 这一层所在卷的盘符，用来判断同卷迁移。 */
+  volume: string
+  nodes: DiskNode[]
+  /** 磁盘总量与剩余，方便界面显示。 */
+  totalBytes: number
+  freeBytes: number
+}
+
+export interface DiskVolumeInfo {
+  letter: string
+  label: string
+  totalBytes: number
+  freeBytes: number
+}
+
+/* ---------- 推荐清理 ---------- */
+
+/** 风险等级：safe 删了自动重建；careful 需要多看一眼。 */
+export type SuggestionRisk = 'safe' | 'careful'
+
+export type SuggestionCategory =
+  '包管理' | '构建缓存' | 'IDE' | '浏览器' | '临时' | '旧版本' | '回收站'
+
+export interface Suggestion {
+  id: string
+  /** 给人看的名字，例如「npm 缓存」。 */
+  name: string
+  /** 实际要删的路径。一条规则可能命中多个目录时合并成一个，这里给主路径。 */
+  path: string
+  category: SuggestionCategory
+  risk: SuggestionRisk
+  size: number
+  files: number
+  /** false 表示只提示、不由这里删（例如 Docker 的 vhdx）。 */
+  deletable: boolean
+  /** 删除后会发生什么，直接说清。 */
+  impact: string
+  /** 命中这条规则的原因，例如「版本 2025.1 低于已安装的 2025.2」。 */
+  reason: string
+  /** 该规则覆盖到的全部路径（合并多条时用）。删除时按这个列表逐个删。 */
+  paths: string[]
+}
+
+export interface SuggestionScan {
+  scanning: boolean
+  done: number
+  total: number
+  items: Suggestion[]
+  /** 本次扫描完成的时刻。 */
+  scannedAt: number | null
+}
+
+/** 正占用某个文件的进程。用 Windows Restart Manager 查出，比「试删看能不能删掉」有用。 */
+export interface FileHolder {
+  pid: number
+  name: string
+}
+
+/**
+ * 迁移策略：
+ *   - config   有官方配置项，改配置即可（npm 缓存、pnpm 仓库、Electron 缓存）
+ *   - junction 没有配置项，搬走 + 原位建 junction，程序按原路径仍能访问
+ *   - move     文件直接移走，不留链接（文件不需要按原路径被引用）
+ */
+export type MigrateStrategy = 'config' | 'junction' | 'move'
+
+export interface MigratePlan {
+  source: string
+  dest: string
+  /** 目标根目录，执行时必须原样回传。不要从 dest 反推：盘符根会被解析成相对路径。 */
+  destRoot: string
+  strategy: MigrateStrategy
+  /** 改配置时提示写到哪里、写什么；junction 时为 null。 */
+  configHint: { file: string; key: string; value: string } | null
+  /** 阻塞性问题，非空时不允许执行。 */
+  blockers: string[]
+  /** 提醒，不阻塞。 */
+  warnings: string[]
+  /** 预计搬运字节数。 */
+  bytes: number
+}
+
+export interface MigrateResult {
+  source: string
+  dest: string
+  strategy: MigrateStrategy
+  movedBytes: number
+  /** junction 是否建立成功。config / move 策略为 null。 */
+  linked: boolean | null
+  durationMs: number
+  /**
+   * config 策略改动前的配置值。还原时要写回去，
+   * 否则配置会继续指向已被删掉的目标目录。
+   */
+  previousConfig: string | null
+  /** config 策略改动的是哪个键、在哪个文件，还原时按它写回。 */
+  configHint: { file: string; key: string; value: string } | null
+  /** 迁移成功但暂存目录没能删掉时的路径，提醒用户手动清理。 */
+  leftover: string | null
+}
+
+export interface MigrateLogEntry extends MigrateResult {
+  at: number
+  /** 是否已还原。 */
+  restored: boolean
+}
+
+export interface DiskDeleteResult {
+  path: string
+  freed: number
+  /** 删除失败的条目数与第一条原因。文件被占用很常见。 */
+  failedCount: number
+  firstError: string | null
+  /** 删除失败时占用该路径的进程。界面用来提示「先关掉哪个程序」。 */
+  holders?: FileHolder[]
+}
+
+/* ---------- 图片压缩 ---------- */
+
+export type ImageFormat = 'webp' | 'jpeg' | 'png'
+
+export interface PickedImage {
+  path: string
+  name: string
+  size: number
+  /** 原图的 base64（不含 data: 前缀），渲染进程直接喂给 Image / createImageBitmap。 */
+  base64: string
+  mime: string
+}
+
+export interface ImageSaveInput {
+  /** 目标文件的完整路径，由主进程在 pick 时给过，这里只回传同一个值。 */
+  sourcePath: string
+  format: ImageFormat
+  /** base64 编码后的图片字节。 */
+  base64: string
+}
+
+export interface ImageSaveResult {
+  path: string
+  size: number
+}
+
+/* ---------- hosts ---------- */
+
+export interface HostsProfile {
+  id: string
+  name: string
+  /** 每行形如 `127.0.0.1 api.example.com`，一个 IP 可跟多个域名。 */
+  entries: string[]
+}
+
+export interface HostsSnapshot {
+  /** hosts 文件路径。 */
+  file: string
+  readable: boolean
+  /** 当前托管块里的行（不含标记行）。 */
+  managed: string[]
+  /** 托管块之外用户自己的内容，只读展示。 */
+  others: string[]
+  /** 上次应用过的方案 id，用于界面上高亮。 */
+  appliedProfileId: string | null
+  profiles: HostsProfile[]
+  /** 备份文件是否存在。 */
+  hasBackup: boolean
+}
+
+export interface HostsApplyResult {
+  /** 提权进程是否成功启动并正常结束。 */
+  applied: boolean
+  /** 应用后重新读到的托管行。 */
+  managed: string[]
 }
 
 export interface NvmInstalled {
@@ -51,7 +345,10 @@ export interface UpdateState {
 
 export interface ToolsetApi {
   listPorts: () => Promise<Result<PortProcess[]>>
-  killProcess: (pid: number) => Promise<Result<null>>
+  killProcess: (pid: number, mode: KillMode) => Promise<Result<KillOutcome>>
+  resolveKill: (query: string) => Promise<Result<KillTarget>>
+  /** pids 是预览里确认过的进程；不传时按查询重新解析。 */
+  killByQuery: (query: string, pids?: number[]) => Promise<Result<KillOutcome>>
   nvmSnapshot: () => Promise<Result<NvmSnapshot>>
   nvmAvailable: () => Promise<Result<string[]>>
   nvmUse: (version: string) => Promise<Result<string>>
@@ -64,6 +361,55 @@ export interface ToolsetApi {
   updateDownload: () => Promise<Result<UpdateState>>
   updateInstall: () => Promise<Result<null>>
   onUpdateState: (listener: (state: UpdateState) => void) => () => void
+
+  /* 图片压缩 */
+  imagePick: () => Promise<Result<PickedImage[]>>
+  imageSave: (input: ImageSaveInput) => Promise<Result<ImageSaveResult>>
+
+  /* npm 源 */
+  registryState: () => Promise<Result<RegistryState>>
+  registryTest: () => Promise<Result<RegistrySpeed[]>>
+  registrySet: (url: string) => Promise<Result<RegistryState>>
+  registryRestore: () => Promise<Result<RegistryState>>
+  onRegistryProgress: (listener: (tested: number, total: number) => void) => () => void
+
+  /* 磁盘 */
+  diskVolumes: () => Promise<Result<DiskVolumeInfo[]>>
+  diskList: (dir: string, showHidden?: boolean) => Promise<Result<DiskListing>>
+  diskPickDir: () => Promise<Result<string | null>>
+  diskDelete: (paths: string[]) => Promise<Result<DiskDeleteResult[]>>
+  /** 只删一项，供界面逐行异步处理（每行独立转圈，不阻塞其他操作）。 */
+  diskRemoveOne: (path: string) => Promise<Result<DiskDeleteResult>>
+  diskPlanMigrate: (source: string, destRoot: string) => Promise<Result<MigratePlan>>
+  diskPickDest: () => Promise<Result<string | null>>
+  diskMigrate: (source: string, destRoot: string) => Promise<Result<MigrateResult>>
+  diskMigrateLog: () => Promise<Result<MigrateLogEntry[]>>
+  diskRestore: (source: string) => Promise<Result<MigrateResult>>
+  /** 查某个文件或目录正被哪些进程占用。 */
+  diskHolders: (path: string) => Promise<Result<FileHolder[]>>
+  onDiskProgress: (listener: (path: string, done: number, total: number) => void) => () => void
+  /** 逐个节点体积统计完成时推送，界面用它填「统计中」的坑。 */
+  onDiskNodeSize: (listener: (item: DiskNodeSize) => void) => () => void
+  /** 开始统计某一项时推送，界面用它显示「正在算 X」。 */
+  onDiskMeasureStart: (listener: (item: { root: string; path: string }) => void) => () => void
+  /** 清空体积缓存，下次进入目录重新统计。返回清空后的条目数。 */
+  diskClearCache: () => Promise<Result<{ entries: number }>>
+
+  /* 推荐清理 */
+  /** 扫描已知安全位置，返回可回收清单。 */
+  diskSuggestions: () => Promise<Result<SuggestionScan>>
+  /** 推荐扫描进度。 */
+  onSuggestionProgress: (listener: (done: number, total: number) => void) => () => void
+  /** 每算出一条推荐就推送，界面边扫边显示。 */
+  onSuggestionFound: (listener: (item: Suggestion) => void) => () => void
+
+  /* hosts */
+  hostsSnapshot: () => Promise<Result<HostsSnapshot>>
+  hostsSaveProfile: (profile: HostsProfile) => Promise<Result<HostsSnapshot>>
+  hostsDeleteProfile: (id: string) => Promise<Result<HostsSnapshot>>
+  hostsApply: (profileId: string) => Promise<Result<HostsApplyResult>>
+  hostsRestore: () => Promise<Result<HostsApplyResult>>
+
   windowMinimize: () => Promise<void>
   windowToggleMaximize: () => Promise<void>
   windowClose: () => Promise<void>
@@ -73,6 +419,8 @@ export interface ToolsetApi {
 export const IPC = {
   portsList: 'ports:list',
   portsKill: 'ports:kill',
+  portsResolve: 'ports:resolve',
+  portsKillQuery: 'ports:kill-query',
   nvmSnapshot: 'nvm:snapshot',
   nvmAvailable: 'nvm:available',
   nvmUse: 'nvm:use',
@@ -85,6 +433,36 @@ export const IPC = {
   updateDownload: 'update:download',
   updateInstall: 'update:install',
   updateChanged: 'update:changed',
+  imagePick: 'image:pick',
+  imageSave: 'image:save',
+  hostsSnapshot: 'hosts:snapshot',
+  hostsSaveProfile: 'hosts:save-profile',
+  hostsDeleteProfile: 'hosts:delete-profile',
+  hostsApply: 'hosts:apply',
+  hostsRestore: 'hosts:restore',
+  registryState: 'registry:state',
+  registryTest: 'registry:test',
+  registrySet: 'registry:set',
+  registryRestore: 'registry:restore',
+  registryProgress: 'registry:progress',
+  diskVolumes: 'disk:volumes',
+  diskList: 'disk:list',
+  diskNodeSize: 'disk:node-size',
+  diskMeasureStart: 'disk:measure-start',
+  diskClearCache: 'disk:clear-cache',
+  diskSuggestions: 'disk:suggestions',
+  diskSuggestionProgress: 'disk:suggestion-progress',
+  diskSuggestionFound: 'disk:suggestion-found',
+  diskPickDir: 'disk:pick-dir',
+  diskDelete: 'disk:delete',
+  diskRemoveOne: 'disk:remove-one',
+  diskPlanMigrate: 'disk:plan-migrate',
+  diskPickDest: 'disk:pick-dest',
+  diskMigrate: 'disk:migrate',
+  diskMigrateLog: 'disk:migrate-log',
+  diskRestore: 'disk:restore',
+  diskHolders: 'disk:holders',
+  diskProgress: 'disk:progress',
   windowMinimize: 'window:minimize',
   windowToggleMaximize: 'window:toggle-maximize',
   windowClose: 'window:close',

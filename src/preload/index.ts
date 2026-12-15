@@ -1,8 +1,29 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import {
   IPC,
+  type DiskDeleteResult,
+  type DiskListing,
+  type DiskNodeSize,
+  type DiskVolumeInfo,
+  type SuggestionScan,
+  type Suggestion,
+  type FileHolder,
+  type HostsApplyResult,
+  type HostsProfile,
+  type HostsSnapshot,
+  type ImageSaveInput,
+  type ImageSaveResult,
+  type KillMode,
+  type KillOutcome,
+  type KillTarget,
+  type MigrateLogEntry,
+  type MigratePlan,
+  type MigrateResult,
   type NvmSnapshot,
+  type PickedImage,
   type PortProcess,
+  type RegistrySpeed,
+  type RegistryState,
   type Result,
   type ToolsetApi,
   type UpdateState
@@ -10,7 +31,12 @@ import {
 
 const toolset: ToolsetApi = {
   listPorts: (): Promise<Result<PortProcess[]>> => ipcRenderer.invoke(IPC.portsList),
-  killProcess: (pid: number): Promise<Result<null>> => ipcRenderer.invoke(IPC.portsKill, pid),
+  killProcess: (pid: number, mode: KillMode): Promise<Result<KillOutcome>> =>
+    ipcRenderer.invoke(IPC.portsKill, { pid, mode }),
+  resolveKill: (query: string): Promise<Result<KillTarget>> =>
+    ipcRenderer.invoke(IPC.portsResolve, query),
+  killByQuery: (query: string, pids?: number[]): Promise<Result<KillOutcome>> =>
+    ipcRenderer.invoke(IPC.portsKillQuery, { query, pids }),
   nvmSnapshot: (): Promise<Result<NvmSnapshot>> => ipcRenderer.invoke(IPC.nvmSnapshot),
   nvmAvailable: (): Promise<Result<string[]>> => ipcRenderer.invoke(IPC.nvmAvailable),
   nvmUse: (version: string): Promise<Result<string>> => ipcRenderer.invoke(IPC.nvmUse, version),
@@ -33,6 +59,92 @@ const toolset: ToolsetApi = {
     ipcRenderer.on(IPC.updateChanged, handler)
     return () => ipcRenderer.removeListener(IPC.updateChanged, handler)
   },
+  /* 图片压缩 */
+  imagePick: (): Promise<Result<PickedImage[]>> => ipcRenderer.invoke(IPC.imagePick),
+  imageSave: (input: ImageSaveInput): Promise<Result<ImageSaveResult>> =>
+    ipcRenderer.invoke(IPC.imageSave, input),
+
+  /* hosts */
+  hostsSnapshot: (): Promise<Result<HostsSnapshot>> => ipcRenderer.invoke(IPC.hostsSnapshot),
+  hostsSaveProfile: (profile: HostsProfile): Promise<Result<HostsSnapshot>> =>
+    ipcRenderer.invoke(IPC.hostsSaveProfile, profile),
+  hostsDeleteProfile: (id: string): Promise<Result<HostsSnapshot>> =>
+    ipcRenderer.invoke(IPC.hostsDeleteProfile, id),
+  hostsApply: (profileId: string): Promise<Result<HostsApplyResult>> =>
+    ipcRenderer.invoke(IPC.hostsApply, profileId),
+  hostsRestore: (): Promise<Result<HostsApplyResult>> => ipcRenderer.invoke(IPC.hostsRestore),
+
+  /* npm 源 */
+  registryState: (): Promise<Result<RegistryState>> => ipcRenderer.invoke(IPC.registryState),
+  registryTest: (): Promise<Result<RegistrySpeed[]>> => ipcRenderer.invoke(IPC.registryTest),
+  registrySet: (url: string): Promise<Result<RegistryState>> =>
+    ipcRenderer.invoke(IPC.registrySet, url),
+  registryRestore: (): Promise<Result<RegistryState>> => ipcRenderer.invoke(IPC.registryRestore),
+  onRegistryProgress: (listener: (tested: number, total: number) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, tested: number, total: number): void =>
+      listener(tested, total)
+    ipcRenderer.on(IPC.registryProgress, handler)
+    return () => ipcRenderer.removeListener(IPC.registryProgress, handler)
+  },
+
+  /* 磁盘 */
+  diskVolumes: (): Promise<Result<DiskVolumeInfo[]>> => ipcRenderer.invoke(IPC.diskVolumes),
+  diskList: (dir: string, showHidden?: boolean): Promise<Result<DiskListing>> =>
+    ipcRenderer.invoke(IPC.diskList, { dir, showHidden: Boolean(showHidden) }),
+  diskPickDir: (): Promise<Result<string | null>> => ipcRenderer.invoke(IPC.diskPickDir),
+  diskPickDest: (): Promise<Result<string | null>> => ipcRenderer.invoke(IPC.diskPickDest),
+  diskDelete: (paths: string[]): Promise<Result<DiskDeleteResult[]>> =>
+    ipcRenderer.invoke(IPC.diskDelete, paths),
+  diskRemoveOne: (path: string): Promise<Result<DiskDeleteResult>> =>
+    ipcRenderer.invoke(IPC.diskRemoveOne, path),
+  diskPlanMigrate: (source: string, destRoot: string): Promise<Result<MigratePlan>> =>
+    ipcRenderer.invoke(IPC.diskPlanMigrate, { source, destRoot }),
+  diskMigrate: (source: string, destRoot: string): Promise<Result<MigrateResult>> =>
+    ipcRenderer.invoke(IPC.diskMigrate, { source, destRoot }),
+  diskMigrateLog: (): Promise<Result<MigrateLogEntry[]>> => ipcRenderer.invoke(IPC.diskMigrateLog),
+  diskRestore: (source: string): Promise<Result<MigrateResult>> =>
+    ipcRenderer.invoke(IPC.diskRestore, source),
+  diskHolders: (path: string): Promise<Result<FileHolder[]>> =>
+    ipcRenderer.invoke(IPC.diskHolders, path),
+  onDiskProgress: (listener: (path: string, done: number, total: number) => void): (() => void) => {
+    const handler = (
+      _event: Electron.IpcRendererEvent,
+      path: string,
+      done: number,
+      total: number
+    ): void => listener(path, done, total)
+    ipcRenderer.on(IPC.diskProgress, handler)
+    return () => ipcRenderer.removeListener(IPC.diskProgress, handler)
+  },
+  onDiskNodeSize: (listener: (item: DiskNodeSize) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, item: DiskNodeSize): void => listener(item)
+    ipcRenderer.on(IPC.diskNodeSize, handler)
+    return () => ipcRenderer.removeListener(IPC.diskNodeSize, handler)
+  },
+  diskClearCache: (): Promise<Result<{ entries: number }>> =>
+    ipcRenderer.invoke(IPC.diskClearCache),
+  /* 推荐清理 */
+  diskSuggestions: (): Promise<Result<SuggestionScan>> => ipcRenderer.invoke(IPC.diskSuggestions),
+  onSuggestionProgress: (listener: (done: number, total: number) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, done: number, total: number): void =>
+      listener(done, total)
+    ipcRenderer.on(IPC.diskSuggestionProgress, handler)
+    return () => ipcRenderer.removeListener(IPC.diskSuggestionProgress, handler)
+  },
+  onSuggestionFound: (listener: (item: Suggestion) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, item: Suggestion): void => listener(item)
+    ipcRenderer.on(IPC.diskSuggestionFound, handler)
+    return () => ipcRenderer.removeListener(IPC.diskSuggestionFound, handler)
+  },
+  onDiskMeasureStart: (listener: (item: { root: string; path: string }) => void): (() => void) => {
+    const handler = (
+      _event: Electron.IpcRendererEvent,
+      item: { root: string; path: string }
+    ): void => listener(item)
+    ipcRenderer.on(IPC.diskMeasureStart, handler)
+    return () => ipcRenderer.removeListener(IPC.diskMeasureStart, handler)
+  },
+
   windowMinimize: (): Promise<void> => ipcRenderer.invoke(IPC.windowMinimize),
   windowToggleMaximize: (): Promise<void> => ipcRenderer.invoke(IPC.windowToggleMaximize),
   windowClose: (): Promise<void> => ipcRenderer.invoke(IPC.windowClose),

@@ -145,6 +145,19 @@ button {
   margin-top: 2px;
 }
 
+/* 侧栏分组标题：比入口文字更小更淡，只做分段用。 */
+.grouplabel {
+  margin: 8px 9px 3px;
+  color: rgba(250, 250, 249, 0.42);
+  font-size: var(--fs-chip);
+  line-height: var(--lh-tight);
+  letter-spacing: 0.04em;
+}
+
+.grouplabel:first-child {
+  margin-top: 0;
+}
+
 .nav button[aria-current='page'] {
   background: rgba(255, 255, 255, 0.16);
 }
@@ -256,6 +269,16 @@ h2 {
   color: var(--danger);
 }
 
+/* 白底的危险按钮：用于「结束全部 N 个」这类会牵动一批进程的操作。 */
+.ghost.danger {
+  background: rgba(180, 35, 24, 0.1);
+  color: var(--danger);
+}
+
+.ghost.danger:hover:not(:disabled) {
+  background: rgba(180, 35, 24, 0.16);
+}
+
 button:disabled {
   cursor: not-allowed;
   opacity: 0.55;
@@ -344,6 +367,13 @@ button:disabled {
   color: var(--ok);
   font-size: var(--fs-chip);
   line-height: 1;
+}
+
+/* 同名进程计数：只是提示，不该和「当前版本」那种强调色抢注意力。 */
+.badge.muted {
+  margin-left: 6px;
+  background: rgba(28, 25, 23, 0.08);
+  color: var(--muted);
 }
 
 /* 滚动条：尺寸与 git-cockpit 一致。暗底用浅色滑块，亮底同透明度改深色。 */
@@ -477,6 +507,88 @@ button:disabled {
   margin: 0;
 }
 
+.confirm p + p {
+  margin-top: 4px;
+}
+
+/* 搜索框下面的用法提示：一行小字，别抢视觉。 */
+.hint {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: var(--fs-chip);
+  line-height: var(--lh-tight);
+}
+
+.hint code {
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgba(28, 25, 23, 0.07);
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-size: 11px;
+}
+
+.danger-text {
+  color: var(--danger);
+}
+
+/* 预览里的进程清单：最多 6 行，再多内部滚动，别把侧栏撑飞。 */
+.target-list {
+  margin: 6px 0 0;
+  max-height: 132px;
+  overflow: auto;
+  border-radius: var(--radius-card);
+  background: rgba(28, 25, 23, 0.04);
+}
+
+.target-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 8px;
+  font-size: var(--fs-chip);
+  line-height: var(--lh-tight);
+  white-space: nowrap;
+}
+
+.target-row + .target-row {
+  border-top: 1px solid rgba(28, 25, 23, 0.05);
+}
+
+.target-pid {
+  flex: none;
+  width: 68px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.target-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+.target-ports {
+  flex: none;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.target-list::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.target-list::-webkit-scrollbar-thumb {
+  border-radius: 4px;
+  background: rgb(28 25 23 / 0.18);
+}
+
+.target-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
 .confirm .toolbar {
   margin: 8px 0 0;
 }
@@ -594,4 +706,349 @@ button:disabled {
   color: #fca5a5;
   font-size: var(--fs-chip);
   line-height: var(--lh-tight);
+}
+
+/* ---------- 以下为四项本机工具共用 ---------- */
+
+/* 一行放多个小字段：格式、最大宽度这类。 */
+.inline-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+  margin: 8px 0;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: var(--fs-chip);
+  line-height: var(--lh-tight);
+  color: var(--muted);
+}
+
+.field.wide {
+  flex: 1;
+  min-width: 180px;
+}
+
+.field input[type='number'],
+.field input[type='text'],
+.field select {
+  height: var(--ctl-h);
+  min-width: 92px;
+  border: 0;
+  border-radius: var(--radius-ctl);
+  padding: 0 9px;
+  background: rgba(255, 255, 255, 0.6);
+  color: var(--ink);
+  font-size: var(--fs-meta);
+}
+
+.field input[type='range'] {
+  width: 132px;
+  accent-color: var(--ok);
+}
+
+/* 一个字段独占整行的 fact。 */
+.fact.wide {
+  flex: 1;
+  min-width: 220px;
+}
+
+/* hosts 方案行：当前已应用的那个给个底色，一眼看出生效的是哪套。 */
+.row.active {
+  background: rgba(15, 118, 110, 0.08);
+}
+
+/* hosts 条目编辑：等宽、可换行。 */
+.code-input {
+  width: 100%;
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--radius-card);
+  background: rgba(255, 255, 255, 0.6);
+  color: var(--ink);
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-size: var(--fs-meta);
+  line-height: 1.5;
+  resize: vertical;
+}
+
+/* 图片行：比普通行高一点，要塞下文件名、尺寸与两三个按钮。 */
+.img-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: var(--row-pad-y) 2px;
+  border-top: 1px solid rgba(28, 25, 23, 0.06);
+}
+
+/* 勾选框独占一小格，后面跟一行说明。 */
+.checkline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: var(--fs-chip);
+}
+
+.checkline input[type='checkbox'] {
+  width: 13px;
+  height: 13px;
+  accent-color: var(--ok);
+  cursor: pointer;
+}
+
+/* 每个源一行：文字在上，速度条在下，右端是切换按钮。 */
+.speed-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: var(--row-pad-y) 2px;
+  border-top: 1px solid rgba(28, 25, 23, 0.06);
+}
+
+.speed-bar {
+  width: 100%;
+  margin-top: 4px;
+}
+
+/* 体积/速度占比横条：只表达比例，不做刻度。 */
+.bar {
+  display: block;
+  height: 5px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: rgba(28, 25, 23, 0.08);
+}
+
+.bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--ok);
+}
+
+/* ---------- 磁盘页 ---------- */
+
+/* 盘符卡片：一行排开，点一下进入该盘根目录。 */
+.vol-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 6px 0 10px;
+}
+
+/* 当前正在浏览的盘，描一圈边框，避免「点了哪个盘」靠猜。 */
+.vol-card.active {
+  outline: 1.5px solid var(--ok);
+  outline-offset: -1.5px;
+  background: rgba(15, 118, 110, 0.1);
+}
+
+/* 带转圈的一行提示：读取目录、统计体积都用它。 */
+.loading-line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+/* 体积来自缓存的说明：比普通提示更淡，它只是信息不是操作。 */
+.cache-line {
+  background: rgba(28, 25, 23, 0.05);
+  color: var(--muted);
+}
+
+/* ---------- 推荐清理 ---------- */
+
+/* 推荐项行：比目录行略高，要放下影响说明与命中原因。 */
+.sug-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 7px 2px;
+  border-top: 1px solid rgba(28, 25, 23, 0.06);
+}
+
+/* careful 项用暖色底纹区分，提醒「删之前多看一眼」。 */
+.sug-careful {
+  background: rgba(180, 108, 24, 0.05);
+}
+
+.sug-size {
+  flex: none;
+  width: 68px;
+  color: var(--ink);
+  font-size: var(--fs-meta);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+/* 「需留意」徽标：与普通 muted 徽标拉开区别。 */
+.badge.warn {
+  margin-left: 6px;
+  background: rgba(180, 108, 24, 0.16);
+  color: #8a5200;
+}
+
+.vol-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 118px;
+  border: 0;
+  border-radius: var(--radius-card);
+  padding: 8px 11px;
+  background: rgba(255, 255, 255, 0.6);
+  color: var(--ink);
+  text-align: left;
+}
+
+.vol-card:hover {
+  background: rgba(255, 255, 255, 0.82);
+}
+
+.vol-name {
+  font-size: var(--fs-title);
+  font-weight: 650;
+}
+
+.vol-free {
+  color: var(--muted);
+  font-size: var(--fs-chip);
+  font-variant-numeric: tabular-nums;
+}
+
+.vol-fill {
+  background: var(--danger);
+}
+
+/* 面包屑：路径可点回上层。 */
+.crumb-bar {
+  align-items: center;
+  gap: 8px;
+}
+
+.crumbs {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.crumb {
+  border: 0;
+  border-radius: 6px;
+  padding: 2px 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-chip);
+}
+
+.crumb:hover {
+  background: rgba(255, 255, 255, 0.62);
+  color: var(--ink);
+}
+
+.crumb + .crumb::before {
+  content: '› ';
+  color: rgba(28, 25, 23, 0.3);
+}
+
+/* 目录行：勾选框 + 体积 + 名称，体积列固定宽便于纵向对齐。 */
+.disk-row {
+  align-items: flex-start;
+}
+
+.disk-size {
+  flex: none;
+  width: 62px;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  font-variant-numeric: tabular-nums;
+}
+
+.disk-name {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.disk-name:hover {
+  color: var(--ok);
+  text-decoration: underline;
+}
+
+/* 迁移计划面板：比普通确认框宽一点，要塞下源、目标与配置。 */
+.migrate-plan {
+  line-height: 1.55;
+}
+
+.migrate-plan code {
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgba(28, 25, 23, 0.07);
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-size: 11px;
+}
+
+/* 占用者操作按钮排一行，跟在「占用者：xxx」后面。 */
+.holder-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 3px;
+}
+
+/* 正在删除的行：整行压暗一点，表示「这一项在忙」，不影响其他行操作。 */
+.row-busy {
+  background: rgba(28, 25, 23, 0.04);
+}
+.row-busy .rowtext {
+  opacity: 0.72;
+}
+
+/* 行内进度徽标：比普通 badge 宽一点，要放下转圈和百分比。 */
+.row-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 6px;
+  background: rgba(15, 118, 110, 0.16);
+  color: var(--ok);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 转圈：纯 CSS 旋转，不依赖图标资源。 */
+.spinner {
+  display: inline-block;
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid rgba(15, 118, 110, 0.28);
+  border-top-color: var(--ok);
+  border-radius: 50%;
+  animation: toolset-spin 0.7s linear infinite;
+}
+
+@keyframes toolset-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* 减少动效偏好下不转，改用静态半环表示「进行中」。 */
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation: none;
+  }
 }

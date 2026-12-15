@@ -1,6 +1,7 @@
 import js from '@eslint/js'
 import prettier from 'eslint-config-prettier'
 import pluginVue from 'eslint-plugin-vue'
+import globals from 'globals'
 import tseslint from 'typescript-eslint'
 import vueParser from 'vue-eslint-parser'
 
@@ -10,8 +11,12 @@ import vueParser from 'vue-eslint-parser'
  *   - 渲染进程走浏览器环境（window、DOM）
  *   - .vue 用 vue-eslint-parser，script 块再交给 typescript-eslint
  *
- * 只做「能自动发现的问题」：语法、类型无关的错误用法、Vue 模板规则。
- * 格式类规则全部交给 Prettier，避免两套工具互相打架（末尾的 prettier 配置负责关掉它们）。
+ * 全局变量一律用 `globals` 包给的完整环境，不手写白名单：
+ * 手写必然漏（OffscreenCanvas、createImageBitmap 这类新 API 尤其容易漏），
+ * 漏了就会把正确的代码报成 no-undef。
+ *
+ * 只做「能自动发现的问题」：语法、明显错误用法、Vue 模板规则。
+ * 格式类规则全部交给 Prettier，避免两套工具互相打架。
  */
 export default tseslint.config(
   {
@@ -22,21 +27,21 @@ export default tseslint.config(
   ...tseslint.configs.recommended,
 
   {
-    files: [
-      'src/main/**/*.ts',
-      'src/preload/**/*.ts',
-      'src/shared/**/*.ts',
-      'electron.vite.config.ts'
-    ],
+    files: ['src/main/**/*.ts', 'src/preload/**/*.ts', 'electron.vite.config.ts'],
     languageOptions: {
       ecmaVersion: 2022,
       sourceType: 'module',
-      globals: {
-        process: 'readonly',
-        console: 'readonly',
-        Buffer: 'readonly',
-        __dirname: 'readonly'
-      }
+      globals: { ...globals.node }
+    }
+  },
+
+  {
+    // shared 里的类型与常量主进程和渲染进程都会引用，两边环境都放开。
+    files: ['src/shared/**/*.ts'],
+    languageOptions: {
+      ecmaVersion: 2022,
+      sourceType: 'module',
+      globals: { ...globals.node, ...globals.browser }
     }
   },
 
@@ -52,12 +57,7 @@ export default tseslint.config(
         sourceType: 'module',
         extraFileExtensions: ['.vue']
       },
-      globals: {
-        window: 'readonly',
-        document: 'readonly',
-        console: 'readonly',
-        setTimeout: 'readonly'
-      }
+      globals: { ...globals.browser }
     },
     rules: {
       // 单文件组件就是单根，多个根节点在无样式包裹时反而更容易出层叠问题。
@@ -66,15 +66,21 @@ export default tseslint.config(
   },
 
   {
+    // 渲染进程的 .ts 也要浏览器环境，否则 app 入口这类文件会被误报。
+    files: ['src/renderer/**/*.ts'],
+    languageOptions: {
+      ecmaVersion: 2022,
+      sourceType: 'module',
+      globals: { ...globals.browser }
+    }
+  },
+
+  {
     files: ['scripts/**/*.mjs'],
     languageOptions: {
       ecmaVersion: 2022,
       sourceType: 'module',
-      globals: {
-        process: 'readonly',
-        console: 'readonly',
-        URL: 'readonly'
-      }
+      globals: { ...globals.node, URL: 'readonly' }
     }
   },
 
