@@ -364,6 +364,67 @@ export interface UpdateState {
   message: string | null
 }
 
+/* ---------- 项目 ---------- */
+
+/** 从 lockfile / packageManager 字段判定出来的包管理器，决定用哪条命令跑脚本。 */
+export type PackageManager = 'npm' | 'pnpm' | 'yarn' | 'bun'
+
+/**
+ * 一个项目的概况。
+ *
+ * 全部由主进程读文件得出，不执行项目里的任何脚本：
+ * 打开页面不应该有副作用，跑脚本必须是用户明确点的动作。
+ */
+export interface ProjectInfo {
+  /** 项目目录绝对路径，同时用作标识。 */
+  path: string
+  /** package.json 里的 name，缺失时取目录名。 */
+  name: string
+  /** 相对扫描根的层级，用于界面上排「浅的先出」。 */
+  depth: number
+  packageManager: PackageManager
+  /** engines.node 原文，没有则为 null。 */
+  nodeRange: string | null
+  /** .nvmrc / .node-version 里的版本，没有则为 null。 */
+  nodePin: string | null
+  /** 当前分支，不是 git 仓库或 git 不可用时为 null。 */
+  branch: string | null
+  /** 工作区未提交的文件数，取不到时为 null。 */
+  dirtyCount: number | null
+  /** package.json 里声明的脚本名，按文件里的顺序。 */
+  scripts: string[]
+  /** node_modules 体积，没装依赖时为 null。 */
+  nodeModulesBytes: number | null
+  /** 这个项目自身的问题（读不动 package.json 等），不影响其他项目。 */
+  problem: string | null
+}
+
+/**
+ * 项目清单的当前状态。
+ *
+ * 存的是「用户加进来哪些项目」，不是「扫过哪些目录」——
+ * 后者会让每次打开页面都去探用户机器上未必存在的路径。
+ */
+export interface ProjectScan {
+  /** 已加入清单的项目目录（绝对路径，去重）。 */
+  projects: string[]
+  items: ProjectInfo[]
+  /** 这次添加时扫过多少目录；单纯刷新时为 0。 */
+  visitedDirs: number
+  /** 添加时是否因为到了深度上限而提前停止。 */
+  truncated: boolean
+  scannedAt: number | null
+}
+
+export interface ProjectRunResult {
+  /** 退出码。被用户停下时为 null。 */
+  code: number | null
+  /** 是否被用户结束。 */
+  stopped: boolean
+  /** 完整输出，用于出错时回看原文。 */
+  output: string
+}
+
 export interface ToolsetApi {
   listPorts: () => Promise<Result<PortProcess[]>>
   killProcess: (pid: number, mode: KillMode) => Promise<Result<KillOutcome>>
@@ -397,7 +458,8 @@ export interface ToolsetApi {
   onRegistryProgress: (listener: (tested: number, total: number) => void) => () => void
 
   /* 磁盘 */
-  diskVolumes: () => Promise<Result<DiskVolumeInfo[]>>
+  /** refresh 为 true 时重新探测盘符（插拔 U 盘后）。剩余空间始终实时读取。 */
+  diskVolumes: (refresh?: boolean) => Promise<Result<DiskVolumeInfo[]>>
   diskList: (dir: string, showHidden?: boolean) => Promise<Result<DiskListing>>
   diskPickDir: () => Promise<Result<string | null>>
   diskDelete: (paths: string[]) => Promise<Result<DiskDeleteResult[]>>
@@ -432,6 +494,26 @@ export interface ToolsetApi {
   hostsDeleteProfile: (id: string) => Promise<Result<HostsSnapshot>>
   hostsApply: (profileId: string) => Promise<Result<HostsApplyResult>>
   hostsRestore: () => Promise<Result<HostsApplyResult>>
+
+  /* 项目 */
+  /** 读清单并读出每个项目的当前状态。打开页面用，不改扫描时间。 */
+  projectsScan: (roots?: string[]) => Promise<Result<ProjectScan>>
+  /** 重新读清单里各项目的状态并记录这次刷新时间。点「重新扫描」用。 */
+  projectsRefresh: () => Promise<Result<ProjectScan>>
+  /** 选一个父目录，把下面发现的项目追加进清单（去重）。 */
+  projectsAddRoot: () => Promise<Result<ProjectScan>>
+  /** 从清单里移除一个项目。只动清单，不删磁盘文件。 */
+  projectsRemoveProject: (path: string) => Promise<Result<ProjectScan>>
+  /** 跑 package.json 里的脚本。脚本名由主进程从磁盘校验。 */
+  projectsRun: (path: string, script: string) => Promise<Result<ProjectRunResult>>
+  /** 结束正在跑的脚本。 */
+  projectsStop: (path: string) => Promise<Result<null>>
+  /** 按 id 推送脚本输出，界面据此把不同项目的输出分开显示。 */
+  onProjectOutput: (listener: (item: { path: string; line: string }) => void) => () => void
+  /** 扫到一个项目就推送，界面边扫边显示。 */
+  onProjectFound: (listener: (item: ProjectInfo) => void) => () => void
+  /** 扫描进度：已走过多少目录。扫大根目录时让界面有东西动。 */
+  onProjectProgress: (listener: (visitedDirs: number) => void) => () => void
 
   windowMinimize: () => Promise<void>
   windowToggleMaximize: () => Promise<void>
@@ -488,6 +570,15 @@ export const IPC = {
   diskRestore: 'disk:restore',
   diskHolders: 'disk:holders',
   diskProgress: 'disk:progress',
+  projectsScan: 'projects:scan',
+  projectsRefresh: 'projects:refresh',
+  projectsAddRoot: 'projects:add-root',
+  projectsRemoveProject: 'projects:remove-project',
+  projectsRun: 'projects:run',
+  projectsStop: 'projects:stop',
+  projectsOutput: 'projects:output',
+  projectsFound: 'projects:found',
+  projectsProgress: 'projects:progress',
   windowMinimize: 'window:minimize',
   windowToggleMaximize: 'window:toggle-maximize',
   windowClose: 'window:close',

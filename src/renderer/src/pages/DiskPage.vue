@@ -19,6 +19,8 @@ import type {
  */
 
 const volumes = ref<DiskVolumeInfo[]>([])
+/** 正在重新探测盘符（插拔 U 盘后手动刷新用）。 */
+const volumesRefreshing = ref(false)
 const listing = ref<DiskListing | null>(null)
 const crumbs = ref<{ label: string; path: string }[]>([])
 
@@ -164,6 +166,10 @@ async function deleteSuggestions(): Promise<void> {
   if (items.length === 0 || suggestBusy.value) return
   error.value = null
   notice.value = null
+  // 删之前记一份可用空间，删完对比同盘符，提示里就能看到具体涨了多少。
+  // 先重读一次，否则基线可能是上次进页面时的旧值，算出来的差值就不准。
+  await loadVolumes()
+  const before = volumes.value
 
   const next = new Map(suggestDeleting.value)
   for (const item of items) next.set(item.id, { done: 0, total: item.paths.length })
@@ -188,10 +194,16 @@ async function deleteSuggestions(): Promise<void> {
     suggestDeleting.value = remain
   }
 
+  // 立刻重读可用空间，提示里才能带上删除后的真实数字。
+  await loadVolumes()
+  const delta = freeDelta(before)
+
   notice.value =
     failed === 0
-      ? `已清理 ${items.length} 项，释放 ${human(freed)}`
-      : `释放 ${human(freed)}；有 ${failed} 个位置没删干净`
+      ? `已清理 ${items.length} 项，释放 ${human(freed)}${delta}`
+      : freed > 0
+        ? `释放 ${human(freed)}${delta}；有 ${failed} 个位置没删干净`
+        : `有 ${failed} 个位置没删干净${delta}`
 
   // 删完重扫，体积归零的项会自动消失。
   await scanSuggestions()
@@ -231,10 +243,47 @@ function stateLabel(node: DiskNode): string {
   }
 }
 
-async function loadVolumes(): Promise<void> {
-  const result = await window.toolset.diskVolumes()
+/**
+ * 读盘符与可用空间。
+ *
+ * `refresh` 只在手动点刷新时才传：重新探测盘符要逐个 existsSync，
+ * 断开的网络盘上会卡几秒，所以盘符表在主进程里缓存。
+ * 剩余空间不论是否 refresh 都是实时的（主进程每次都 statfs）。
+ */
+async function loadVolumes(refresh = false): Promise<void> {
+  const result = await window.toolset.diskVolumes(refresh)
   if (result.ok) volumes.value = result.data
   else error.value = result.error
+}
+
+/** 手动刷新：插拔 U 盘后点一下，重新探测有哪些盘。 */
+async function refreshVolumes(): Promise<void> {
+  if (volumesRefreshing.value) return
+  volumesRefreshing.value = true
+  await loadVolumes(true)
+  volumesRefreshing.value = false
+}
+
+/**
+ * 删除前后的可用空间对比，用于写进完成提示。
+ *
+ * 只列真正变了的盘：推荐清理可能同时动 C 和 D，
+ * 把没变的盘也写进来只会让提示变长。
+ *
+ * 按格式化后的文字比，不按字节比：后台有几 KB 抖动时
+ * 「26.07 GB → 26.07 GB」这种没意义的变化不应该出现在提示里。
+ */
+function freeDelta(before: DiskVolumeInfo[]): string {
+  const parts: string[] = []
+  for (const now of volumes.value) {
+    const old = before.find((item) => item.letter === now.letter)
+    if (!old) continue
+    const from = human(old.freeBytes)
+    const to = human(now.freeBytes)
+    if (from === to) continue
+    parts.push(`${now.letter} 剩余 ${from} → ${to}`)
+  }
+  return parts.length > 0 ? `（${parts.join('、')}）` : ''
 }
 
 /**
@@ -269,6 +318,8 @@ async function openDir(path: string, label: string, pushCrumb = true): Promise<v
 
 async function openVolume(volume: DiskVolumeInfo): Promise<void> {
   crumbs.value = []
+  // 每次选盘都重读一次剩余空间：上次进来之后删的东西、装的软件都要反映出来。
+  void loadVolumes()
   await openDir(`${volume.letter}\\`, volume.letter)
 }
 
@@ -321,6 +372,8 @@ async function killHolder(holder: FileHolder, item: DiskDeleteResult): Promise<v
   }
 
   // 关掉之后再删一次，成功能立刻看到效果。
+  await loadVolumes()
+  const before = volumes.value
   const retry = await window.toolset.diskDelete([item.path])
   if (!retry.ok) {
     error.value = retry.error
@@ -328,7 +381,8 @@ async function killHolder(holder: FileHolder, item: DiskDeleteResult): Promise<v
   }
   const updated = retry.data[0]
   if (updated && updated.failedCount === 0) {
-    notice.value = `已结束 ${holder.name}，并删除 ${item.path}，释放 ${human(updated.freed)}`
+    await loadVolumes()
+    notice.value = `已结束 ${holder.name}，并删除 ${item.path}，释放 ${human(updated.freed)}${freeDelta(before)}`
     deleteResults.value = deleteResults.value.filter((row) => row.path !== item.path)
     const root = listing.value?.root
     if (root) await openDir(root, crumbs.value[crumbs.value.length - 1]?.label ?? root, false)
@@ -364,6 +418,10 @@ async function confirmDelete(): Promise<void> {
   if (!items || items.length === 0) return
   pendingDelete.value = null
   clearMessages()
+  // 删之前记一份可用空间，删完对比同盘符，提示里就能看到具体涨了多少。
+  // 先重读一次，否则基线可能是上次进页面时的旧值，算出来的差值就不准。
+  await loadVolumes()
+  const before = volumes.value
 
   // 先把所有待删行标成删除中，让用户立刻看到哪些在动。
   const next = new Map(rowDeleting.value)
@@ -405,11 +463,18 @@ async function confirmDelete(): Promise<void> {
     results.push(row)
   }
 
-  deleteResults.value = results
+  // 只留没删掉的：删成功的已经体现在上面那句提示里，再列一遍是重复。
+  // 失败项留着才有用——那是「结束占用进程再重试」的唯一入口。
+  deleteResults.value = results.filter((row) => row.failedCount > 0)
+  // 立刻重读可用空间，提示里才能带上删除后的真实数字。
+  await loadVolumes()
+  const delta = freeDelta(before)
   notice.value =
     failed === 0
-      ? `已删除 ${items.length} 项，释放 ${human(freed)}`
-      : `释放 ${human(freed)}；有 ${failed} 项没删掉`
+      ? `已删除 ${items.length} 项，释放 ${human(freed)}${delta}`
+      : freed > 0
+        ? `释放 ${human(freed)}${delta}；有 ${failed} 项没删掉`
+        : `有 ${failed} 项没删掉${delta}`
 
   // 只把删成功的行从列表里去掉，失败的留着方便重试。
   const gone = new Set(results.filter((row) => row.failedCount === 0).map((row) => row.path))
@@ -584,7 +649,19 @@ onMounted(() => {
   void loadLogs()
   // 进页面自动扫一遍已知缓存：不递归大目录，几秒出结果。
   void scanSuggestions()
+
+  /*
+   * 切回窗口时重读可用空间。
+   *
+   * 人常常在应用外面删文件、装软件，再切回来时界面上的数字必须对得上。
+   * 只读 statfs，不重探盘符（那可能在断开的网络盘上卡住）。
+   */
+  window.addEventListener('focus', onWindowFocus)
 })
+
+function onWindowFocus(): void {
+  void loadVolumes()
+}
 
 /*
  * 体积全部算完后按体积重排一次。
@@ -614,6 +691,7 @@ onUnmounted(() => {
   stopMeasureStart?.()
   stopSuggestProgress?.()
   stopSuggestFound?.()
+  window.removeEventListener('focus', onWindowFocus)
 })
 </script>
 
@@ -690,7 +768,18 @@ onUnmounted(() => {
       </span>
     </div>
 
-    <h2 class="sect">磁盘</h2>
+    <h2 class="sect">
+      磁盘
+      <button
+        class="texty"
+        type="button"
+        :disabled="volumesRefreshing"
+        title="重新探测有哪些盘（插拔 U 盘后点这里）"
+        @click="refreshVolumes"
+      >
+        {{ volumesRefreshing ? '刷新中' : '刷新' }}
+      </button>
+    </h2>
     <div class="vol-row">
       <button
         v-for="volume in volumes"
@@ -908,17 +997,13 @@ onUnmounted(() => {
       </div>
     </div>
 
+    <!-- 删除失败才有这块：点名占用者，给「结束进程再重试」的入口。删成功不列，避免和上面的提示重复 -->
     <template v-if="deleteResults.length > 0">
-      <h2 class="sect">上次删除结果</h2>
+      <h2 class="sect">没删掉的<span class="meta">被占用，结束占用进程后可自动重试</span></h2>
       <div v-for="item in deleteResults" :key="item.path" class="row">
-        <span class="port">{{ human(item.freed) }}</span>
         <span class="rowtext" :title="item.path">
           <b>{{ item.path }}</b>
-          <span v-if="item.failedCount > 0" class="rowmeta danger-text">
-            {{ item.firstError }}
-          </span>
-          <span v-else class="rowmeta">已删除</span>
-          <!-- 被占用时直接点名是哪个程序占着，并给出结束入口 -->
+          <span class="rowmeta danger-text">{{ item.firstError }}</span>
           <span v-if="item.holders && item.holders.length > 0" class="rowmeta">
             占用者：{{ item.holders.map((h) => `${h.name}（PID ${h.pid}）`).join('、') }}
           </span>

@@ -2,8 +2,15 @@ import { app, BrowserWindow, dialog, Menu, ipcMain, shell, type Rectangle } from
 import { mkdirSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { IPC, type ImageSaveInput, type MigrateLogEntry, type Result } from '../shared/contract'
+import {
+  IPC,
+  type ImageSaveInput,
+  type MigrateLogEntry,
+  type ProjectScan,
+  type Result
+} from '../shared/contract'
 import * as disk from './disk'
+import * as projects from './projects'
 import * as recommend from './recommend'
 import * as hosts from './hosts'
 import * as image from './image'
@@ -62,6 +69,41 @@ function setupMigrateLogStore(): void {
 
 /** nvm-windows 的发布页。只打开系统浏览器，不在应用内嵌网页。 */
 const NVM_DOWNLOAD_URL = 'https://github.com/coreybutler/nvm-windows/releases'
+
+/**
+ * 项目清单落到 userData。
+ *
+ * 只存「用户加进来哪些项目」，不存项目状态：
+ * 脏文件数、依赖体积随时会变，存下来下次打开就是过期数据。
+ * 项目里的任何文件都不碰。
+ */
+function setupProjectStore(): void {
+  const file = join(app.getPath('userData'), 'projects.json')
+  projects.useProjectStore({
+    read: async () => {
+      try {
+        const text = await readFile(file, 'utf8')
+        const parsed = JSON.parse(text) as unknown
+        const value = parsed as Record<string, unknown> | null
+        if (!value || !Array.isArray(value.projects)) return null
+        return {
+          projects: value.projects.filter((item): item is string => typeof item === 'string'),
+          items: Array.isArray(value.items) ? (value.items as ProjectScan['items']) : [],
+          visitedDirs: typeof value.visitedDirs === 'number' ? value.visitedDirs : 0,
+          truncated: Boolean(value.truncated),
+          scannedAt: typeof value.scannedAt === 'number' ? value.scannedAt : null
+        }
+      } catch {
+        // 文件不存在或损坏都当作空清单。
+        return null
+      }
+    },
+    write: async (scan) => {
+      mkdirSync(dirname(file), { recursive: true })
+      await writeFile(file, JSON.stringify(scan, null, 2), 'utf8')
+    }
+  })
+}
 
 function handle<T>(
   channel: string,
@@ -147,7 +189,11 @@ function registerIpc(): void {
   handle(IPC.registryRestore, async () => registry.restore())
 
   /* ---- 磁盘：按盘浏览、删除、迁移 ---- */
-  handle(IPC.diskVolumes, async () => disk.volumes())
+  handle(IPC.diskVolumes, async (payload) => {
+    // 只有显式要求时才重探盘符：探测断开的网络盘会卡几秒。
+    if (payload === true) disk.invalidateVolumes()
+    return disk.volumes()
+  })
   handle(IPC.diskList, async (payload) => {
     const value = (payload ?? {}) as { dir?: unknown; showHidden?: unknown }
     const dir = typeof value.dir === 'string' ? value.dir : ''
@@ -249,6 +295,59 @@ function registerIpc(): void {
     const path = String(payload ?? '')
     if (!path) throw new Error('缺少要检查的路径')
     return disk.holders(path)
+  })
+
+  /* ---- 项目：读清单、追加发现、移除单个、跑脚本 ---- */
+  const scanEvents = (): projects.ScanOptions => ({
+    onFound: (item) => broadcast(IPC.projectsFound, item),
+    onProgress: (visitedDirs) => broadcast(IPC.projectsProgress, { visitedDirs })
+  })
+
+  handle(IPC.projectsScan, async (payload) => {
+    // 不传参：读清单并读出各项目状态，不扫任何目录，也不改扫描时间。
+    // 显式传目录：只做一次性发现，不写清单。
+    if (Array.isArray(payload)) {
+      return projects.scan(
+        payload.filter((item): item is string => typeof item === 'string'),
+        scanEvents()
+      )
+    }
+    return projects.load({ onFound: (item) => broadcast(IPC.projectsFound, item) })
+  })
+  handle(IPC.projectsRefresh, async () =>
+    projects.refresh({ onFound: (item) => broadcast(IPC.projectsFound, item) })
+  )
+  handle(IPC.projectsAddRoot, async () => {
+    const result = await dialog.showOpenDialog({
+      title: '选择放项目的目录',
+      properties: ['openDirectory']
+    })
+    if (result.canceled || result.filePaths.length === 0) {
+      // 取消也要把当前清单给回去，界面不用自己判断空值。
+      return projects.load()
+    }
+    // 追加而不是替换：之前的项目必须留住。
+    return projects.addRoot(result.filePaths[0]!, scanEvents())
+  })
+  handle(IPC.projectsRemoveProject, async (payload) => {
+    const path = String(payload ?? '')
+    if (!path) throw new Error('缺少要移除的项目路径')
+    return projects.removeProject(path)
+  })
+  handle(IPC.projectsRun, async (payload) => {
+    const value = (payload ?? {}) as { path?: unknown; script?: unknown }
+    const path = typeof value.path === 'string' ? value.path : ''
+    const script = typeof value.script === 'string' ? value.script : ''
+    if (!path) throw new Error('缺少项目路径')
+    return projects.runScript(path, script, (line) => {
+      broadcast(IPC.projectsOutput, { path, line })
+    })
+  })
+  handle(IPC.projectsStop, async (payload) => {
+    const path = String(payload ?? '')
+    if (!path) throw new Error('缺少项目路径')
+    await projects.stopScript(path)
+    return null
   })
 
   /* ---- 自动更新：检查 -> 手动下载（带进度） -> 重启安装 ---- */
@@ -355,6 +454,7 @@ function createWindow(): void {
 
 app.whenReady().then(() => {
   setupMigrateLogStore()
+  setupProjectStore()
   registerIpc()
   createWindow()
   app.on('activate', () => {

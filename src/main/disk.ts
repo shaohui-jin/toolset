@@ -346,35 +346,48 @@ export async function holders(target: string): Promise<FileHolder[]> {
   }
 }
 
-export function volumes(): DiskVolumeInfo[] {
-  // 枚举结果缓存：探测盘符在断开的网络盘/休眠 U 盘上可能卡几秒，
-  // 而盘符集合在一次会话里几乎不变，没必要每次进页面都重新探。
-  if (volumesCache) return volumesCache
+/**
+ * 只缓存「有哪些盘」。
+ *
+ * 剩余空间必须每次实时读：删完缓存、装完软件它就变了。
+ * 之前把整个数组（含 freeBytes）一起缓存，导致整个进程生命周期内
+ * 界面上的可用空间永远是首次进入页面时的旧值。
+ *
+ * statfsSync 实测单次约 0.05ms，三个盘一轮 0.14ms，完全不值得缓存。
+ */
+let volumeLetters: string[] | null = null
 
-  const result: DiskVolumeInfo[] = []
-  for (const letter of 'CDEFGHIJKLMNOPQRSTUVWXYZ') {
-    const root = `${letter}:\\`
-    if (!existsSync(root)) continue
-    try {
-      const stats = statfsSync(root)
-      const total = stats.blocks * stats.bsize
-      const free = stats.bfree * stats.bsize
-      if (total === 0) continue
-      result.push({ letter: `${letter}:`, label: '', totalBytes: total, freeBytes: free })
-    } catch {
-      // 光驱、未就绪的移动盘会抛错，跳过。
+export function volumes(): DiskVolumeInfo[] {
+  if (!volumeLetters) {
+    volumeLetters = []
+    for (const letter of 'CDEFGHIJKLMNOPQRSTUVWXYZ') {
+      // 探测盘符在断开的网络盘上可能卡几秒，所以这层结果要缓存
+      if (existsSync(`${letter}:\\`)) volumeLetters.push(letter)
     }
   }
-  volumesCache = result
+
+  const result: DiskVolumeInfo[] = []
+  for (const letter of volumeLetters) {
+    try {
+      const stats = statfsSync(`${letter}:\\`)
+      const total = stats.blocks * stats.bsize
+      if (total === 0) continue
+      result.push({
+        letter: `${letter}:`,
+        label: '',
+        totalBytes: total,
+        freeBytes: stats.bfree * stats.bsize
+      })
+    } catch {
+      // 光驱、未就绪的移动盘这次跳过，但保留在盘符列表里，插回来还能看到
+    }
+  }
   return result
 }
 
-/** 盘符枚举结果。剩余空间每次实时读（它变得快），这里只缓存「有哪些盘」。 */
-let volumesCache: DiskVolumeInfo[] | null = null
-
-/** 让下一次 volumes() 重新探测盘符，用于插拔 U 盘后刷新。 */
+/** 让下一次 volumes() 重新探测盘符，用于插拔 U 盘或手动刷新。 */
 export function invalidateVolumes(): void {
-  volumesCache = null
+  volumeLetters = null
 }
 
 function volumeOf(target: string): string {

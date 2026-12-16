@@ -24,6 +24,9 @@ import {
   type MirrorOption,
   type PickedImage,
   type PortProcess,
+  type ProjectInfo,
+  type ProjectRunResult,
+  type ProjectScan,
   type RegistrySpeed,
   type RegistryState,
   type Result,
@@ -93,7 +96,8 @@ const toolset: ToolsetApi = {
   },
 
   /* 磁盘 */
-  diskVolumes: (): Promise<Result<DiskVolumeInfo[]>> => ipcRenderer.invoke(IPC.diskVolumes),
+  diskVolumes: (refresh?: boolean): Promise<Result<DiskVolumeInfo[]>> =>
+    ipcRenderer.invoke(IPC.diskVolumes, Boolean(refresh)),
   diskList: (dir: string, showHidden?: boolean): Promise<Result<DiskListing>> =>
     ipcRenderer.invoke(IPC.diskList, { dir, showHidden: Boolean(showHidden) }),
   diskPickDir: (): Promise<Result<string | null>> => ipcRenderer.invoke(IPC.diskPickDir),
@@ -148,6 +152,36 @@ const toolset: ToolsetApi = {
     ): void => listener(item)
     ipcRenderer.on(IPC.diskMeasureStart, handler)
     return () => ipcRenderer.removeListener(IPC.diskMeasureStart, handler)
+  },
+
+  /* 项目 */
+  projectsScan: (roots?: string[]): Promise<Result<ProjectScan>> =>
+    ipcRenderer.invoke(IPC.projectsScan, roots),
+  projectsRefresh: (): Promise<Result<ProjectScan>> => ipcRenderer.invoke(IPC.projectsRefresh),
+  projectsAddRoot: (): Promise<Result<ProjectScan>> => ipcRenderer.invoke(IPC.projectsAddRoot),
+  projectsRemoveProject: (path: string): Promise<Result<ProjectScan>> =>
+    ipcRenderer.invoke(IPC.projectsRemoveProject, path),
+  projectsRun: (path: string, script: string): Promise<Result<ProjectRunResult>> =>
+    ipcRenderer.invoke(IPC.projectsRun, { path, script }),
+  projectsStop: (path: string): Promise<Result<null>> => ipcRenderer.invoke(IPC.projectsStop, path),
+  onProjectOutput: (listener: (item: { path: string; line: string }) => void): (() => void) => {
+    const handler = (
+      _event: Electron.IpcRendererEvent,
+      item: { path: string; line: string }
+    ): void => listener(item)
+    ipcRenderer.on(IPC.projectsOutput, handler)
+    return () => ipcRenderer.removeListener(IPC.projectsOutput, handler)
+  },
+  onProjectFound: (listener: (item: ProjectInfo) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, item: ProjectInfo): void => listener(item)
+    ipcRenderer.on(IPC.projectsFound, handler)
+    return () => ipcRenderer.removeListener(IPC.projectsFound, handler)
+  },
+  onProjectProgress: (listener: (visitedDirs: number) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, item: { visitedDirs: number }): void =>
+      listener(item.visitedDirs)
+    ipcRenderer.on(IPC.projectsProgress, handler)
+    return () => ipcRenderer.removeListener(IPC.projectsProgress, handler)
   },
 
   windowMinimize: (): Promise<void> => ipcRenderer.invoke(IPC.windowMinimize),
