@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<title>应用图标候选</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 28px;
+    background: #0b0e14;
+    color: #e8eaf0;
+    font-family: 'Segoe UI', 'PingFang SC', sans-serif;
+  }
+  h1 { margin: 0 0 4px; font-size: 20px; font-weight: 700; }
+  .sub { margin: 0 0 24px; color: #6e7a90; font-size: 12px; }
+
+  .group { margin-bottom: 26px; }
+  .group-title {
+    margin: 0 0 12px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: #5a6478;
+  }
+  .row { display: flex; gap: 18px; flex-wrap: wrap; }
+
+  .cell { width: 148px; text-align: center; }
+  .icon {
+    width: 128px;
+    height: 128px;
+    margin: 0 auto;
+    border-radius: 22px;
+    overflow: hidden;
+    box-shadow: 0 8px 24px rgba(0,0,0,.45);
+  }
+  .icon svg { display: block; width: 100%; height: 100%; }
+  .label { margin-top: 8px; font-size: 11px; color: #8b96aa; font-weight: 600; }
+  .small { display: flex; gap: 4px; justify-content: center; margin-top: 6px; }
+  .small .icon { width: 24px; height: 24px; border-radius: 5px; box-shadow: none; }
+  .small .icon svg { width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<h1>应用图标候选</h1>
+<p class="sub">每个候选下方是 24px 小尺寸预览，用来判断任务栏里是否还认得出</p>
+
+<!-- ============ A 文字类 ============ -->
+<div class="group">
+  <p class="group-title">A · 文字</p>
+  <div class="row" id="row-a"></div>
+</div>
+
+<!-- ============ B 几何类 ============ -->
+<div class="group">
+  <p class="group-title">B · 几何</p>
+  <div class="row" id="row-b"></div>
+</div>
+
+<!-- ============ C 工具类 ============ -->
+<div class="group">
+  <p class="group-title">C · 工具</p>
+  <div class="row" id="row-c"></div>
+</div>
+
+<!-- ============ D 抽象类 ============ -->
+<div class="group">
+  <p class="group-title">D · 抽象</p>
+  <div class="row" id="row-d"></div>
+</div>
+
+<!-- ============ E 组合类 ============ -->
+<div class="group">
+  <p class="group-title">E · 组合</p>
+  <div class="row" id="row-e"></div>
+</div>
+
+<script>
+const CY = '#22d3ee';
+const VI = '#a855f7';
+const DEEP = '#0b0e14';
+const DEEP2 = '#151922';
+
+/** 统一的外框：圆角方块底 + 内容 */
+function wrap(id, inner, bg) {
+  return `<svg viewBox="0 0 128 128" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <linearGradient id="g-${id}" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="${CY}"/>
+        <stop offset="1" stop-color="${VI}"/>
+      </linearGradient>
+      <linearGradient id="bg-${id}" x1="0" y1="0" x2="0.6" y2="1">
+        <stop offset="0" stop-color="${DEEP2}"/>
+        <stop offset="1" stop-color="${DEEP}"/>
+      </linearGradient>
+    </defs>
+    ${bg === false ? '' : `<rect width="128" height="128" rx="26" fill="url(#bg-${id})"/>`}
+    ${inner}
+  </svg>`;
+}
+
+/** 渐变文字「工」 */
+function gong(id, opts) {
+  const { size = 76, y = 88, stroke = false, fill = `url(#g-${id})` } = opts || {};
+  if (stroke) {
+    return `<text x="64" y="${y}" text-anchor="middle" font-size="${size}"
+      font-weight="800" fill="none" stroke="${fill}" stroke-width="6"
+      font-family="'Segoe UI','PingFang SC',sans-serif">工</text>`;
+  }
+  return `<text x="64" y="${y}" text-anchor="middle" font-size="${size}"
+    font-weight="800" fill="${fill}"
+    font-family="'Segoe UI','PingFang SC',sans-serif">工</text>`;
+}
+
+const items = [
+  // ---------- A 文字 ----------
+  ['A1', '实心渐变字', wrap('a1', gong('a1'))],
+  ['A2', '描边字', wrap('a2', gong('a2', { stroke: true }))],
+  ['A3', '青底白字', `<svg viewBox="0 0 128 128"><defs><linearGradient id="g-a3" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${CY}"/><stop offset="1" stop-color="#0ea5e9"/></linearGradient></defs><rect width="128" height="128" rx="26" fill="url(#g-a3)"/>${gong('a3', { fill: '#04131a' })}</svg>`],
+  ['A4', '字带光晕', wrap('a4', `<circle cx="64" cy="64" r="42" fill="${CY}" opacity=".14"/>${gong('a4')}`)],
+
+  // ---------- B 几何 ----------
+  ['B1', '圆角方 + 内方', wrap('b1', `<rect x="34" y="34" width="60" height="60" rx="14" fill="url(#g-b1)"/><rect x="50" y="50" width="28" height="28" rx="7" fill="${DEEP}" opacity=".82"/>`)],
+  ['B2', '菱形', wrap('b2', `<rect x="64" y="20" width="62" height="62" rx="14" fill="url(#g-b2)" transform="rotate(45 64 64)"/>`)],
+  ['B3', '六边形', wrap('b3', `<path d="M64 18 106 42v44L64 110 22 86V42z" fill="url(#g-b3)"/>`)],
+  ['B4', '圆 + 缺口', wrap('b4', `<circle cx="64" cy="64" r="42" fill="url(#g-b4)"/><circle cx="64" cy="64" r="20" fill="${DEEP}"/>`)],
+
+  // ---------- C 工具 ----------
+  ['C1', '终端提示符', wrap('c1', `<rect x="20" y="30" width="88" height="68" rx="12" fill="none" stroke="url(#g-c1)" stroke-width="6"/><path d="M38 52l12 12-12 12" fill="none" stroke="url(#g-c1)" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/><path d="M60 76h28" stroke="url(#g-c1)" stroke-width="6" stroke-linecap="round"/>`)],
+  ['C2', '齿轮', wrap('c2', `<circle cx="64" cy="64" r="26" fill="none" stroke="url(#g-c2)" stroke-width="9"/><circle cx="64" cy="64" r="9" fill="url(#g-c2)"/><g stroke="url(#g-c2)" stroke-width="9" stroke-linecap="round"><path d="M64 22v12M64 94v12M22 64h12M94 64h12M34 34l9 9M85 85l9 9M94 34l-9 9M43 85l-9 9"/></g>`)],
+  ['C3', '扳手', wrap('c3', `<path d="M84 30a22 22 0 0 0-27 27L28 86a10 10 0 1 0 14 14l29-29a22 22 0 0 0 27-27l-14 14-14-14z" fill="url(#g-c3)"/>`)],
+  ['C4', '螺丝刀', wrap('c4', `<rect x="56" y="18" width="16" height="46" rx="8" fill="url(#g-c4)"/><path d="M60 64h8l-4 46z" fill="url(#g-c4)"/>`)],
+
+  // ---------- D 抽象 ----------
+  ['D1', '层叠卡片', wrap('d1', `<rect x="30" y="24" width="68" height="44" rx="10" fill="url(#g-d1)" opacity=".45"/><rect x="24" y="40" width="80" height="52" rx="12" fill="url(#g-d1)" opacity=".75"/><rect x="18" y="56" width="92" height="52" rx="14" fill="url(#g-d1)"/>`)],
+  ['D2', '网格', wrap('d2', `<g fill="url(#g-d2)"><rect x="24" y="24" width="34" height="34" rx="8"/><rect x="70" y="24" width="34" height="34" rx="8" opacity=".55"/><rect x="24" y="70" width="34" height="34" rx="8" opacity=".55"/><rect x="70" y="70" width="34" height="34" rx="8" opacity=".3"/></g>`)],
+  ['D3', '节点连线', wrap('d3', `<g stroke="url(#g-d3)" stroke-width="5" fill="none" opacity=".7"><path d="M40 40h48M40 40v48M88 40v48"/></g><circle cx="40" cy="40" r="11" fill="url(#g-d3)"/><circle cx="88" cy="40" r="11" fill="url(#g-d3)"/><circle cx="40" cy="88" r="11" fill="url(#g-d3)"/><circle cx="88" cy="88" r="11" fill="url(#g-d3)"/>`)],
+  ['D4', '折线脉冲', wrap('d4', `<path d="M18 78l24-28 20 18 26-32 22 22" fill="none" stroke="url(#g-d4)" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>`)],
+
+  // ---------- E 组合 ----------
+  ['E1', '工 + 齿轮环', wrap('e1', `<circle cx="64" cy="64" r="44" fill="none" stroke="url(#g-e1)" stroke-width="5" stroke-dasharray="10 8" opacity=".7"/>${gong('e1', { size: 62, y: 84 })}`)],
+  ['E2', '> + 方块', wrap('e2', `<rect x="30" y="30" width="68" height="68" rx="16" fill="none" stroke="url(#g-e2)" stroke-width="6"/><path d="M50 52l12 12-12 12" fill="none" stroke="url(#g-e2)" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>`)],
+  ['E3', '字在渐变块上', `<svg viewBox="0 0 128 128"><defs><linearGradient id="g-e3" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${CY}"/><stop offset="1" stop-color="${VI}"/></linearGradient></defs><rect width="128" height="128" rx="26" fill="url(#g-e3)"/><circle cx="64" cy="64" r="36" fill="${DEEP}" opacity=".3"/>${gong('e3', { fill: '#fff', size: 66, y: 86 })}</svg>`],
+  ['E4', '字 + 下划光标', wrap('e4', `${gong('e4', { size: 62, y: 76 })}<rect x="40" y="90" width="48" height="8" rx="4" fill="${CY}"/>`)],
+];
+
+const rowMap = { A: 'row-a', B: 'row-b', C: 'row-c', D: 'row-d', E: 'row-e' };
+
+for (const [id, name, svg] of items) {
+  const host = document.getElementById(rowMap[id[0]]);
+  const cell = document.createElement('div');
+  cell.className = 'cell';
+  cell.innerHTML = `
+    <div class="icon">${svg}</div>
+    <div class="label">${id} · ${name}</div>
+    <div class="small"><div class="icon">${svg}</div></div>
+  `;
+  host.appendChild(cell);
+}
+</script>
+</body>
+</html>

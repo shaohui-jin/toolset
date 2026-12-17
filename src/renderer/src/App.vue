@@ -120,7 +120,15 @@ onUnmounted(() => {
         </div>
         <div class="window-controls">
           <button type="button" title="最小化" @click="minimize">最小化</button>
-          <button type="button" title="最大化" @click="toggleMaximize">最大化</button>
+          <button
+            type="button"
+            :title="maximized ? '还原' : '最大化'"
+            :aria-label="maximized ? '还原' : '最大化'"
+            :data-restore="maximized ? 'true' : undefined"
+            @click="toggleMaximize"
+          >
+            {{ maximized ? '还原' : '最大化' }}
+          </button>
           <button type="button" class="close" title="关闭" @click="closeWindow">关闭</button>
         </div>
       </div>

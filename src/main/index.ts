@@ -405,6 +405,19 @@ function applyWindowShape(win: BrowserWindow): void {
   win.setShape(roundedWindowShape(width, height, windowRadius))
 }
 
+/**
+ * 还原后重新裁剪圆角。
+ *
+ * unmaximize 事件触发时窗口尺寸还没落定，立刻 getContentBounds()
+ * 拿到的是最大化时的尺寸，setShape 就会按错误的大小裁。
+ * 等一帧再裁，尺寸已经恢复成正常大小。
+ */
+function reshapeAfterRestore(win: BrowserWindow): void {
+  setTimeout(() => {
+    if (!win.isDestroyed()) applyWindowShape(win)
+  }, 0)
+}
+
 function createWindow(): void {
   Menu.setApplicationMenu(null)
   const win = new BrowserWindow({
@@ -435,7 +448,8 @@ function createWindow(): void {
   })
   win.on('unmaximize', () => {
     publishMaximized()
-    applyWindowShape(win)
+    // 尺寸恢复有一帧延迟，延后再裁圆角，否则会按最大化的尺寸裁。
+    reshapeAfterRestore(win)
   })
   win.on('resize', () => applyWindowShape(win))
   win.on('ready-to-show', () => applyWindowShape(win))

@@ -393,6 +393,7 @@ input::placeholder {
 }
 
 .window-controls button {
+  position: relative;
   display: grid;
   place-items: center;
   width: 32px;
@@ -409,55 +410,85 @@ input::placeholder {
     color 0.15s;
 }
 
-/* 文字按钮在没有图标时也要能点：用 ::before 画图形 */
+/*
+ * 三个按钮的图形用绝对定位居中，尺寸各自独立。
+ *
+ * 坐标已经对齐（都是 50%），但视觉上最小化那条细横线会显得偏高：
+ * 另外两个是「有体积」的方框和叉，细线只有 1.6px 高，
+ * 人眼感知的重心偏上。所以给横线单独下移 0.5px 做光学补偿。
+ */
 .window-controls button::before {
   content: '';
-  display: block;
+  position: absolute;
+  top: 50%;
+  left: 50%;
   width: 11px;
   height: 1.6px;
   border-radius: 1px;
   background: currentColor;
+  transform: translate(-50%, -50%);
 }
 
+/* 最小化：细横线光学下移半像素，和方框、叉的视觉重心对齐 */
+.window-controls button:first-child::before {
+  transform: translate(-50%, calc(-50% + 0.5px));
+}
+
+/* 最大化：方框。用 border 画，宽度要和最小化横线视觉等宽 */
 .window-controls button:nth-child(2)::before {
   width: 10px;
   height: 10px;
   border: 1.6px solid currentColor;
   border-radius: 2px;
   background: transparent;
+  box-sizing: border-box;
 }
 
+/*
+ * 已最大化时显示「还原」图标：两个错开的方框。
+ *
+ * 用 ::after 画后面那个框，::before 保持前面那个。
+ * 两个框错开 2px，形成层叠感 —— 这是 Windows 系统按钮的通行画法。
+ */
+.window-controls button:nth-child(2)[data-restore='true']::before {
+  width: 8px;
+  height: 8px;
+  transform: translate(-50%, -50%) translate(1.5px, 1.5px);
+  background: transparent;
+}
+
+.window-controls button:nth-child(2)[data-restore='true']::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 8px;
+  height: 8px;
+  border: 1.6px solid currentColor;
+  border-radius: 2px;
+  box-sizing: border-box;
+  transform: translate(-50%, -50%) translate(-1.5px, -1.5px);
+}
+
+/* 关闭：两条对角线叠成叉。先重置掉继承来的横线样式 */
 .window-controls button.close::before {
   width: 11px;
-  height: 11px;
-  background: transparent;
+  height: 1.6px;
   border: 0;
-  box-shadow: none;
-  position: relative;
+  background: currentColor;
+  transform: translate(-50%, -50%) rotate(-45deg);
 }
 
 .window-controls button.close::after {
   content: '';
   position: absolute;
+  top: 50%;
+  left: 50%;
   width: 11px;
   height: 1.6px;
   border-radius: 1px;
   background: currentColor;
-  transform: rotate(45deg);
-}
-
-.window-controls button.close::before {
-  content: '';
-  position: absolute;
-  width: 11px;
-  height: 1.6px;
-  border-radius: 1px;
-  background: currentColor;
-  transform: rotate(-45deg);
-}
-
-.window-controls button {
-  position: relative;
+  transform: translate(-50%, -50%) rotate(45deg);
 }
 
 .window-controls button:hover {

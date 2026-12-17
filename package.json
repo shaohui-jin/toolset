@@ -1,6 +1,6 @@
 {
   "name": "toolset",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "private": true,
   "description": "Windows 桌面开发工具集",
   "author": "shaohui-jin",
@@ -50,13 +50,15 @@
     "appId": "com.shaohui.toolset",
     "productName": "Toolset",
     "directories": {
-      "output": "release"
+      "output": "release",
+      "buildResources": "build"
     },
     "files": [
       "out/**/*",
       "package.json"
     ],
     "win": {
+      "icon": "build/icon.png",
       "target": [
         "nsis"
       ]
@@ -67,6 +69,8 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "shortcutName": "工具集",
+      "installerIcon": "build/icon.png",
+      "uninstallerIcon": "build/icon.png",
       "artifactName": "Toolset.Setup.${version}.${ext}"
     },
     "publish": {
