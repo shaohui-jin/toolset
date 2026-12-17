@@ -83,6 +83,12 @@ if (!skipBuild) {
   console.log('[pack] --skip-build：沿用现有 out/。')
 }
 
+/*
+ * NSIS 的 installerIcon 只认 .ico，给 PNG 会报 "invalid icon file"。
+ * 每次打包前从 build/icon.png 重新生成，保证图标改了不会忘。
+ */
+runNode('scripts/make-ico.mjs', [])
+
 rmSync(stage, { recursive: true, force: true })
 
 const config = [
