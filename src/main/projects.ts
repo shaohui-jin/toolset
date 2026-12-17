@@ -97,16 +97,18 @@ async function save(scan: ProjectScan): Promise<void> {
 /**
  * 只把「哪些项目在清单里」写进磁盘。
  *
- * 不存 items：项目状态（脏文件数、依赖体积）随时会变，
+ * 不存 items：项目状态（脏文件数、依赖是否已装）随时会变，
  * 存下来下次打开显示的就是过期数据，不如每次现读。
+ *
+ * scannedAt 由调用方传入：增删项目不该把「上次刷新」时间抹掉。
  */
-async function saveProjects(projects: string[]): Promise<void> {
+async function saveProjects(projects: string[], scannedAt: number | null = null): Promise<void> {
   await save({
     projects,
     items: [],
     visitedDirs: 0,
     truncated: false,
-    scannedAt: null
+    scannedAt
   })
 }
 
@@ -184,58 +186,15 @@ async function readGit(dir: string): Promise<{ branch: string | null; dirty: num
 }
 
 /**
- * 算 node_modules 体积。
+ * 依赖是否已安装。
  *
- * 带缓存：同一个目录 mtime 没变就不重算。项目页每次刷新都全量递归
- * 几个仓库的 node_modules 是几十秒起步，那个体验没法用。
+ * 只做一次 stat 判断目录在不在，不递归算体积 ——
+ * 单个 node_modules 递归要 20-30 秒，41 个项目就是十几分钟，
+ * 打开页面会一直卡着。体积本来也不是这个页面要回答的问题。
  */
-const sizeCache = new Map<string, { stamp: number; size: number }>()
-
-async function walkSize(target: string): Promise<number> {
-  const info = await stat(target).catch(() => null)
-  if (!info?.isDirectory()) return 0
-
-  let size = 0
-  const visit = async (current: string, depth: number): Promise<void> => {
-    if (depth > 40) return
-    let entries
-    try {
-      entries = await readdir(current, { withFileTypes: true })
-    } catch {
-      return
-    }
-    for (const entry of entries) {
-      const full = join(current, entry.name)
-      // 不跟随链接：pnpm 的 node_modules 全是 symlink，跟进去会重复统计。
-      if (entry.isSymbolicLink()) continue
-      if (entry.isDirectory()) {
-        await visit(full, depth + 1)
-      } else if (entry.isFile()) {
-        try {
-          const fileInfo = await stat(full)
-          size += fileInfo.size
-        } catch {
-          // 单个文件读不到不影响其余。
-        }
-      }
-    }
-  }
-  await visit(target, 0)
-  return size
-}
-
-async function nodeModulesSize(dir: string): Promise<number | null> {
-  const target = join(dir, 'node_modules')
-  const info = await stat(target).catch(() => null)
-  if (!info?.isDirectory()) return null
-
-  const stamp = info.mtimeMs
-  const cached = sizeCache.get(target)
-  if (cached && cached.stamp === stamp) return cached.size
-
-  const size = await walkSize(target).catch(() => 0)
-  sizeCache.set(target, { stamp, size })
-  return size
+async function hasDependencies(dir: string): Promise<boolean> {
+  const info = await stat(join(dir, 'node_modules')).catch(() => null)
+  return Boolean(info?.isDirectory())
 }
 
 /** 读一个目录的项目概况。任何一步失败都收敛进 problem，不往外抛。 */
@@ -250,7 +209,7 @@ async function describe(dir: string, depth: number): Promise<ProjectInfo> {
     branch: null,
     dirtyCount: null,
     scripts: [],
-    nodeModulesBytes: null,
+    hasDependencies: false,
     problem: null
   }
 
@@ -286,7 +245,7 @@ async function describe(dir: string, depth: number): Promise<ProjectInfo> {
   base.branch = git.branch
   base.dirtyCount = git.dirty
 
-  base.nodeModulesBytes = await nodeModulesSize(dir).catch(() => null)
+  base.hasDependencies = await hasDependencies(dir)
   return base
 }
 
@@ -469,13 +428,25 @@ export async function refresh(options: ScanOptions = {}): Promise<ProjectScan> {
   return { ...fresh, scannedAt: Date.now() }
 }
 
-/** 从清单移除一个项目。只动清单，磁盘上的文件一个都不碰。 */
+/**
+ * 从清单移除一个项目。只动清单，磁盘上的文件一个都不碰。
+ *
+ * 刻意不调 load()：那会把剩下每个项目的 package.json、git 状态、
+ * node_modules 全部重读一遍，35 个项目要一两秒。移除只是摘掉一条，
+ * 剩余项目的状态本来就已在界面上，由调用方在内存里过滤即可。
+ */
 export async function removeProject(path: string): Promise<ProjectScan> {
   const saved = await readSaved()
   const target = keyOf(path)
   const remains = (saved?.projects ?? []).filter((item) => keyOf(item) !== target)
-  await saveProjects(remains)
-  return load()
+  await saveProjects(remains, saved?.scannedAt ?? null)
+  return {
+    projects: remains,
+    items: [],
+    visitedDirs: 0,
+    truncated: false,
+    scannedAt: saved?.scannedAt ?? null
+  }
 }
 
 /* ---------- 跑脚本 ---------- */

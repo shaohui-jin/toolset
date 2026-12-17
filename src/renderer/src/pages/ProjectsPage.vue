@@ -42,10 +42,8 @@ const dirtyTotal = computed(
   () => projects.value.filter((item) => (item.dirtyCount ?? 0) > 0).length
 )
 
-/** 所有项目 node_modules 体积合计，统计卡里显示。 */
-const totalNodeModules = computed(() =>
-  projects.value.reduce((sum, item) => sum + (item.nodeModulesBytes ?? 0), 0)
-)
+/** 已装依赖的项目数。只判断 node_modules 存不存在，不算体积。 */
+const withDeps = computed(() => projects.value.filter((item) => item.hasDependencies).length)
 
 /** 上次扫描的时间，只给个相对说法，精确到分钟没意义。 */
 const scannedLabel = computed(() => {
@@ -56,14 +54,6 @@ const scannedLabel = computed(() => {
   if (mins < 60) return `${mins} 分钟前`
   return `${Math.floor(mins / 60)} 小时前`
 })
-
-function human(bytes: number | null): string {
-  if (bytes === null) return '未安装依赖'
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KB`
-  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(0)} MB`
-  return `${(bytes / 1024 ** 3).toFixed(2)} GB`
-}
 
 /** 只留路径最后两层，一屏里能看清是哪个项目又不至于把行撑爆。 */
 function shortPath(path: string): string {
@@ -136,15 +126,52 @@ async function addRoot(): Promise<void> {
   }
 }
 
-/** 从清单移除一个项目。只动清单，磁盘上的文件不删。 */
+/**
+ * 路径比对键，和主进程 keyOf() 保持一致。
+ *
+ * Windows 路径大小写不敏感，直接字符串比会漏判，
+ * 界面和主进程用的规则必须一样，否则会出现「界面删了磁盘没删」。
+ */
+function pathKey(path: string): string {
+  return path.replace(/\//g, '\\').toLowerCase()
+}
+
+/**
+ * 从清单移除一个项目。只动清单，磁盘上的文件不删。
+ *
+ * 主进程只返回删完的路径列表，不重读各项目状态（那要一两秒）。
+ * 这里先在内存里摘掉这一条，界面立刻响应；再清掉它的展开与运行状态。
+ */
 async function removeProject(path: string): Promise<void> {
   if (scanning.value) return
+
+  const target = pathKey(path)
+  // 先本地摘掉，点击即生效，不等主进程。
+  const before = scan.value
+  if (before) {
+    scan.value = {
+      ...before,
+      projects: before.projects.filter((item) => pathKey(item) !== target),
+      items: before.items.filter((item) => pathKey(item.path) !== target)
+    }
+  }
+  if (expanded.value === path) expanded.value = null
+  if (runs.value.has(path)) {
+    const next = new Map(runs.value)
+    next.delete(path)
+    runs.value = next
+  }
+
   const result = await window.toolset.projectsRemoveProject(path)
-  if (result.ok) {
-    scan.value = result.data
-    streaming.value = []
-  } else {
+  if (!result.ok) {
+    // 失败就回滚，避免界面和磁盘不一致。
+    if (before) scan.value = before
     error.value = result.error
+    return
+  }
+  // 用主进程返回的清单校准一次（只更新路径，不覆盖已渲染的 items）。
+  if (scan.value) {
+    scan.value = { ...scan.value, projects: result.data.projects }
   }
 }
 
@@ -273,9 +300,9 @@ onUnmounted(() => {
         <span class="stat-s">有未提交改动</span>
       </div>
       <div class="stat">
-        <span class="stat-k">依赖体积</span>
-        <b class="stat-v vi">{{ human(totalNodeModules) }}</b>
-        <span class="stat-s">node_modules 合计</span>
+        <span class="stat-k">已装依赖</span>
+        <b class="stat-v vi">{{ withDeps }} / {{ projects.length }}</b>
+        <span class="stat-s">有 node_modules</span>
       </div>
       <div class="stat">
         <span class="stat-k">{{ scanning ? '正在读取' : '上次刷新' }}</span>
@@ -338,7 +365,7 @@ onUnmounted(() => {
                   ? `Node ${item.nodePin}`
                   : '未声明 Node'
             }}</span>
-            <span class="proj-size">{{ human(item.nodeModulesBytes) }}</span>
+            <span class="proj-size">{{ item.hasDependencies ? '已装依赖' : '未装依赖' }}</span>
           </span>
         </button>
 

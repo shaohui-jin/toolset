@@ -649,7 +649,8 @@ input::placeholder {
   position: absolute;
   top: 8px;
   right: 8px;
-  z-index: 1;
+  /* 必须高于 .proj，否则点击会落到下面的卡片上，表现成「点移除却展开了卡片」 */
+  z-index: 2;
   padding: 2px 7px;
   border: 1px solid transparent;
   border-radius: 6px;
@@ -679,6 +680,8 @@ input::placeholder {
 
 .proj {
   position: relative;
+  /* 建立层叠上下文，让上面的 .proj-remove 能稳定盖在卡片之上 */
+  z-index: 0;
   overflow: hidden;
   display: block;
   width: 100%;

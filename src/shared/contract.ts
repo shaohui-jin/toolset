@@ -393,8 +393,8 @@ export interface ProjectInfo {
   dirtyCount: number | null
   /** package.json 里声明的脚本名，按文件里的顺序。 */
   scripts: string[]
-  /** node_modules 体积，没装依赖时为 null。 */
-  nodeModulesBytes: number | null
+  /** node_modules 是否已安装。只判断存在，不算体积。 */
+  hasDependencies: boolean
   /** 这个项目自身的问题（读不动 package.json 等），不影响其他项目。 */
   problem: string | null
 }
