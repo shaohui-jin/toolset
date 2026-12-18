@@ -475,6 +475,31 @@ export interface JenkinsJob {
   folder: boolean
   /** Jenkins 的 color：blue / red / aborted / notbuilt / disabled 等，界面据此给个状态点。 */
   color: string
+  /**
+   * 最近一次构建是否正在进行。
+   *
+   * 这是「别人在构建」的唯一可靠来源：color 里的 `_anime` 后缀在部分版本/插件下
+   * 不出现，直接问 lastBuild.building 更准。列表里据此标出「构建中」。
+   */
+  building: boolean
+  /** 最近一次构建的号，没有构建过为 null。 */
+  lastNumber: number | null
+  /** 最近一次构建的结果，未结束或没构建过为 null。 */
+  lastResult: string | null
+}
+
+/** 跨层级搜索结果。path 是从根开始的完整路径，用来区分同名 job。 */
+export interface JenkinsJobHit extends JenkinsJob {
+  /** 例如 `tasks/tasks_nhai_sonarqube/nhai-diy-web/auto_build_push`。 */
+  path: string
+}
+
+export interface JenkinsSearchResult {
+  items: JenkinsJobHit[]
+  /** 到了遍历上限还没找完，结果可能不全。 */
+  truncated: boolean
+  /** 实际扫过多少个文件夹。 */
+  visitedFolders: number
 }
 
 export type JenkinsPhase = 'idle' | 'queue' | 'running' | 'done' | 'failed'
@@ -516,6 +541,15 @@ export interface JenkinsBuildEvent {
 export interface JenkinsLogEvent extends JenkinsLogChunk {
   instanceId: string
   jobUrl: string
+}
+
+/** 切回某个 job 时要恢复的东西。 */
+export interface JenkinsRestore {
+  state: JenkinsBuildState
+  /** 已经收到的全部日志。 */
+  log: string
+  /** 主进程里这条跟进循环是否还在跑。false 表示只是留了一份记录。 */
+  live: boolean
 }
 
 export interface ToolsetApi {
@@ -616,6 +650,13 @@ export interface ToolsetApi {
   jenkinsJobs: (id: string, folderUrl?: string) => Promise<Result<JenkinsJob[]>>
   /** 只校验地址、账号、Token 能不能用，顺带报出根目录可见的 job 数。 */
   jenkinsTest: (id: string) => Promise<Result<{ jobCount: number }>>
+  /**
+   * 跨层级搜索 job。
+   *
+   * 逐层浏览适合「我知道它在哪」，搜索适合「我只记得名字」。后者要把
+   * 整棵树的文件夹走一遍，所以有并发与上限，并在结果里说明是否被截断。
+   */
+  jenkinsSearch: (id: string, keyword: string) => Promise<Result<JenkinsSearchResult>>
   jenkinsParams: (id: string, jobUrl: string) => Promise<Result<JenkinsParam[]>>
   jenkinsBuild: (
     id: string,
@@ -625,7 +666,14 @@ export interface ToolsetApi {
   /** 开始跟进。number 为空时从排队阶段跟起。 */
   jenkinsWatch: (id: string, jobUrl: string, number?: number) => Promise<Result<null>>
   /** 只停本地轮询，不动 Jenkins 上的构建。 */
-  jenkinsStopWatch: (id: string) => Promise<Result<null>>
+  jenkinsStopWatch: (id: string, jobUrl: string) => Promise<Result<null>>
+  /**
+   * 恢复某个 job 的现场：当前跟进状态 + 已有日志。
+   *
+   * 切走再切回来时日志不该消失，构建也不该因为界面换了就断掉轮询。
+   * 没跟过这个 job 时返回 null。
+   */
+  jenkinsRestore: (id: string, jobUrl: string) => Promise<Result<JenkinsRestore | null>>
   jenkinsAbort: (id: string, jobUrl: string, number: number) => Promise<Result<null>>
   onJenkinsBuild: (listener: (event: JenkinsBuildEvent) => void) => () => void
   onJenkinsLog: (listener: (event: JenkinsLogEvent) => void) => () => void
@@ -699,10 +747,12 @@ export const IPC = {
   jenkinsRemoveInstance: 'jenkins:remove-instance',
   jenkinsJobs: 'jenkins:jobs',
   jenkinsTest: 'jenkins:test',
+  jenkinsSearch: 'jenkins:search',
   jenkinsParams: 'jenkins:params',
   jenkinsBuild: 'jenkins:build',
   jenkinsWatch: 'jenkins:watch',
   jenkinsStopWatch: 'jenkins:stop-watch',
+  jenkinsRestore: 'jenkins:restore',
   jenkinsAbort: 'jenkins:abort',
   jenkinsBuildChanged: 'jenkins:build-changed',
   jenkinsLog: 'jenkins:log',

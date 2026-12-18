@@ -20,6 +20,8 @@ import {
   type JenkinsJob,
   type JenkinsLogEvent,
   type JenkinsParam,
+  type JenkinsRestore,
+  type JenkinsSearchResult,
   type KillMode,
   type KillOutcome,
   type KillTarget,
@@ -202,6 +204,8 @@ const toolset: ToolsetApi = {
     ipcRenderer.invoke(IPC.jenkinsJobs, { id, folderUrl }),
   jenkinsTest: (id: string): Promise<Result<{ jobCount: number }>> =>
     ipcRenderer.invoke(IPC.jenkinsTest, id),
+  jenkinsSearch: (id: string, keyword: string): Promise<Result<JenkinsSearchResult>> =>
+    ipcRenderer.invoke(IPC.jenkinsSearch, { id, keyword }),
   jenkinsParams: (id: string, jobUrl: string): Promise<Result<JenkinsParam[]>> =>
     ipcRenderer.invoke(IPC.jenkinsParams, { id, jobUrl }),
   jenkinsBuild: (
@@ -212,8 +216,10 @@ const toolset: ToolsetApi = {
     ipcRenderer.invoke(IPC.jenkinsBuild, { id, jobUrl, params }),
   jenkinsWatch: (id: string, jobUrl: string, number?: number): Promise<Result<null>> =>
     ipcRenderer.invoke(IPC.jenkinsWatch, { id, jobUrl, number }),
-  jenkinsStopWatch: (id: string): Promise<Result<null>> =>
-    ipcRenderer.invoke(IPC.jenkinsStopWatch, id),
+  jenkinsStopWatch: (id: string, jobUrl: string): Promise<Result<null>> =>
+    ipcRenderer.invoke(IPC.jenkinsStopWatch, { id, jobUrl }),
+  jenkinsRestore: (id: string, jobUrl: string): Promise<Result<JenkinsRestore | null>> =>
+    ipcRenderer.invoke(IPC.jenkinsRestore, { id, jobUrl }),
   jenkinsAbort: (id: string, jobUrl: string, number: number): Promise<Result<null>> =>
     ipcRenderer.invoke(IPC.jenkinsAbort, { id, jobUrl, number }),
   onJenkinsBuild: (listener: (event: JenkinsBuildEvent) => void): (() => void) => {

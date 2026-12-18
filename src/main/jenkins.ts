@@ -5,9 +5,11 @@ import type {
   JenkinsInstance,
   JenkinsInstanceInput,
   JenkinsJob,
+  JenkinsJobHit,
   JenkinsLogChunk,
   JenkinsParam,
-  JenkinsParamKind
+  JenkinsParamKind,
+  JenkinsSearchResult
 } from '../shared/contract'
 
 /**
@@ -154,7 +156,7 @@ export async function removeInstance(id: string): Promise<JenkinsInstance[]> {
   const items = await readAll()
   const next = items.filter((item) => item.id !== id)
   await writeAll(next)
-  stopWatching(id)
+  stopAllWatching(id)
   crumbCache.delete(id)
   configuredSessions.delete(id)
   return next.map(toPublic)
@@ -454,22 +456,116 @@ function jsonUrl(base: string, tree: string): string {
 
 export async function jobs(id: string, folderUrl?: string): Promise<JenkinsJob[]> {
   const inst = await resolve(id)
+  return listJobs(inst, folderUrl)
+}
+
+/**
+ * 列一层的 job，复用已解析的实例。
+ *
+ * 搜索要遍历几百个文件夹，每个都走一次 resolve 就是几百次
+ * safeStorage 解密 —— 没必要，实例在这期间不会变。
+ *
+ * 带上 `lastBuild[number,result,building]`：这样列表就能直接看出
+ * 哪个 job 正在被别人构建、上次成功还是失败，不用点进去。
+ * 一个 tree 查询拿完，不额外发请求。
+ */
+async function listJobs(inst: Resolved, folderUrl?: string): Promise<JenkinsJob[]> {
   const base = folderUrl ? assertWithin(inst, folderUrl) : `${inst.url}/`
 
-  const reply = await request(inst, jsonUrl(base, 'jobs[name,url,color,_class]'))
+  const reply = await request(
+    inst,
+    jsonUrl(base, 'jobs[name,url,color,_class,lastBuild[number,result,building]]')
+  )
   assertOk(reply, '列 job')
   const data = parseJson(reply, '列 job') as {
-    jobs?: { name?: string; url?: string; color?: string; _class?: string }[]
+    jobs?: {
+      name?: string
+      url?: string
+      color?: string
+      _class?: string
+      lastBuild?: { number?: number; result?: string | null; building?: boolean } | null
+    }[]
   }
 
   return (data.jobs ?? [])
     .filter((item) => typeof item.name === 'string' && typeof item.url === 'string')
-    .map((item) => ({
-      name: item.name as string,
-      url: item.url as string,
-      color: item.color ?? 'notbuilt',
-      folder: isFolder(item._class ?? '')
-    }))
+    .map((item) => {
+      const last = item.lastBuild ?? null
+      return {
+        name: item.name as string,
+        url: item.url as string,
+        color: item.color ?? 'notbuilt',
+        folder: isFolder(item._class ?? ''),
+        // 文件夹没有 lastBuild，恒为 false。
+        building: last?.building === true,
+        lastNumber: typeof last?.number === 'number' ? last.number : null,
+        lastResult: last?.result ?? null
+      }
+    })
+}
+
+/**
+ * 跨层级搜索 job。
+ *
+ * 逐层浏览适合「我知道它在哪个文件夹」，搜索适合「我只记得名字」。
+ * 后者必须把整棵树走一遍，所以要有上限：Jenkins 实例上千个 job 时
+ * 无界遍历会让页面转很久，也可能把对方服务器压出问题。
+ *
+ * 三个约束：
+ *   1. 广度优先，浅的先出 —— 人更可能在浅层找东西。
+ *   2. 并发 4 个文件夹，再多就是在给 Jenkins 添堵。
+ *   3. 命中上限就停，并在结果里说明「没找完」，不要假装搜全了。
+ */
+const SEARCH_FOLDER_LIMIT = 300
+const SEARCH_HIT_LIMIT = 200
+const SEARCH_CONCURRENCY = 4
+
+export async function search(id: string, keyword: string): Promise<JenkinsSearchResult> {
+  const inst = await resolve(id)
+  const needle = keyword.trim().toLowerCase()
+  if (!needle) return { items: [], truncated: false, visitedFolders: 0 }
+
+  const hits: JenkinsJobHit[] = []
+  let visitedFolders = 0
+  let truncated = false
+
+  /** 待展开的文件夹队列。根目录用空 path 表示。 */
+  const queue: { url: string; path: string }[] = [{ url: '', path: '' }]
+
+  const worker = async (): Promise<void> => {
+    while (queue.length > 0) {
+      if (hits.length >= SEARCH_HIT_LIMIT || visitedFolders >= SEARCH_FOLDER_LIMIT) {
+        truncated = true
+        return
+      }
+      const next = queue.shift()
+      if (!next) return
+      visitedFolders += 1
+
+      let listed: JenkinsJob[]
+      try {
+        listed = await listJobs(inst, next.url || undefined)
+      } catch {
+        // 单个文件夹没权限读不该让整次搜索失败，跳过继续走别的。
+        continue
+      }
+
+      for (const job of listed) {
+        const path = next.path ? `${next.path}/${job.name}` : job.name
+        if (job.name.toLowerCase().includes(needle)) {
+          hits.push({ ...job, path })
+          if (hits.length >= SEARCH_HIT_LIMIT) {
+            truncated = true
+            return
+          }
+        }
+        if (job.folder) queue.push({ url: job.url, path })
+      }
+    }
+  }
+
+  await Promise.all(Array.from({ length: SEARCH_CONCURRENCY }, () => worker()))
+  return { items: hits, truncated, visitedFolders }
 }
 
 /**
@@ -569,27 +665,93 @@ interface Watch {
   timer: NodeJS.Timeout | null
   /** 等待中的 sleep。停止时要立刻叫醒，否则循环会挂在那里。 */
   wake: (() => void) | null
+  /** 这条循环跟的是哪个 job。 */
+  jobUrl: string
+  /** 已收到的日志，切回来时能补上。 */
+  log: string
+  /** 最近一次推出去的状态。 */
+  state: JenkinsBuildState
 }
 
+/**
+ * 跟进循环按 job 存，不按实例存。
+ *
+ * 早先是 `Map<实例id, Watch>`，一个实例只能跟一条，切 job 时还得主动停掉。
+ * 后果是：切走之后没人轮询，构建结束不推事件、不弹通知；切回来日志也空了。
+ * 而「点了构建去看别的」恰恰是最常见的用法。
+ *
+ * 现在 key 是 `实例id + jobUrl`，每条循环独立活着，界面按需订阅。
+ */
 const watches = new Map<string, Watch>()
-/** 每次 watch 递增，旧循环看到不一致就退出。放在 map 外面，删掉实例后也不会回绕。 */
+/** 每次 watch 递增，旧循环看到不一致就退出。 */
 const tokens = new Map<string, number>()
 
-function nextToken(id: string): number {
-  const value = (tokens.get(id) ?? 0) + 1
-  tokens.set(id, value)
+function watchKey(instanceId: string, jobUrl: string): string {
+  return `${instanceId}\u0000${jobUrl.replace(/\/+$/, '')}`
+}
+
+function nextToken(key: string): number {
+  const value = (tokens.get(key) ?? 0) + 1
+  tokens.set(key, value)
   return value
 }
 
-export function stopWatching(id: string): void {
-  const current = watches.get(id)
+/**
+ * 停掉某个 job 的跟进。
+ *
+ * 只标记 stopped 并唤醒等待中的 sleep，**不删条目**：用户点「停止跟进」
+ * 之后往往还想看已经收到的日志，切走再切回来也该还在。
+ * 条目由下一次 follow 覆盖，或者删实例时统一清掉。
+ */
+export function stopWatching(instanceId: string, jobUrl: string): void {
+  const key = watchKey(instanceId, jobUrl)
+  const current = watches.get(key)
   if (current) {
     current.stopped = true
     if (current.timer) clearTimeout(current.timer)
     current.wake?.()
+    current.timer = null
+    current.wake = null
   }
-  watches.delete(id)
-  nextToken(id)
+  // 让在途的循环看到 token 变化后自行退出。
+  nextToken(key)
+}
+
+/** 停掉某个实例下所有 job 的跟进，并清掉条目（删实例时用）。 */
+export function stopAllWatching(instanceId: string): void {
+  for (const [key, watch] of [...watches]) {
+    if (key.startsWith(`${instanceId}\u0000`)) {
+      watch.stopped = true
+      if (watch.timer) clearTimeout(watch.timer)
+      watch.wake?.()
+      watches.delete(key)
+      nextToken(key)
+    }
+  }
+}
+
+/**
+ * 某个 job 当前的跟进状态与日志。
+ *
+ * 页面切回来时用它恢复现场 —— 否则日志只在内存里推过一次，切走就没了。
+ * 同时告诉页面这条循环是不是还活着，页面据此决定要不要继续显示「构建中」。
+ */
+export function snapshot(
+  instanceId: string,
+  jobUrl: string
+): { state: JenkinsBuildState; log: string; live: boolean } | null {
+  const entry = watches.get(watchKey(instanceId, jobUrl))
+  if (!entry) return null
+  return { state: entry.state, log: entry.log, live: !entry.stopped }
+}
+
+/** 主进程里每个 job 最多留这么多日志字符。页面侧也有一份同样的上限。 */
+const LOG_LIMIT = 400_000
+
+/** 追加日志并裁掉头部，避免长构建把内存吃满。 */
+function appendWatchLog(entry: Watch, chunk: string): void {
+  entry.log += chunk
+  if (entry.log.length > LOG_LIMIT) entry.log = entry.log.slice(-LOG_LIMIT)
 }
 
 const QUEUE_POLL_MS = 1500
@@ -641,7 +803,6 @@ export async function build(
 ): Promise<JenkinsBuildState> {
   const inst = await resolve(id)
   const base = assertWithin(inst, jobUrl).replace(/\/+$/, '')
-
   const hasParams = Object.keys(values).length > 0
   // 参数走 POST 表单体，不拼查询串：Text 参数可能有几千字，拼进 URL 会被
   // 代理或 Jenkins 自己按长度截断。Jenkins 的 buildWithParameters 两种都收。
@@ -695,8 +856,9 @@ export async function watch(
 /**
  * 后台循环：排队 -> 构建 -> 结束。
  *
- * 每个实例同时只允许一条循环，新的会先把旧的停掉。循环里每一步都先检查
- * token，避免两条循环同时往外推事件（停止后旧循环还残留一步请求是常见的坑）。
+ * 循环按「实例 + job」独立存活，一个实例下可以同时跟多个 job。切到别的 job
+ * 不会停掉这里的轮询 —— 否则构建结束就没人知道，通知和日志都会丢。
+ * 循环里每一步都先检查 token，避免停止后旧循环还残留一步请求。
  */
 async function follow(
   inst: Resolved,
@@ -706,13 +868,29 @@ async function follow(
   previousNumber: number | null,
   sink: WatchSink
 ): Promise<void> {
-  // 先把上一条循环停干净，再登记新的：它的 timer 与在途请求会自己退掉。
-  stopWatching(inst.id)
-  const token = nextToken(inst.id)
-  const entry: Watch = { token, stopped: false, timer: null, wake: null }
-  watches.set(inst.id, entry)
+  const key = watchKey(inst.id, jobUrl)
 
-  const alive = (): boolean => !entry.stopped && watches.get(inst.id)?.token === token
+  // 先把同一个 job 的上一条循环停干净，再登记新的。
+  stopWatching(inst.id, jobUrl)
+  const token = nextToken(key)
+  const entry: Watch = {
+    token,
+    stopped: false,
+    timer: null,
+    wake: null,
+    jobUrl,
+    log: '',
+    state: stateOf({})
+  }
+  watches.set(key, entry)
+
+  /** 推状态的同时记进 entry，切回来能恢复。 */
+  const publish = (state: JenkinsBuildState): void => {
+    entry.state = state
+    sink.onBuild(state)
+  }
+
+  const alive = (): boolean => !entry.stopped && watches.get(key)?.token === token
 
   const sleep = (ms: number): Promise<void> =>
     new Promise((resolve) => {
@@ -738,7 +916,7 @@ async function follow(
       let polls = 0
       while (alive()) {
         if (Date.now() - startedAt > QUEUE_LIMIT_MS) {
-          sink.onBuild(stateOf({ phase: 'failed', error: '排队超过 10 分钟，先不跟了' }))
+          publish(stateOf({ phase: 'failed', error: '排队超过 10 分钟，先不跟了' }))
           return
         }
 
@@ -749,7 +927,7 @@ async function follow(
            * 页面上表现为「点了构建立刻就成功」）。
            */
           if (polls++ > 20) {
-            sink.onBuild(
+            publish(
               stateOf({ phase: 'failed', error: '没拿到排队号，也不知道构建号，请到网页上看一眼' })
             )
             return
@@ -776,7 +954,7 @@ async function follow(
           cancelled?: boolean
         }
         if (data.cancelled) {
-          sink.onBuild(stateOf({ phase: 'failed', error: '排队被取消了（可能有人手动取消）' }))
+          publish(stateOf({ phase: 'failed', error: '排队被取消了（可能有人手动取消）' }))
           return
         }
         const next = data.executable?.number
@@ -784,24 +962,24 @@ async function follow(
           number = next
           break
         }
-        sink.onBuild(stateOf({ phase: 'queue', queueWhy: data.why ?? null, queueId }))
+        publish(stateOf({ phase: 'queue', queueWhy: data.why ?? null, queueId }))
         await sleep(QUEUE_POLL_MS)
       }
     }
 
     if (!alive()) return
     if (number === null) {
-      sink.onBuild(stateOf({ phase: 'failed', error: '没拿到构建号' }))
+      publish(stateOf({ phase: 'failed', error: '没拿到构建号' }))
       return
     }
 
     /* ---- 构建阶段 ---- */
     const buildUrl = `${jobUrl}/${number}`
-    sink.onBuild(stateOf({ phase: 'running', number }))
+    publish(stateOf({ phase: 'running', number }))
 
     while (alive()) {
       if (Date.now() - startedAt > BUILD_LIMIT_MS) {
-        sink.onBuild(
+        publish(
           stateOf({ phase: 'failed', number, error: '跟进超过 2 小时，先不跟了；构建本身还在跑' })
         )
         return
@@ -824,6 +1002,7 @@ async function follow(
       const pulled = await pullLog(inst, buildUrl, logOffset, alive)
       if (!alive()) return
       if (pulled && pulled.chunk) {
+        appendWatchLog(entry, pulled.chunk)
         sink.onLog({ chunk: pulled.chunk, reset: firstLog })
         firstLog = false
         logOffset = pulled.size
@@ -833,7 +1012,7 @@ async function follow(
 
       if (data.building === false) {
         const result = data.result ?? 'UNKNOWN'
-        sink.onBuild(
+        publish(
           stateOf({
             phase: result === 'SUCCESS' ? 'done' : 'failed',
             number,
@@ -846,7 +1025,7 @@ async function follow(
         return
       }
 
-      sink.onBuild(
+      publish(
         stateOf({
           phase: 'running',
           number,
@@ -858,7 +1037,7 @@ async function follow(
     }
   } catch (error) {
     if (!alive()) return
-    sink.onBuild(
+    publish(
       stateOf({
         phase: 'failed',
         number,
@@ -866,8 +1045,21 @@ async function follow(
       })
     )
   } finally {
-    // 循环自己退出时也要把条目摘掉，不然 stopWatching 会去叫醒一个死循环。
-    if (watches.get(inst.id)?.token === token) watches.delete(inst.id)
+    /*
+     * 循环结束不删条目，只标记。
+     *
+     * 删掉的话，切走再切回来就恢复不了现场：日志和最终状态全没了，
+     * 页面看起来像「什么都没发生过」。保留一份在内存里，供 jenkinsRestore
+     * 取用；条目数按实例 + job 计，量很小，不需要淘汰。
+     */
+    if (watches.get(key)?.token === token) {
+      const kept = watches.get(key)
+      if (kept) {
+        kept.stopped = true
+        kept.timer = null
+        kept.wake = null
+      }
+    }
   }
 }
 

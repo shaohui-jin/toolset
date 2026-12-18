@@ -183,12 +183,21 @@ const notified = new Set<string>()
  * 只在 done / failed 弹一次：跟进循环每秒都会推 running，不拦住会刷屏。
  * 点通知把窗口拉起来 —— 人去看日志才是下一步动作。
  */
-function notifyIfFinished(instanceId: string, jobName: string, state: JenkinsBuildState): void {
+function notifyIfFinished(
+  instanceId: string,
+  jobUrl: string,
+  jobName: string,
+  state: JenkinsBuildState
+): void {
   if (state.phase !== 'done' && state.phase !== 'failed') return
   if (!Notification.isSupported()) return
 
-  // 同一实例下同名 job 的不同构建号各通知一次，重跑同一次构建不重复弹。
-  const key = `${instanceId}:${jobName}#${state.number ?? 0}`
+  /*
+   * key 用完整 job 地址，不用名字。
+   * 不同文件夹下常有同名 job（比如每个产品线都有 build），
+   * 只按名字去重会让后结束的那个被吞掉，看不到通知。
+   */
+  const key = `${instanceId}:${jobUrl}#${state.number ?? 0}`
   if (notified.has(key)) return
   notified.add(key)
   if (notified.size > 200) notified.clear()
@@ -455,6 +464,12 @@ function registerIpc(): void {
     return jenkins.jobs(id, typeof value.folderUrl === 'string' ? value.folderUrl : undefined)
   })
   handle(IPC.jenkinsTest, async (payload) => jenkins.testConnection(String(payload ?? '')))
+  handle(IPC.jenkinsSearch, async (payload) => {
+    const value = (payload ?? {}) as { id?: unknown; keyword?: unknown }
+    const id = typeof value.id === 'string' ? value.id : ''
+    if (!id) throw new Error('缺少实例 id')
+    return jenkins.search(id, typeof value.keyword === 'string' ? value.keyword : '')
+  })
   handle(IPC.jenkinsParams, async (payload) => {
     const value = (payload ?? {}) as { id?: unknown; jobUrl?: unknown }
     const id = typeof value.id === 'string' ? value.id : ''
@@ -478,7 +493,7 @@ function registerIpc(): void {
     return jenkins.build(id, jobUrl, params, {
       onBuild: (state) => {
         broadcast(IPC.jenkinsBuildChanged, { instanceId: id, jobUrl, state })
-        notifyIfFinished(id, jobName, state)
+        notifyIfFinished(id, jobUrl, jobName, state)
       },
       onLog: (chunk) => broadcast(IPC.jenkinsLog, { instanceId: id, jobUrl, ...chunk })
     })
@@ -493,15 +508,26 @@ function registerIpc(): void {
     await jenkins.watch(id, jobUrl, Number.isInteger(number) && number > 0 ? number : null, {
       onBuild: (state) => {
         broadcast(IPC.jenkinsBuildChanged, { instanceId: id, jobUrl, state })
-        notifyIfFinished(id, jobName, state)
+        notifyIfFinished(id, jobUrl, jobName, state)
       },
       onLog: (chunk) => broadcast(IPC.jenkinsLog, { instanceId: id, jobUrl, ...chunk })
     })
     return null
   })
   handle(IPC.jenkinsStopWatch, async (payload) => {
-    jenkins.stopWatching(String(payload ?? ''))
+    const value = (payload ?? {}) as { id?: unknown; jobUrl?: unknown }
+    const id = typeof value.id === 'string' ? value.id : ''
+    const jobUrl = typeof value.jobUrl === 'string' ? value.jobUrl : ''
+    if (!id || !jobUrl) throw new Error('缺少实例 id 或 job 地址')
+    jenkins.stopWatching(id, jobUrl)
     return null
+  })
+  handle(IPC.jenkinsRestore, async (payload) => {
+    const value = (payload ?? {}) as { id?: unknown; jobUrl?: unknown }
+    const id = typeof value.id === 'string' ? value.id : ''
+    const jobUrl = typeof value.jobUrl === 'string' ? value.jobUrl : ''
+    if (!id || !jobUrl) throw new Error('缺少实例 id 或 job 地址')
+    return jenkins.snapshot(id, jobUrl)
   })
   handle(IPC.jenkinsAbort, async (payload) => {
     const value = (payload ?? {}) as { id?: unknown; jobUrl?: unknown; number?: unknown }
