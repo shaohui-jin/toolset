@@ -425,6 +425,99 @@ export interface ProjectRunResult {
   output: string
 }
 
+/* ---------- Jenkins ---------- */
+
+/**
+ * 一个已保存的 Jenkins 实例。
+ *
+ * Token 永远不出主进程：这里只有 `hasToken`，页面拿不到明文。
+ * 编辑实例时 token 传空串表示「沿用已保存的那个」，不然每次改个名字都要重填。
+ */
+export interface JenkinsInstance {
+  id: string
+  name: string
+  url: string
+  username: string
+  hasToken: boolean
+  /** 用户确认过内网自签证书。只在主机名与该实例一致时放行。 */
+  allowInsecureTls: boolean
+}
+
+export interface JenkinsInstanceInput {
+  /** 空串表示新建。 */
+  id: string
+  name: string
+  url: string
+  username: string
+  /** 空串表示沿用原 Token。 */
+  token: string
+  allowInsecureTls: boolean
+}
+
+/** 参数类型。认不出的类型统一降级成 string，界面不会因此报错。 */
+export type JenkinsParamKind = 'string' | 'text' | 'boolean' | 'choice' | 'password'
+
+export interface JenkinsParam {
+  name: string
+  kind: JenkinsParamKind
+  /** Jenkins 原样给的类型名，只用于悬停提示。 */
+  type: string
+  description: string
+  /** 统一转成字符串，布尔是 'true' / 'false'。 */
+  defaultValue: string
+  choices: string[]
+}
+
+export interface JenkinsJob {
+  name: string
+  url: string
+  /** 文件夹 / 多分支项目，点开展下一层。 */
+  folder: boolean
+  /** Jenkins 的 color：blue / red / aborted / notbuilt / disabled 等，界面据此给个状态点。 */
+  color: string
+}
+
+export type JenkinsPhase = 'idle' | 'queue' | 'running' | 'done' | 'failed'
+
+export interface JenkinsBuildState {
+  phase: JenkinsPhase
+  /** 排队时 Jenkins 给的原因，例如「等待可用执行器」。 */
+  queueWhy: string | null
+  /** 排队项 id。排队阶段靠它查进度，也方便人回网页上看。 */
+  queueId: number | null
+  number: number | null
+  /** SUCCESS / FAILURE / ABORTED / UNSTABLE，未结束为 null。 */
+  result: string | null
+  durationMs: number | null
+  estimatedMs: number | null
+  /** 失败或中断时的中文说明。 */
+  error: string | null
+}
+
+export interface JenkinsLogChunk {
+  /** 本次新增的日志。 */
+  chunk: string
+  /** true 表示新一次构建，界面要先清空已有日志。 */
+  reset: boolean
+}
+
+/**
+ * 构建事件的推送载荷。
+ *
+ * 带上 instanceId 与 jobUrl 是必须的：事件走广播通道，用户在构建中途切到
+ * 别的 job 时，旧构建的进度不能落到新页面上。
+ */
+export interface JenkinsBuildEvent {
+  instanceId: string
+  jobUrl: string
+  state: JenkinsBuildState
+}
+
+export interface JenkinsLogEvent extends JenkinsLogChunk {
+  instanceId: string
+  jobUrl: string
+}
+
 export interface ToolsetApi {
   listPorts: () => Promise<Result<PortProcess[]>>
   killProcess: (pid: number, mode: KillMode) => Promise<Result<KillOutcome>>
@@ -515,6 +608,28 @@ export interface ToolsetApi {
   /** 扫描进度：已走过多少目录。扫大根目录时让界面有东西动。 */
   onProjectProgress: (listener: (visitedDirs: number) => void) => () => void
 
+  /* Jenkins */
+  jenkinsInstances: () => Promise<Result<JenkinsInstance[]>>
+  jenkinsSaveInstance: (input: JenkinsInstanceInput) => Promise<Result<JenkinsInstance[]>>
+  jenkinsRemoveInstance: (id: string) => Promise<Result<JenkinsInstance[]>>
+  /** 校验账号并列出 job。folderUrl 传空串时列实例根目录。 */
+  jenkinsJobs: (id: string, folderUrl?: string) => Promise<Result<JenkinsJob[]>>
+  /** 只校验地址、账号、Token 能不能用，顺带报出根目录可见的 job 数。 */
+  jenkinsTest: (id: string) => Promise<Result<{ jobCount: number }>>
+  jenkinsParams: (id: string, jobUrl: string) => Promise<Result<JenkinsParam[]>>
+  jenkinsBuild: (
+    id: string,
+    jobUrl: string,
+    params: Record<string, string>
+  ) => Promise<Result<JenkinsBuildState>>
+  /** 开始跟进。number 为空时从排队阶段跟起。 */
+  jenkinsWatch: (id: string, jobUrl: string, number?: number) => Promise<Result<null>>
+  /** 只停本地轮询，不动 Jenkins 上的构建。 */
+  jenkinsStopWatch: (id: string) => Promise<Result<null>>
+  jenkinsAbort: (id: string, jobUrl: string, number: number) => Promise<Result<null>>
+  onJenkinsBuild: (listener: (event: JenkinsBuildEvent) => void) => () => void
+  onJenkinsLog: (listener: (event: JenkinsLogEvent) => void) => () => void
+
   windowMinimize: () => Promise<void>
   windowToggleMaximize: () => Promise<void>
   windowClose: () => Promise<void>
@@ -579,6 +694,18 @@ export const IPC = {
   projectsOutput: 'projects:output',
   projectsFound: 'projects:found',
   projectsProgress: 'projects:progress',
+  jenkinsInstances: 'jenkins:instances',
+  jenkinsSaveInstance: 'jenkins:save-instance',
+  jenkinsRemoveInstance: 'jenkins:remove-instance',
+  jenkinsJobs: 'jenkins:jobs',
+  jenkinsTest: 'jenkins:test',
+  jenkinsParams: 'jenkins:params',
+  jenkinsBuild: 'jenkins:build',
+  jenkinsWatch: 'jenkins:watch',
+  jenkinsStopWatch: 'jenkins:stop-watch',
+  jenkinsAbort: 'jenkins:abort',
+  jenkinsBuildChanged: 'jenkins:build-changed',
+  jenkinsLog: 'jenkins:log',
   windowMinimize: 'window:minimize',
   windowToggleMaximize: 'window:toggle-maximize',
   windowClose: 'window:close',

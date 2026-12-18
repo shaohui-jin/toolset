@@ -13,6 +13,13 @@ import {
   type HostsSnapshot,
   type ImageSaveInput,
   type ImageSaveResult,
+  type JenkinsBuildEvent,
+  type JenkinsBuildState,
+  type JenkinsInstance,
+  type JenkinsInstanceInput,
+  type JenkinsJob,
+  type JenkinsLogEvent,
+  type JenkinsParam,
   type KillMode,
   type KillOutcome,
   type KillTarget,
@@ -182,6 +189,44 @@ const toolset: ToolsetApi = {
       listener(item.visitedDirs)
     ipcRenderer.on(IPC.projectsProgress, handler)
     return () => ipcRenderer.removeListener(IPC.projectsProgress, handler)
+  },
+
+  /* Jenkins */
+  jenkinsInstances: (): Promise<Result<JenkinsInstance[]>> =>
+    ipcRenderer.invoke(IPC.jenkinsInstances),
+  jenkinsSaveInstance: (input: JenkinsInstanceInput): Promise<Result<JenkinsInstance[]>> =>
+    ipcRenderer.invoke(IPC.jenkinsSaveInstance, input),
+  jenkinsRemoveInstance: (id: string): Promise<Result<JenkinsInstance[]>> =>
+    ipcRenderer.invoke(IPC.jenkinsRemoveInstance, id),
+  jenkinsJobs: (id: string, folderUrl?: string): Promise<Result<JenkinsJob[]>> =>
+    ipcRenderer.invoke(IPC.jenkinsJobs, { id, folderUrl }),
+  jenkinsTest: (id: string): Promise<Result<{ jobCount: number }>> =>
+    ipcRenderer.invoke(IPC.jenkinsTest, id),
+  jenkinsParams: (id: string, jobUrl: string): Promise<Result<JenkinsParam[]>> =>
+    ipcRenderer.invoke(IPC.jenkinsParams, { id, jobUrl }),
+  jenkinsBuild: (
+    id: string,
+    jobUrl: string,
+    params: Record<string, string>
+  ): Promise<Result<JenkinsBuildState>> =>
+    ipcRenderer.invoke(IPC.jenkinsBuild, { id, jobUrl, params }),
+  jenkinsWatch: (id: string, jobUrl: string, number?: number): Promise<Result<null>> =>
+    ipcRenderer.invoke(IPC.jenkinsWatch, { id, jobUrl, number }),
+  jenkinsStopWatch: (id: string): Promise<Result<null>> =>
+    ipcRenderer.invoke(IPC.jenkinsStopWatch, id),
+  jenkinsAbort: (id: string, jobUrl: string, number: number): Promise<Result<null>> =>
+    ipcRenderer.invoke(IPC.jenkinsAbort, { id, jobUrl, number }),
+  onJenkinsBuild: (listener: (event: JenkinsBuildEvent) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, event: JenkinsBuildEvent): void =>
+      listener(event)
+    ipcRenderer.on(IPC.jenkinsBuildChanged, handler)
+    return () => ipcRenderer.removeListener(IPC.jenkinsBuildChanged, handler)
+  },
+  onJenkinsLog: (listener: (event: JenkinsLogEvent) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, event: JenkinsLogEvent): void =>
+      listener(event)
+    ipcRenderer.on(IPC.jenkinsLog, handler)
+    return () => ipcRenderer.removeListener(IPC.jenkinsLog, handler)
   },
 
   windowMinimize: (): Promise<void> => ipcRenderer.invoke(IPC.windowMinimize),

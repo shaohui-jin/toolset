@@ -5,6 +5,7 @@ import UpdateButton from './components/UpdateButton.vue'
 import DiskPage from './pages/DiskPage.vue'
 import HostsPage from './pages/HostsPage.vue'
 import ImagePage from './pages/ImagePage.vue'
+import JenkinsPage from './pages/JenkinsPage.vue'
 import NodePage from './pages/NodePage.vue'
 import PortsPage from './pages/PortsPage.vue'
 import ProjectsPage from './pages/ProjectsPage.vue'
@@ -70,6 +71,14 @@ onUnmounted(() => {
                   d="M3 7.6A2.6 2.6 0 0 1 5.6 5h3.1a2 2 0 0 1 1.6.8l1 1.4h7.1A2.6 2.6 0 0 1 21 9.8v7.6A2.6 2.6 0 0 1 18.4 20H5.6A2.6 2.6 0 0 1 3 17.4z"
                 />
               </template>
+              <template v-else-if="tool.id === 'jenkins'">
+                <rect x="3.4" y="4.2" width="17.2" height="15.6" rx="2.6" />
+                <path d="M3.4 9.2h17.2" />
+                <circle cx="6.6" cy="6.7" r=".7" fill="currentColor" stroke="none" />
+                <circle cx="9.2" cy="6.7" r=".7" fill="currentColor" stroke="none" />
+                <path d="M7.6 13.4h3.4M7.6 16.4h6.6" stroke-linecap="round" />
+                <path d="M16.2 12.6l1.6 1.6-1.6 1.6" stroke-linecap="round" />
+              </template>
               <template v-else-if="tool.id === 'ports'">
                 <circle cx="12" cy="12" r="2.6" />
                 <path
@@ -134,6 +143,7 @@ onUnmounted(() => {
       </div>
       <main class="content">
         <ProjectsPage v-if="page === 'projects'" />
+        <JenkinsPage v-else-if="page === 'jenkins'" />
         <PortsPage v-else-if="page === 'ports'" />
         <HostsPage v-else-if="page === 'hosts'" />
         <RegistryPage v-else-if="page === 'registry'" />

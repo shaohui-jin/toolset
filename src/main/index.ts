@@ -1,15 +1,27 @@
-import { app, BrowserWindow, dialog, Menu, ipcMain, shell, type Rectangle } from 'electron'
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  Menu,
+  ipcMain,
+  Notification,
+  shell,
+  type Rectangle
+} from 'electron'
 import { mkdirSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import {
   IPC,
   type ImageSaveInput,
+  type JenkinsBuildState,
+  type JenkinsInstanceInput,
   type MigrateLogEntry,
   type ProjectScan,
   type Result
 } from '../shared/contract'
 import * as disk from './disk'
+import * as jenkins from './jenkins'
 import * as projects from './projects'
 import * as recommend from './recommend'
 import * as hosts from './hosts'
@@ -105,6 +117,40 @@ function setupProjectStore(): void {
   })
 }
 
+/**
+ * Jenkins 实例落到 userData。
+ *
+ * Token 在 jenkins.ts 里已经用 safeStorage 加密过，这里只管读写字节。
+ * 文件本身不含明文，拷到别的机器也解不开（DPAPI 绑当前 Windows 用户）。
+ */
+function setupJenkinsStore(): void {
+  const file = join(app.getPath('userData'), 'jenkins.json')
+  jenkins.useJenkinsStore({
+    read: async () => {
+      try {
+        const text = await readFile(file, 'utf8')
+        const parsed = JSON.parse(text) as unknown
+        if (!Array.isArray(parsed)) return []
+        return parsed.filter(
+          (item): item is jenkins.StoredInstance =>
+            Boolean(item) &&
+            typeof item === 'object' &&
+            typeof (item as jenkins.StoredInstance).id === 'string' &&
+            typeof (item as jenkins.StoredInstance).url === 'string' &&
+            typeof (item as jenkins.StoredInstance).username === 'string'
+        )
+      } catch {
+        // 文件不存在或损坏都当作空清单，不影响新建实例。
+        return []
+      }
+    },
+    write: async (items) => {
+      mkdirSync(dirname(file), { recursive: true })
+      await writeFile(file, JSON.stringify(items, null, 2), 'utf8')
+    }
+  })
+}
+
 function handle<T>(
   channel: string,
   fn: (payload: unknown, sink: (line: string) => void) => Promise<T>
@@ -126,6 +172,50 @@ function broadcast(channel: string, ...args: unknown[]): void {
   for (const win of BrowserWindow.getAllWindows()) {
     if (!win.isDestroyed()) win.webContents.send(channel, ...args)
   }
+}
+
+/** 已经通知过的构建，避免「done 状态」被重复推一次就弹两次通知。 */
+const notified = new Set<string>()
+
+/**
+ * 构建结束时弹一条系统通知。
+ *
+ * 只在 done / failed 弹一次：跟进循环每秒都会推 running，不拦住会刷屏。
+ * 点通知把窗口拉起来 —— 人去看日志才是下一步动作。
+ */
+function notifyIfFinished(instanceId: string, jobName: string, state: JenkinsBuildState): void {
+  if (state.phase !== 'done' && state.phase !== 'failed') return
+  if (!Notification.isSupported()) return
+
+  // 同一实例下同名 job 的不同构建号各通知一次，重跑同一次构建不重复弹。
+  const key = `${instanceId}:${jobName}#${state.number ?? 0}`
+  if (notified.has(key)) return
+  notified.add(key)
+  if (notified.size > 200) notified.clear()
+
+  const ok = state.phase === 'done'
+  const title = ok ? `${jobName} 构建成功` : `${jobName} 构建失败`
+  const body = ok
+    ? `#${state.number ?? '?'} 用时 ${formatDuration(state.durationMs)}`
+    : `#${state.number ?? '?'} ${state.result ?? state.error ?? '未完成'}`
+
+  const notification = new Notification({ title, body })
+  notification.on('click', () => {
+    const win = BrowserWindow.getAllWindows()[0]
+    if (!win) return
+    if (win.isMinimized()) win.restore()
+    win.show()
+    win.focus()
+  })
+  notification.show()
+}
+
+function formatDuration(ms: number | null): string {
+  if (!ms || ms <= 0) return '—'
+  const total = Math.round(ms / 1000)
+  const mins = Math.floor(total / 60)
+  const secs = total % 60
+  return mins > 0 ? `${mins} 分 ${secs} 秒` : `${secs} 秒`
 }
 
 function registerIpc(): void {
@@ -350,6 +440,79 @@ function registerIpc(): void {
     return null
   })
 
+  /* ---- Jenkins：列 job、触发构建、跟进进度与日志 ---- */
+  handle(IPC.jenkinsInstances, async () => jenkins.listInstances())
+  handle(IPC.jenkinsSaveInstance, async (payload) =>
+    jenkins.saveInstance(payload as JenkinsInstanceInput)
+  )
+  handle(IPC.jenkinsRemoveInstance, async (payload) =>
+    jenkins.removeInstance(String(payload ?? ''))
+  )
+  handle(IPC.jenkinsJobs, async (payload) => {
+    const value = (payload ?? {}) as { id?: unknown; folderUrl?: unknown }
+    const id = typeof value.id === 'string' ? value.id : ''
+    if (!id) throw new Error('缺少实例 id')
+    return jenkins.jobs(id, typeof value.folderUrl === 'string' ? value.folderUrl : undefined)
+  })
+  handle(IPC.jenkinsTest, async (payload) => jenkins.testConnection(String(payload ?? '')))
+  handle(IPC.jenkinsParams, async (payload) => {
+    const value = (payload ?? {}) as { id?: unknown; jobUrl?: unknown }
+    const id = typeof value.id === 'string' ? value.id : ''
+    const jobUrl = typeof value.jobUrl === 'string' ? value.jobUrl : ''
+    if (!id || !jobUrl) throw new Error('缺少实例 id 或 job 地址')
+    return jenkins.params(id, jobUrl)
+  })
+  handle(IPC.jenkinsBuild, async (payload) => {
+    const value = (payload ?? {}) as { id?: unknown; jobUrl?: unknown; params?: unknown }
+    const id = typeof value.id === 'string' ? value.id : ''
+    const jobUrl = typeof value.jobUrl === 'string' ? value.jobUrl : ''
+    if (!id || !jobUrl) throw new Error('缺少实例 id 或 job 地址')
+
+    // 页面只传「参数名 -> 字符串值」；参数名到主进程还要过一遍字符白名单。
+    const raw = (value.params ?? {}) as Record<string, unknown>
+    const params: Record<string, string> = {}
+    for (const [key, item] of Object.entries(raw)) {
+      params[key] = typeof item === 'string' ? item : String(item ?? '')
+    }
+    const jobName = jobUrl.replace(/\/+$/, '').split('/').pop() ?? '构建'
+    return jenkins.build(id, jobUrl, params, {
+      onBuild: (state) => {
+        broadcast(IPC.jenkinsBuildChanged, { instanceId: id, jobUrl, state })
+        notifyIfFinished(id, jobName, state)
+      },
+      onLog: (chunk) => broadcast(IPC.jenkinsLog, { instanceId: id, jobUrl, ...chunk })
+    })
+  })
+  handle(IPC.jenkinsWatch, async (payload) => {
+    const value = (payload ?? {}) as { id?: unknown; jobUrl?: unknown; number?: unknown }
+    const id = typeof value.id === 'string' ? value.id : ''
+    const jobUrl = typeof value.jobUrl === 'string' ? value.jobUrl : ''
+    if (!id || !jobUrl) throw new Error('缺少实例 id 或 job 地址')
+    const number = Number(value.number)
+    const jobName = jobUrl.replace(/\/+$/, '').split('/').pop() ?? '构建'
+    await jenkins.watch(id, jobUrl, Number.isInteger(number) && number > 0 ? number : null, {
+      onBuild: (state) => {
+        broadcast(IPC.jenkinsBuildChanged, { instanceId: id, jobUrl, state })
+        notifyIfFinished(id, jobName, state)
+      },
+      onLog: (chunk) => broadcast(IPC.jenkinsLog, { instanceId: id, jobUrl, ...chunk })
+    })
+    return null
+  })
+  handle(IPC.jenkinsStopWatch, async (payload) => {
+    jenkins.stopWatching(String(payload ?? ''))
+    return null
+  })
+  handle(IPC.jenkinsAbort, async (payload) => {
+    const value = (payload ?? {}) as { id?: unknown; jobUrl?: unknown; number?: unknown }
+    const id = typeof value.id === 'string' ? value.id : ''
+    const jobUrl = typeof value.jobUrl === 'string' ? value.jobUrl : ''
+    const number = Number(value.number)
+    if (!id || !jobUrl) throw new Error('缺少实例 id 或 job 地址')
+    await jenkins.abort(id, jobUrl, number)
+    return null
+  })
+
   /* ---- 自动更新：检查 -> 手动下载（带进度） -> 重启安装 ---- */
   handle(IPC.updateState, async () => update.getState())
   handle(IPC.updateCheck, async () => update.check())
@@ -467,8 +630,11 @@ function createWindow(): void {
 }
 
 app.whenReady().then(() => {
+  // Windows 上不加这句，Notification 根本不弹（任务栏也会显示 electron 而不是应用名）。
+  app.setAppUserModelId('com.shaohui.toolset')
   setupMigrateLogStore()
   setupProjectStore()
+  setupJenkinsStore()
   registerIpc()
   createWindow()
   app.on('activate', () => {

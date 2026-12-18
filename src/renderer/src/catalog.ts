@@ -8,6 +8,7 @@ export interface ToolItem {
 
 export const tools: ToolItem[] = [
   { id: 'projects', name: '项目', hint: '一屏看各项目状态，直接跑脚本', group: '工作' },
+  { id: 'jenkins', name: 'Jenkins', hint: '选 job 填参数直接打包，不用开网页', group: '工作' },
   { id: 'ports', name: '端口', hint: '查看并结束占用端口的进程', group: '本机' },
   { id: 'hosts', name: 'hosts', hint: '常用域名映射一键切换', group: '本机' },
   { id: 'node', name: 'Node 版本', hint: '列出、切换、安装、卸载', group: '本机' },
