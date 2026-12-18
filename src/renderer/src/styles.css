@@ -60,11 +60,101 @@
 
   /* 控件 */
   --ctl-h: 34px;
+  --ctl-h-sm: 28px;
   --ctl-pad-x: 15px;
+  --ctl-pad-x-sm: 10px;
+  --ctl-bg: rgba(255, 255, 255, 0.045);
+  --ctl-bg-focus: rgba(34, 211, 238, 0.05);
+  --ctl-bg-deep: rgba(0, 0, 0, 0.22);
+  --ctl-focus-line: rgba(34, 211, 238, 0.5);
+  --ctl-focus-ring: 0 0 0 3px rgba(34, 211, 238, 0.1);
   --row-pad-y: 11px;
 
   /* 窗口圆角：必须等于主进程 applyWindowShape 的 windowRadius */
   --radius-shell: 22px;
+}
+
+/* ============================================================
+   控件基线
+   ------------------------------------------------------------
+   所有 input / select / textarea 的外观只在这里定义一次。
+   页面里不要再按 type 属性挑样式 —— 之前 .field 只写了
+   input[type='text'] 和 [type='number']，于是 type="password"
+   的 Token 框完全没吃到样式，退化成浏览器默认外观。
+   现在用 :not([type]) 排除法覆盖所有文本类输入，加新 type
+   也不会漏。
+   ============================================================ */
+
+/* 文本类输入：显式列出要排除的类型，其余全部按同一套渲染 */
+input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']),
+select,
+textarea {
+  height: var(--ctl-h);
+  min-width: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-ctl);
+  padding: 0 var(--ctl-pad-x);
+  background: var(--ctl-bg);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: var(--fs-meta);
+  line-height: var(--lh-tight);
+  outline: none;
+  transition:
+    border-color 0.15s,
+    box-shadow 0.15s,
+    background 0.15s;
+}
+
+textarea {
+  height: auto;
+  padding: 9px var(--ctl-pad-x);
+  line-height: var(--lh-body);
+  resize: vertical;
+}
+
+input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']):hover,
+select:hover,
+textarea:hover {
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']):focus,
+select:focus,
+textarea:focus {
+  border-color: var(--ctl-focus-line);
+  background: var(--ctl-bg-focus);
+  box-shadow: var(--ctl-focus-ring);
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--dim);
+  opacity: 1;
+}
+
+input:disabled,
+select:disabled,
+textarea:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* 下拉展开的选项列表由系统绘制，不继承背景，得单独指定 */
+select option {
+  background: #14181f;
+  color: var(--ink);
+}
+
+/* 小号控件：搜索框、工具栏里的紧凑输入 */
+.ctl-sm {
+  height: var(--ctl-h-sm);
+  padding: 0 var(--ctl-pad-x-sm);
+}
+
+/* 深底控件：放在已经有底色的面板里时用，避免两层浅底叠在一起 */
+.ctl-deep {
+  background: var(--ctl-bg-deep);
 }
 
 * {
@@ -883,27 +973,10 @@ h2 {
   margin: 18px 0;
 }
 
+/* 工具栏里的输入吃满剩余宽度，外观交给全局控件基线 */
 .toolbar input {
   flex: 1;
   min-width: 0;
-  height: var(--ctl-h);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-ctl);
-  padding: 0 12px;
-  background: rgba(255, 255, 255, 0.045);
-  color: var(--ink);
-  font-size: var(--fs-meta);
-  outline: none;
-  transition:
-    border-color 0.15s,
-    box-shadow 0.15s,
-    background 0.15s;
-}
-
-.toolbar input:focus {
-  border-color: rgba(34, 211, 238, 0.5);
-  background: rgba(34, 211, 238, 0.05);
-  box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.1);
 }
 
 .ghost,
@@ -1465,9 +1538,17 @@ button:disabled {
 .inline-fields {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
+  /* 顶部对齐：每项第一行都是标签，标签对齐了控件才会对齐。
+   用 flex-end 时，带描述文字的项会把控件顶上去。 */
+  align-items: flex-start;
   gap: 12px;
   margin: 12px 0;
+}
+
+/* 直接放在 .inline-fields 里的按钮没有标签，要自己补一个标签的高度，
+   否则会贴到顶部，和旁边的输入框错开一行。 */
+.inline-fields > button {
+  margin-top: 18px;
 }
 
 .field {
@@ -1479,43 +1560,26 @@ button:disabled {
   line-height: var(--lh-tight);
 }
 
+/* 标签本身固定行高，不让字体差异把下面的控件推歪 */
+.field > span:first-child {
+  min-height: 14px;
+  line-height: 14px;
+}
+
 .field.wide {
   flex: 1;
   min-width: 180px;
 }
 
-.field input[type='number'],
-.field input[type='text'],
-.field select {
-  height: var(--ctl-h);
+/* 输入框外观由全局控件基线统一提供，这里只管布局 */
+.field > input,
+.field > select {
   min-width: 96px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-ctl);
-  padding: 0 11px;
-  background: rgba(255, 255, 255, 0.045);
-  color: var(--ink);
-  font-size: var(--fs-meta);
-  outline: none;
-  transition:
-    border-color 0.15s,
-    box-shadow 0.15s;
-}
-
-.field input[type='number']:focus,
-.field input[type='text']:focus,
-.field select:focus {
-  border-color: rgba(34, 211, 238, 0.5);
-  box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.1);
 }
 
 .field input[type='range'] {
   width: 132px;
   accent-color: #22d3ee;
-}
-
-.field select option {
-  background: #14181f;
-  color: var(--ink);
 }
 
 .code-input {
@@ -1534,7 +1598,8 @@ button:disabled {
 }
 
 .code-input:focus {
-  border-color: rgba(34, 211, 238, 0.5);
+  border-color: var(--ctl-focus-line);
+  box-shadow: var(--ctl-focus-ring);
 }
 
 /* ============================================================
@@ -1546,6 +1611,11 @@ button:disabled {
   gap: 7px;
   color: var(--muted);
   font-size: var(--fs-chip);
+}
+
+/* 放进 .field 里时，占满控件高度，这样和同排的输入框底边对齐 */
+.field > .checkline {
+  height: var(--ctl-h);
 }
 
 .checkline input[type='checkbox'],
@@ -1640,7 +1710,6 @@ button:disabled {
 }
 
 .vol-card {
-  position: relative;
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -1659,18 +1728,15 @@ button:disabled {
     transform 0.2s;
 }
 
-.vol-card::after {
-  content: '';
-  position: absolute;
-  right: -18px;
-  top: -18px;
-  width: 74px;
-  height: 74px;
-  border-radius: 50%;
-  background: conic-gradient(from 0deg, rgba(34, 211, 238, 0.22), transparent 40%);
-  opacity: 0.7;
-  pointer-events: none;
-}
+/*
+ * 盘符卡曾经有个 ::after 装饰光斑：74×74 的圆形 conic-gradient，定位在
+ * right/top 各 -18px，被 overflow:hidden 裁成右上角一道弧形色块。
+ *
+ * 问题在于它和卡片的玻璃底不是一套色：卡片是中性白灰，光斑是青色，
+ * 两者叠在一起看着像「背景没对齐」或者「右边多出一块」。而且它不表达
+ * 任何信息 —— 磁盘卡片上已经有盘符、可用空间、占用条三样东西了，
+ * 再加一个纯装饰的色块只是噪声。删掉。
+ */
 
 .vol-card:hover {
   border-color: rgba(34, 211, 238, 0.34);
@@ -1704,6 +1770,28 @@ button:disabled {
 .vol-fill {
   background: linear-gradient(90deg, #fb7185, #e11d48);
   box-shadow: 0 0 12px rgba(244, 63, 94, 0.45);
+}
+
+/*
+ * 「选目录」是一张操作卡，不是盘符卡。
+ *
+ * 复用 .vol-card 是为了和旁边的盘符卡等宽等高、边框一致，但它的内容
+ * 只有一个词，必须覆盖掉盘符卡那套纵向左对齐的布局 —— 否则文字会贴
+ * 在左上角，看起来像没写完。这里改成居中，并把字号提到和盘符名同档。
+ */
+.vol-card.vol-pick {
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  font-weight: 700;
+  text-align: center;
+  letter-spacing: 0.02em;
+}
+
+.vol-card.vol-pick:hover:not(:disabled) {
+  color: var(--accent);
 }
 
 /* ============================================================

@@ -799,7 +799,7 @@ onUnmounted(() => {
           />
         </span>
       </button>
-      <button class="vol-card ghost" type="button" :disabled="loading" @click="pickDir">
+      <button class="vol-card vol-pick" type="button" :disabled="loading" @click="pickDir">
         选目录
       </button>
     </div>
