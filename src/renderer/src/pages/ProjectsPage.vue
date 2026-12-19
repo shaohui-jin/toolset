@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import type { ProjectInfo, ProjectScan } from '../../../shared/contract'
+import type { ProjectInfo, ProjectScan, RepoCheck } from '../../../shared/contract'
 
 /**
  * 项目总览：把机器上的项目摆到一屏，看状态、跑脚本。
@@ -35,6 +35,10 @@ interface RunState {
 
 /** 项目路径 -> 正在跑（或刚跑完）的脚本状态。 */
 const runs = ref<Map<string, RunState>>(new Map())
+
+/** 项目路径 -> 就绪检查结果。按需触发，不是自动跑。 */
+const checks = ref<Map<string, RepoCheck>>(new Map())
+const checking = ref<string | null>(null)
 
 const projects = computed(() => scan.value?.items ?? streaming.value)
 
@@ -161,6 +165,11 @@ async function removeProject(path: string): Promise<void> {
     next.delete(path)
     runs.value = next
   }
+  if (checks.value.has(path)) {
+    const next = new Map(checks.value)
+    next.delete(path)
+    checks.value = next
+  }
 
   const result = await window.toolset.projectsRemoveProject(path)
   if (!result.ok) {
@@ -215,6 +224,37 @@ async function runScript(project: ProjectInfo, script: string): Promise<void> {
 
 async function stopScript(project: ProjectInfo): Promise<void> {
   await window.toolset.projectsStop(project.path)
+}
+
+/**
+ * 跑一次就绪检查。
+ *
+ * 单项目按需触发：全查一遍要跑几次 node --version、git、读一堆文件，
+ * 41 个项目就是几十秒。点哪个查哪个。
+ */
+async function checkProject(project: ProjectInfo): Promise<void> {
+  if (checking.value) return
+  checking.value = project.path
+  error.value = null
+  const result = await window.toolset.projectsCheck(project.path)
+  checking.value = null
+  if (!result.ok) {
+    error.value = result.error
+    return
+  }
+  const next = new Map(checks.value)
+  next.set(project.path, result.data)
+  checks.value = next
+}
+
+/** 检查结果里的三档计数，卡片上给一个小徽标。 */
+function checkSummary(path: string): { fail: number; warn: number } | null {
+  const check = checks.value.get(path)
+  if (!check) return null
+  return {
+    fail: check.items.filter((item) => item.level === 'fail').length,
+    warn: check.items.filter((item) => item.level === 'warn').length
+  }
 }
 
 function toggleExpand(path: string): void {
@@ -368,10 +408,45 @@ onUnmounted(() => {
             <span class="proj-size">{{ item.hasDependencies ? '已装依赖' : '未装依赖' }}</span>
           </span>
         </button>
-
-        <!-- 展开：脚本按钮 + 该项目的输出区 -->
+        <!-- 展开：脚本按钮 + 就绪检查 + 该项目的输出区 -->
         <template v-if="expanded === item.path">
           <p v-if="item.problem" class="hint danger-text">{{ item.problem }}</p>
+
+          <!-- 就绪检查：回答「现在能不能直接干活」，只读 -->
+          <div class="toolbar">
+            <button
+              class="ghost"
+              type="button"
+              :disabled="checking !== null"
+              @click="checkProject(item)"
+            >
+              {{ checking === item.path ? '检查中' : '就绪检查' }}
+            </button>
+            <span v-if="checkSummary(item.path)?.fail" class="badge danger">
+              {{ checkSummary(item.path)?.fail }} 项阻塞
+            </span>
+            <span v-else-if="checkSummary(item.path)?.warn" class="badge warn">
+              {{ checkSummary(item.path)?.warn }} 项注意
+            </span>
+            <span v-else-if="checkSummary(item.path)" class="badge muted"> 全部通过 </span>
+          </div>
+
+          <template v-if="checks.get(item.path)">
+            <div
+              v-for="row in checks.get(item.path)?.items ?? []"
+              :key="row.id"
+              class="row"
+              :class="`check-${row.level}`"
+            >
+              <span class="check-dot" aria-hidden="true" />
+              <span class="rowtext">
+                <b>{{ row.title }}</b>
+                <span class="rowmeta">{{ row.detail }}</span>
+                <span v-if="row.fix" class="meta">建议：{{ row.fix }}</span>
+              </span>
+            </div>
+          </template>
+
           <p v-if="item.scripts.length === 0" class="hint">package.json 里没有脚本</p>
           <div v-else class="toolbar">
             <button

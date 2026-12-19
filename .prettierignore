@@ -3,5 +3,6 @@ out/
 dist/
 release/
 package-lock.json
+pnpm-lock.yaml
 *.tsbuildinfo
 design/

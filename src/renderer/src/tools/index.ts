@@ -1,0 +1,166 @@
+import { defineAsyncComponent, type Component } from 'vue'
+
+/**
+ * 工具注册表。
+ *
+ * 以前加一页要改四处：catalog 手工表、App.vue 的 import、App.vue 的 v-if 链、
+ * 还有模板里一段手写 SVG。现在只有这里一处，App.vue 只管渲染。
+ *
+ * 页面用动态 import：首屏只加载当前这一页，其余按需拉取。
+ * 端口页是默认页，会立刻加载；Jenkins 那种 40KB 的页面不进初始包。
+ */
+
+export interface ToolDef {
+  id: string
+  name: string
+  hint: string
+  /** 侧栏分组。项多起来之后需要分段，否则一眼看不出哪些是查本机的。 */
+  group: string
+  /** 图标 id，对应 tools/icons.ts 里的键。 */
+  icon: string
+  /** 页面组件，动态 import。 */
+  load: () => Promise<{ default: Component }>
+}
+
+/**
+ * 声明顺序就是侧栏顺序，不按字母排：
+ * 分组内按「每天点得最多的排前面」来。
+ */
+export const tools: ToolDef[] = [
+  {
+    id: 'clipboard',
+    name: '剪贴板',
+    hint: '历史记录，关掉窗口也在记',
+    group: '随手',
+    icon: 'clipboard',
+    load: () => import('../pages/ClipboardPage.vue')
+  },
+  {
+    id: 'filesearch',
+    name: '文件搜索',
+    hint: '按文件名搜本机文件',
+    group: '随手',
+    icon: 'search',
+    load: () => import('../pages/FileSearchPage.vue')
+  },
+  {
+    id: 'archive',
+    name: '压缩包',
+    hint: '不解压就能看内部、挑单个文件',
+    group: '随手',
+    icon: 'archive',
+    load: () => import('../pages/ArchivePage.vue')
+  },
+  {
+    id: 'projects',
+    name: '项目',
+    hint: '一屏看各项目状态，直接跑脚本',
+    group: '工作',
+    icon: 'projects',
+    load: () => import('../pages/ProjectsPage.vue')
+  },
+  {
+    id: 'jenkins',
+    name: 'Jenkins',
+    hint: '选 job 填参数直接打包，不用开网页',
+    group: '工作',
+    icon: 'jenkins',
+    load: () => import('../pages/JenkinsPage.vue')
+  },
+  {
+    id: 'local',
+    name: '本机',
+    hint: '端口、服务、启动项、计划任务、已装软件',
+    group: '本机',
+    icon: 'system',
+    load: () => import('../pages/LocalPage.vue')
+  },
+  {
+    id: 'hosts',
+    name: 'hosts',
+    hint: '常用域名映射一键切换',
+    group: '本机',
+    icon: 'hosts',
+    load: () => import('../pages/HostsPage.vue')
+  },
+  {
+    id: 'node',
+    name: 'Node 版本',
+    hint: '列出、切换、安装、卸载',
+    group: '本机',
+    icon: 'node',
+    load: () => import('../pages/NodePage.vue')
+  },
+  {
+    id: 'registry',
+    name: 'npm 源',
+    hint: '测速并切换，只改 registry 一行',
+    group: '环境',
+    icon: 'registry',
+    load: () => import('../pages/RegistryPage.vue')
+  },
+  {
+    id: 'proxy',
+    name: '代理',
+    hint: '系统、git、npm 代理一起切',
+    group: '环境',
+    icon: 'proxy',
+    load: () => import('../pages/ProxyPage.vue')
+  },
+  {
+    id: 'disk',
+    name: '磁盘清理',
+    hint: '缓存与大目录的体积扫描',
+    group: '环境',
+    icon: 'disk',
+    load: () => import('../pages/DiskPage.vue')
+  },
+  {
+    id: 'image',
+    name: '图片压缩',
+    hint: '转 webp / 限尺寸',
+    group: '资源',
+    icon: 'image',
+    load: () => import('../pages/ImagePage.vue')
+  }
+]
+
+export const DEFAULT_TOOL = 'clipboard'
+
+export interface ToolEntry extends ToolDef {
+  /** 包好的异步组件，App.vue 直接喂给 <component :is>。 */
+  component: Component
+}
+
+/**
+ * 把声明表包成可渲染的条目。
+ *
+ * 缓存 component：每次重新 defineAsyncComponent 会让切回来的页面重新挂载，
+ * 滚动位置和已经加载的数据都会丢。
+ */
+const cache = new Map<string, Component>()
+
+export function entries(): ToolEntry[] {
+  return tools.map((tool) => {
+    let component = cache.get(tool.id)
+    if (!component) {
+      component = defineAsyncComponent(tool.load)
+      cache.set(tool.id, component)
+    }
+    return { ...tool, component }
+  })
+}
+
+/** 按 group 分组，保持声明顺序。 */
+export function groupTools(items: ToolDef[]): { name: string; items: ToolDef[] }[] {
+  const order: string[] = []
+  const map = new Map<string, ToolDef[]>()
+  for (const item of items) {
+    if (!map.has(item.group)) {
+      map.set(item.group, [])
+      order.push(item.group)
+    }
+    map.get(item.group)?.push(item)
+  }
+  return order.map((name) => ({ name, items: map.get(name) ?? [] }))
+}

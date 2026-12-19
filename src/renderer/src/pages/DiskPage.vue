@@ -391,6 +391,43 @@ async function killHolder(holder: FileHolder, item: DiskDeleteResult): Promise<v
   }
 }
 
+/**
+ * 结束整条链路。
+ *
+ * 和上面那个的区别：只结束单个进程时，父进程（pnpm、npm run）会立刻
+ * 再拉一个起来，文件照样被占着。整条链路一起结束才真正释放。
+ */
+async function killHolderTree(holder: FileHolder, item: DiskDeleteResult): Promise<void> {
+  if (killingPid.value) return
+  killingPid.value = holder.pid
+  error.value = null
+  const killed = await window.toolset.killProcess(holder.pid, 'tree')
+  killingPid.value = null
+
+  if (!killed.ok) {
+    error.value = `结束整条链路失败：${killed.error}`
+    return
+  }
+
+  await loadVolumes()
+  const before = volumes.value
+  const retry = await window.toolset.diskDelete([item.path])
+  if (!retry.ok) {
+    error.value = retry.error
+    return
+  }
+  const updated = retry.data[0]
+  if (updated && updated.failedCount === 0) {
+    await loadVolumes()
+    notice.value = `已结束 ${killed.data.killed} 个进程，并删除 ${item.path}，释放 ${human(updated.freed)}${freeDelta(before)}`
+    deleteResults.value = deleteResults.value.filter((row) => row.path !== item.path)
+    const root = listing.value?.root
+    if (root) await openDir(root, crumbs.value[crumbs.value.length - 1]?.label ?? root, false)
+  } else {
+    notice.value = `已结束 ${killed.data.killed} 个进程，但 ${item.path} 仍没删掉`
+  }
+}
+
 /** 清掉上一次的结果提示，避免新旧信息叠在一起。 */
 function clearMessages(): void {
   error.value = null
@@ -1005,7 +1042,15 @@ onUnmounted(() => {
           <b>{{ item.path }}</b>
           <span class="rowmeta danger-text">{{ item.firstError }}</span>
           <span v-if="item.holders && item.holders.length > 0" class="rowmeta">
-            占用者：{{ item.holders.map((h) => `${h.name}（PID ${h.pid}）`).join('、') }}
+            占用者：{{
+              item.holders
+                .map((h) =>
+                  h.chain.length > 1
+                    ? `${h.name}（PID ${h.pid}）· ${h.chain.join(' → ')}`
+                    : `${h.name}（PID ${h.pid}）`
+                )
+                .join('、')
+            }}
           </span>
           <span v-if="item.holders && item.holders.length > 0" class="holder-actions">
             <button
@@ -1014,9 +1059,24 @@ onUnmounted(() => {
               class="texty danger"
               type="button"
               :disabled="Boolean(killingPid)"
+              :title="h.subtree > 1 ? `这条链路一共 ${h.subtree} 个进程` : undefined"
               @click="killHolder(h, item)"
             >
               {{ killingPid === h.pid ? '结束中' : `结束 ${h.name}` }}
+            </button>
+            <!--
+              只结束单个进程时，父进程会立刻再拉一个起来。
+              有子树时才给这个按钮：没有子进程的话它和上面那个没区别。
+            -->
+            <button
+              v-for="h in item.holders.filter((x) => x.subtree > 1)"
+              :key="`tree-${h.pid}`"
+              class="texty danger"
+              type="button"
+              :disabled="Boolean(killingPid)"
+              @click="killHolderTree(h, item)"
+            >
+              结束整条链路（{{ h.subtree }} 个）
             </button>
           </span>
         </span>

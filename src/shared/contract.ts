@@ -8,14 +8,54 @@ export interface PortProcess {
   ports: number[]
   /** 本机同名进程总数。chrome 这类软件一个端口背后往往有几十个同名进程。 */
   sameNameCount: number
+  /** 父进程 PID。取不到（父进程已退出或权限不够）时为 null。 */
+  parentPid: number | null
+  /**
+   * 启动命令行。已做脱敏：`--token=xxx` 这类参数的值会换成 `***`。
+   * 取不到时是空串 —— 权限受限环境下 CIM 可能读不到，不当作错误。
+   */
+  commandLine: string
+  /** 命令行里出现的项目目录（在清单内）。没有命中时为 null。 */
+  ownerProject: string | null
+}
+
+/**
+ * 进程树节点。
+ *
+ * 树在主进程里由扁平的进程表建出来，不在 PowerShell 里做：
+ * 树的逻辑（孤儿、环、端口合并）要能单测，而 PowerShell 脚本测不了。
+ */
+export interface ProcessTreeNode {
+  pid: number
+  parentPid: number | null
+  name: string
+  exePath: string
+  commandLine: string
+  ports: number[]
+  ownerProject: string | null
+  /** 是否为监听端口的进程。叶子节点里非监听的只作为链路展示，不占行。 */
+  listening: boolean
+  children: ProcessTreeNode[]
 }
 
 /** 结束范围：只结束这个 PID，或结束所有同名进程。`query` 用于按输入框解析出的目标批量结束。 */
 export type KillMode = 'single' | 'all-by-name' | 'query'
 
+/** 结束结果里记录的生效范围。`tree` 是「连整棵子树」那条路，只由 killTree 使用。 */
+export type KillOutcomeMode = KillMode | 'tree'
+
+/**
+ * 页面能请求的结束范围。
+ *
+ * 比 KillMode 多一个 tree：它不走 KILL_SCRIPT（那条按 PID 或按名字），
+ * 而是在主进程重新取一次进程树、按后代顺序逐个结束。
+ * 放进 KillMode 会让 assertKillMode 的白名单失去意义，所以单独一个类型。
+ */
+export type KillRequestMode = 'single' | 'all-by-name' | 'tree'
+
 export interface KillOutcome {
   name: string
-  mode: KillMode
+  mode: KillOutcomeMode
   killed: number
   /**
    * 轮到自己之前就已经退出的进程数。按名批量结束时很常见：
@@ -36,6 +76,8 @@ export interface KillTargetProcess {
   ports: number[]
   /** 该进程是否在监听端口。按名字结束时，没监听的进程也会被列出来。 */
   listening: boolean
+  /** 子树模式下列出会一起被结束的后代进程数（不含自己）。 */
+  descendants: number
 }
 
 export interface KillTarget {
@@ -184,6 +226,16 @@ export interface SuggestionScan {
 export interface FileHolder {
   pid: number
   name: string
+  /**
+   * 该进程的启动链路，从最上层祖先到它自己，例如 `pnpm → node → esbuild`。
+   * 取不到时为空数组。
+   *
+   * 只给 PID 是不够的：用户看到「node（PID 4212）占着这个文件」，
+   * 结束它之后 pnpm 会立刻再拉一个起来。看到整条链路才知道该结束哪个。
+   */
+  chain: string[]
+  /** 子树里的进程数（含自己）。1 表示没有子进程。 */
+  subtree: number
 }
 
 /**
@@ -425,6 +477,235 @@ export interface ProjectRunResult {
   output: string
 }
 
+/* ---------- 仓库就绪检查 ---------- */
+
+/**
+ * 单条检查结果。
+ *
+ * level 只有三档：ok 没问题、warn 能用但要注意、fail 现在跑不起来。
+ * fix 只给一句可执行的建议，不自动做 —— 改 .env、装依赖、切版本都该由人决定。
+ */
+export interface RepoCheckItem {
+  id: string
+  level: 'ok' | 'warn' | 'fail'
+  title: string
+  detail: string
+  fix: string | null
+}
+
+export interface RepoCheck {
+  path: string
+  items: RepoCheckItem[]
+  checkedAt: number
+}
+
+/* ---------- 代理 ---------- */
+
+/** 代理要写到哪几个地方。三处各自独立勾选，不勾的不动。 */
+export interface ProxyTargets {
+  system: boolean
+  git: boolean
+  npm: boolean
+}
+
+export interface ProxyProfile {
+  id: string
+  name: string
+  /** 形如 `http://127.0.0.1:7890`。空串表示直连（清掉代理）。 */
+  http: string
+  https: string
+  /** 不走代理的地址列表，逗号分隔，原样写给各处。 */
+  noProxy: string
+  targets: ProxyTargets
+}
+
+/** 某一处的当前实际值。用于界面展示与差异计算。 */
+export interface ProxyActual {
+  system: string
+  git: string
+  npm: string
+}
+
+/**
+ * 系统代理的完整原始状态。
+ *
+ * 只记 `system` 那个 URL 是不够的：Windows 上很常见「ProxyEnable=0 但
+ * ProxyServer 里还留着上次的地址」。这种状态下用户看到的是直连，
+ * 但地址是有意保留的 —— 还原时把它清掉，等于替用户做了决定。
+ */
+export interface SystemProxyRaw {
+  enable: boolean
+  server: string
+  override: string
+}
+
+/** 一处将要发生的改动。from 为空串表示原来是空的。 */
+export interface ProxyChange {
+  target: 'system' | 'git' | 'npm'
+  from: string
+  to: string
+  /** 写到哪，例如「HKCU\...\Internet Settings」「~/.gitconfig」「~/.npmrc」。 */
+  where: string
+}
+
+export interface ProxyPlan {
+  changes: ProxyChange[]
+  /** 阻塞性问题，非空时不允许执行。 */
+  blockers: string[]
+  /** 提醒，不阻塞。 */
+  warnings: string[]
+}
+
+export interface ProxyState {
+  actual: ProxyActual
+  profiles: ProxyProfile[]
+  /** 上次应用过的方案 id。 */
+  appliedProfileId: string | null
+  /** 备份是否存在（存在才能还原）。 */
+  hasBackup: boolean
+  /** 只读展示的环境变量，只给人看，不参与写入。 */
+  env: { key: string; value: string }[]
+}
+
+export interface ProxyApplyResult {
+  /** 逐处的执行结果。某处失败不影响其他处继续尝试。 */
+  applied: { target: 'system' | 'git' | 'npm'; ok: boolean; error: string | null }[]
+  actual: ProxyActual
+}
+
+/* ---------- 剪贴板 ---------- */
+
+/**
+ * 一条剪贴板历史。
+ *
+ * 图片不存 base64：一条 4MB 的截图会把整个历史文件撑爆。
+ * 存的是磁盘上的文件名（thumb），界面按需去取。
+ */
+export interface ClipItem {
+  id: string
+  kind: 'text' | 'image'
+  /** 文本内容；图片时是尺寸说明（如 1920x1080）。 */
+  text: string
+  /** 图片的哈希文件名，文本为空串。 */
+  thumb: string
+  at: number
+  /** 置顶项不会被上限裁剪掉。 */
+  pinned: boolean
+}
+
+/* ---------- 压缩包 ---------- */
+
+export interface ArchiveEntry {
+  /** 包内完整路径，用 / 分隔。 */
+  path: string
+  name: string
+  dir: boolean
+  /** 解压后大小。tar 拿不到时为 null。 */
+  size: number | null
+}
+
+export interface ArchiveListing {
+  path: string
+  name: string
+  /** 压缩包本身的字节数。 */
+  size: number
+  format: 'tar' | '7z'
+  entries: ArchiveEntry[]
+}
+
+/* ---------- 文件索引 ---------- */
+
+export interface FileHit {
+  path: string
+  name: string
+  size: number
+  mtime: number
+}
+
+export interface IndexStatus {
+  /** 索引里的文件数。 */
+  entries: number
+  /** 建立时间。null 表示还没建过。 */
+  builtAt: number | null
+  scanning: boolean
+  /** 已扫到的条数，扫描过程中增长。 */
+  scannedCount: number
+  /** 正在扫哪个根目录。 */
+  currentRoot: string
+  error: string | null
+}
+
+/* ---------- 系统视图 ---------- */
+
+export interface ServiceItem {
+  name: string
+  display: string
+  /** Running / Stopped / Paused 等。 */
+  state: string
+  /** Auto / Manual / Disabled。 */
+  startMode: string
+  path: string
+  pid: number
+  /** 可执行文件已不存在 —— 卸载残留。 */
+  missing: boolean
+}
+
+export interface StartupItem {
+  name: string
+  command: string
+  /** 来自哪个注册表位置，已转成人话。 */
+  source: string
+  /** 指向的文件已不存在 —— 卸载残留。 */
+  missing: boolean
+}
+
+export interface ScheduledTask {
+  name: string
+  path: string
+  state: string
+  author: string
+  lastRun: string
+  /** 上次运行结果码。0 是成功。 */
+  lastResult: number
+  nextRun: string
+}
+
+export interface InstalledApp {
+  name: string
+  version: string
+  publisher: string
+  installDate: string
+  location: string
+  /** 安装目录已不存在 —— 卸载残留。 */
+  missing: boolean
+}
+
+/**
+ * 端口与服务的 PID 映射。
+ *
+ * 走 IPC 时 Map 不能直接序列化，所以用 `[键, 值][]` 的形式。
+ * 页面收到后自己转回 Map，或者直接当数组查。
+ *
+ * 一个 PID 可能对应多个服务（svchost 里托管多个是常态），
+ * 所以 servicesByPid 的值是数组。
+ */
+export interface PidMapData {
+  portsByPid: [number, number[]][]
+  servicesByPid: [number, { name: string; display: string }[]][]
+}
+
+/**
+ * 备份内容。
+ *
+ * system 存完整原始状态而不是一个 URL：要区分「从来没配过」与
+ * 「关着但留了地址」，否则还原会把用户有意保留的地址清掉。
+ */
+export interface ProxyBackup {
+  system: SystemProxyRaw
+  git: string
+  npm: string
+}
+
 /* ---------- Jenkins ---------- */
 
 /**
@@ -554,7 +835,7 @@ export interface JenkinsRestore {
 
 export interface ToolsetApi {
   listPorts: () => Promise<Result<PortProcess[]>>
-  killProcess: (pid: number, mode: KillMode) => Promise<Result<KillOutcome>>
+  killProcess: (pid: number, mode: KillRequestMode) => Promise<Result<KillOutcome>>
   resolveKill: (query: string) => Promise<Result<KillTarget>>
   /** pids 是预览里确认过的进程；不传时按查询重新解析。 */
   killByQuery: (query: string, pids?: number[]) => Promise<Result<KillOutcome>>
@@ -641,6 +922,59 @@ export interface ToolsetApi {
   onProjectFound: (listener: (item: ProjectInfo) => void) => () => void
   /** 扫描进度：已走过多少目录。扫大根目录时让界面有东西动。 */
   onProjectProgress: (listener: (visitedDirs: number) => void) => () => void
+  /** 按需检查单个仓库的就绪情况。只读，不改项目里的任何文件。 */
+  projectsCheck: (path: string) => Promise<Result<RepoCheck>>
+
+  /* 端口进程树 */
+  /** 本机进程树。只保留与监听端口相关的链路。 */
+  portTree: () => Promise<Result<ProcessTreeNode[]>>
+
+  /* 代理 */
+  proxyState: () => Promise<Result<ProxyState>>
+  proxyPlan: (profileId: string) => Promise<Result<ProxyPlan>>
+  proxyApply: (profileId: string) => Promise<Result<ProxyApplyResult>>
+  proxyRestore: () => Promise<Result<ProxyApplyResult>>
+  proxySaveProfile: (profile: ProxyProfile) => Promise<Result<ProxyState>>
+  proxyDeleteProfile: (id: string) => Promise<Result<ProxyState>>
+
+  /* 剪贴板 */
+  clipList: () => Promise<Result<ClipItem[]>>
+  clipCopy: (id: string) => Promise<Result<null>>
+  clipRemove: (id: string) => Promise<Result<ClipItem[]>>
+  clipTogglePin: (id: string) => Promise<Result<ClipItem[]>>
+  clipClear: () => Promise<Result<ClipItem[]>>
+  /** 暂停/继续记录。返回暂停后的状态。 */
+  clipTogglePause: () => Promise<Result<boolean>>
+  clipPaused: () => Promise<Result<boolean>>
+  /** 取图片的 data URL，界面直接喂给 img。 */
+  clipImage: (thumb: string) => Promise<Result<string>>
+  onClipChanged: (listener: (items: ClipItem[]) => void) => () => void
+
+  /* 压缩包 */
+  archiveList: (path: string) => Promise<Result<ArchiveListing>>
+  archivePick: () => Promise<Result<string | null>>
+  /** 提取单个文件到临时目录，返回该文件的绝对路径。 */
+  archiveExtractOne: (path: string, inner: string) => Promise<Result<string>>
+  archiveExtractAll: (path: string) => Promise<Result<string>>
+
+  /* 文件索引与搜索 */
+  indexStatus: () => Promise<Result<IndexStatus>>
+  indexBuild: () => Promise<Result<IndexStatus>>
+  indexSearch: (options: {
+    keyword: string
+    extensions?: string[]
+    minSize?: number
+    limit?: number
+  }) => Promise<Result<FileHit[]>>
+  onIndexProgress: (listener: (status: IndexStatus) => void) => () => void
+
+  /* 系统视图 */
+  sysServices: () => Promise<Result<ServiceItem[]>>
+  sysStartup: () => Promise<Result<StartupItem[]>>
+  sysTasks: () => Promise<Result<ScheduledTask[]>>
+  sysApps: () => Promise<Result<InstalledApp[]>>
+  /** 端口 ↔ 服务的 PID 映射。服务行与端口行共用这一份。 */
+  sysPidMap: () => Promise<Result<PidMapData>>
 
   /* Jenkins */
   jenkinsInstances: () => Promise<Result<JenkinsInstance[]>>
@@ -689,6 +1023,7 @@ export const IPC = {
   portsKill: 'ports:kill',
   portsResolve: 'ports:resolve',
   portsKillQuery: 'ports:kill-query',
+  portsTree: 'ports:tree',
   nvmSnapshot: 'nvm:snapshot',
   nvmAvailable: 'nvm:available',
   nvmMirrors: 'nvm:mirrors',
@@ -742,6 +1077,35 @@ export const IPC = {
   projectsOutput: 'projects:output',
   projectsFound: 'projects:found',
   projectsProgress: 'projects:progress',
+  projectsCheck: 'projects:check',
+  proxyState: 'proxy:state',
+  proxyPlan: 'proxy:plan',
+  proxyApply: 'proxy:apply',
+  proxyRestore: 'proxy:restore',
+  proxySaveProfile: 'proxy:save-profile',
+  proxyDeleteProfile: 'proxy:delete-profile',
+  clipList: 'clip:list',
+  clipCopy: 'clip:copy',
+  clipRemove: 'clip:remove',
+  clipTogglePin: 'clip:toggle-pin',
+  clipClear: 'clip:clear',
+  clipTogglePause: 'clip:toggle-pause',
+  clipPaused: 'clip:paused',
+  clipImage: 'clip:image',
+  clipChanged: 'clip:changed',
+  archiveList: 'archive:list',
+  archivePick: 'archive:pick',
+  archiveExtractOne: 'archive:extract-one',
+  archiveExtractAll: 'archive:extract-all',
+  indexStatus: 'index:status',
+  indexBuild: 'index:build',
+  indexSearch: 'index:search',
+  indexProgress: 'index:progress',
+  sysServices: 'sys:services',
+  sysStartup: 'sys:startup',
+  sysTasks: 'sys:tasks',
+  sysApps: 'sys:apps',
+  sysPidMap: 'sys:pid-map',
   jenkinsInstances: 'jenkins:instances',
   jenkinsSaveInstance: 'jenkins:save-instance',
   jenkinsRemoveInstance: 'jenkins:remove-instance',

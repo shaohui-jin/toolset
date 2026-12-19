@@ -1,10 +1,18 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import {
   IPC,
+  type ArchiveListing,
+  type ClipItem,
   type DiskDeleteResult,
   type DiskListing,
   type DiskNodeSize,
   type DiskVolumeInfo,
+  type FileHit,
+  type IndexStatus,
+  type InstalledApp,
+  type ScheduledTask,
+  type ServiceItem,
+  type StartupItem,
   type SuggestionScan,
   type Suggestion,
   type FileHolder,
@@ -22,8 +30,8 @@ import {
   type JenkinsParam,
   type JenkinsRestore,
   type JenkinsSearchResult,
-  type KillMode,
   type KillOutcome,
+  type KillRequestMode,
   type KillTarget,
   type MigrateLogEntry,
   type MigratePlan,
@@ -32,12 +40,19 @@ import {
   type InstallableVersion,
   type MirrorOption,
   type PickedImage,
+  type PidMapData,
   type PortProcess,
+  type ProcessTreeNode,
   type ProjectInfo,
   type ProjectRunResult,
   type ProjectScan,
+  type ProxyApplyResult,
+  type ProxyPlan,
+  type ProxyProfile,
+  type ProxyState,
   type RegistrySpeed,
   type RegistryState,
+  type RepoCheck,
   type Result,
   type ToolsetApi,
   type UpdateState
@@ -45,12 +60,13 @@ import {
 
 const toolset: ToolsetApi = {
   listPorts: (): Promise<Result<PortProcess[]>> => ipcRenderer.invoke(IPC.portsList),
-  killProcess: (pid: number, mode: KillMode): Promise<Result<KillOutcome>> =>
+  killProcess: (pid: number, mode: KillRequestMode): Promise<Result<KillOutcome>> =>
     ipcRenderer.invoke(IPC.portsKill, { pid, mode }),
   resolveKill: (query: string): Promise<Result<KillTarget>> =>
     ipcRenderer.invoke(IPC.portsResolve, query),
   killByQuery: (query: string, pids?: number[]): Promise<Result<KillOutcome>> =>
     ipcRenderer.invoke(IPC.portsKillQuery, { query, pids }),
+  portTree: (): Promise<Result<ProcessTreeNode[]>> => ipcRenderer.invoke(IPC.portsTree),
   nvmSnapshot: (): Promise<Result<NvmSnapshot>> => ipcRenderer.invoke(IPC.nvmSnapshot),
   nvmAvailable: (): Promise<Result<InstallableVersion[]>> => ipcRenderer.invoke(IPC.nvmAvailable),
   nvmMirrors: (): Promise<Result<MirrorOption[]>> => ipcRenderer.invoke(IPC.nvmMirrors),
@@ -192,6 +208,68 @@ const toolset: ToolsetApi = {
     ipcRenderer.on(IPC.projectsProgress, handler)
     return () => ipcRenderer.removeListener(IPC.projectsProgress, handler)
   },
+  projectsCheck: (path: string): Promise<Result<RepoCheck>> =>
+    ipcRenderer.invoke(IPC.projectsCheck, path),
+
+  /* 代理 */
+  proxyState: (): Promise<Result<ProxyState>> => ipcRenderer.invoke(IPC.proxyState),
+  proxyPlan: (profileId: string): Promise<Result<ProxyPlan>> =>
+    ipcRenderer.invoke(IPC.proxyPlan, profileId),
+  proxyApply: (profileId: string): Promise<Result<ProxyApplyResult>> =>
+    ipcRenderer.invoke(IPC.proxyApply, profileId),
+  proxyRestore: (): Promise<Result<ProxyApplyResult>> => ipcRenderer.invoke(IPC.proxyRestore),
+  proxySaveProfile: (profile: ProxyProfile): Promise<Result<ProxyState>> =>
+    ipcRenderer.invoke(IPC.proxySaveProfile, profile),
+  proxyDeleteProfile: (id: string): Promise<Result<ProxyState>> =>
+    ipcRenderer.invoke(IPC.proxyDeleteProfile, id),
+
+  /* 剪贴板 */
+  clipList: (): Promise<Result<ClipItem[]>> => ipcRenderer.invoke(IPC.clipList),
+  clipCopy: (id: string): Promise<Result<null>> => ipcRenderer.invoke(IPC.clipCopy, id),
+  clipRemove: (id: string): Promise<Result<ClipItem[]>> => ipcRenderer.invoke(IPC.clipRemove, id),
+  clipTogglePin: (id: string): Promise<Result<ClipItem[]>> =>
+    ipcRenderer.invoke(IPC.clipTogglePin, id),
+  clipClear: (): Promise<Result<ClipItem[]>> => ipcRenderer.invoke(IPC.clipClear),
+  clipTogglePause: (): Promise<Result<boolean>> => ipcRenderer.invoke(IPC.clipTogglePause),
+  clipPaused: (): Promise<Result<boolean>> => ipcRenderer.invoke(IPC.clipPaused),
+  clipImage: (thumb: string): Promise<Result<string>> => ipcRenderer.invoke(IPC.clipImage, thumb),
+  onClipChanged: (listener: (items: ClipItem[]) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, items: ClipItem[]): void => listener(items)
+    ipcRenderer.on(IPC.clipChanged, handler)
+    return () => ipcRenderer.removeListener(IPC.clipChanged, handler)
+  },
+
+  /* 压缩包 */
+  archiveList: (path: string): Promise<Result<ArchiveListing>> =>
+    ipcRenderer.invoke(IPC.archiveList, path),
+  archivePick: (): Promise<Result<string | null>> => ipcRenderer.invoke(IPC.archivePick),
+  archiveExtractOne: (path: string, inner: string): Promise<Result<string>> =>
+    ipcRenderer.invoke(IPC.archiveExtractOne, { path, inner }),
+  archiveExtractAll: (path: string): Promise<Result<string>> =>
+    ipcRenderer.invoke(IPC.archiveExtractAll, path),
+
+  /* 文件索引与搜索 */
+  indexStatus: (): Promise<Result<IndexStatus>> => ipcRenderer.invoke(IPC.indexStatus),
+  indexBuild: (): Promise<Result<IndexStatus>> => ipcRenderer.invoke(IPC.indexBuild),
+  indexSearch: (options: {
+    keyword: string
+    extensions?: string[]
+    minSize?: number
+    limit?: number
+  }): Promise<Result<FileHit[]>> => ipcRenderer.invoke(IPC.indexSearch, options),
+  onIndexProgress: (listener: (status: IndexStatus) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, status: IndexStatus): void =>
+      listener(status)
+    ipcRenderer.on(IPC.indexProgress, handler)
+    return () => ipcRenderer.removeListener(IPC.indexProgress, handler)
+  },
+
+  /* 系统视图 */
+  sysServices: (): Promise<Result<ServiceItem[]>> => ipcRenderer.invoke(IPC.sysServices),
+  sysStartup: (): Promise<Result<StartupItem[]>> => ipcRenderer.invoke(IPC.sysStartup),
+  sysTasks: (): Promise<Result<ScheduledTask[]>> => ipcRenderer.invoke(IPC.sysTasks),
+  sysApps: (): Promise<Result<InstalledApp[]>> => ipcRenderer.invoke(IPC.sysApps),
+  sysPidMap: (): Promise<Result<PidMapData>> => ipcRenderer.invoke(IPC.sysPidMap),
 
   /* Jenkins */
   jenkinsInstances: (): Promise<Result<JenkinsInstance[]>> =>

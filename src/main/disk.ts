@@ -304,6 +304,23 @@ async function collectFiles(dir: string, acc: string[]): Promise<void> {
   }
 }
 
+/**
+ * 进程链路的查询实现由 index.ts 注入。
+ *
+ * disk.ts 不引 electron、也不该反向依赖 ports.ts（那边要跑 PowerShell），
+ * 所以这里留一个注入点。没注入时链路为空，功能照常可用。
+ */
+export interface ChainLookup {
+  /** 查一个 PID 的祖先链与子树规模。取不到时返回 null。 */
+  lookup: (pid: number) => Promise<{ chain: string[]; subtree: number } | null>
+}
+
+let chainLookup: ChainLookup | null = null
+
+export function useChainLookup(next: ChainLookup): void {
+  chainLookup = next
+}
+
 export async function holders(target: string): Promise<FileHolder[]> {
   const full = resolve(target)
   const info = await stat(full).catch(() => null)
@@ -338,8 +355,33 @@ export async function holders(target: string): Promise<FileHolder[]> {
       const pid = Number(value.pid)
       if (!Number.isInteger(pid) || pid <= 0 || seen.has(pid)) continue
       seen.add(pid)
-      result.push({ pid, name: typeof value.name === 'string' ? value.name : '未知进程' })
+      result.push({
+        pid,
+        name: typeof value.name === 'string' ? value.name : '未知进程',
+        // 链路由调用方注入的实现补，这里先给空。
+        chain: [],
+        subtree: 1
+      })
     }
+
+    /*
+     * 补链路。
+     *
+     * 查不到不算失败：权限受限或进程刚好退出时拿不到树，
+     * 这时退回「只有 PID 和进程名」，和以前一样。
+     * 但并发查而不是逐个等：占用者常有五六个，串行会明显变慢。
+     */
+    if (chainLookup) {
+      await Promise.all(
+        result.map(async (item) => {
+          const found = await chainLookup!.lookup(item.pid).catch(() => null)
+          if (!found) return
+          item.chain = found.chain
+          item.subtree = found.subtree
+        })
+      )
+    }
+
     return result
   } catch {
     return []

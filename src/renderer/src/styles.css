@@ -917,6 +917,43 @@ input::placeholder {
   margin: 10px 0 14px;
 }
 
+/* ============================================================
+   就绪检查行
+   ------------------------------------------------------------
+   三档用左侧小圆点区分，不改整行文字颜色：
+   全染色会让「建议」那段几乎读不清。
+   ============================================================ */
+.check-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+
+.check-ok .check-dot {
+  background: var(--ok);
+  box-shadow: 0 0 8px rgba(34, 211, 238, 0.6);
+}
+
+.check-warn .check-dot {
+  background: var(--warn);
+  box-shadow: 0 0 8px rgba(245, 158, 11, 0.5);
+}
+
+.check-fail .check-dot {
+  background: var(--danger);
+  box-shadow: 0 0 8px rgba(244, 63, 94, 0.6);
+}
+
+.check-fail .rowtext b {
+  color: var(--danger);
+}
+
+.check-warn .rowtext b {
+  color: var(--warn);
+}
+
 .proj-wrap .log {
   margin-bottom: 14px;
 }
@@ -1437,6 +1474,242 @@ button:disabled {
   background: rgba(255, 255, 255, 0.08);
   font-family: 'Cascadia Mono', Consolas, monospace;
   font-size: 10.5px;
+}
+
+/* ============================================================
+   视图切换
+   ------------------------------------------------------------
+   两个互斥视图的切换器。用 aria-pressed 表示选中，
+   和侧栏的 aria-current 一样，样式跟着语义走，不加额外的 class。
+   ============================================================ */
+.seg {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-ctl);
+  background: rgba(0, 0, 0, 0.2);
+}
+
+.seg button {
+  height: calc(var(--ctl-h) - 6px);
+  border: 0;
+  border-radius: calc(var(--radius-ctl) - 2px);
+  padding: 0 12px;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  white-space: nowrap;
+  transition:
+    background 0.15s,
+    color 0.15s;
+}
+
+.seg button:hover {
+  color: #e2e8f2;
+}
+
+.seg button[aria-pressed='true'] {
+  background: rgba(34, 211, 238, 0.16);
+  color: #fff;
+}
+
+/* ============================================================
+   进程树
+   ------------------------------------------------------------
+   缩进由内联 paddingLeft 给，这里只管链路视觉：
+   非监听节点压暗，让「真正占着端口的那些」跳出来。
+   ============================================================ */
+.tree-row {
+  align-items: flex-start;
+}
+
+/* 树视图的开关行：比普通工具栏紧一点，不抢内容的高度 */
+.tree-toolbar {
+  margin: 4px 0 12px;
+  gap: 10px;
+}
+
+.tree-toolbar .hint.inline {
+  margin: 0;
+  padding: 0;
+  flex: 1;
+  min-width: 0;
+}
+
+.tree-elbow {
+  flex: none;
+  margin-top: 1px;
+  color: var(--dim);
+  font-size: var(--fs-chip);
+  line-height: var(--lh-tight);
+  user-select: none;
+}
+
+/* 中间环节不是终点，压暗一档，但仍可读 —— 它才是解释链路的那一环 */
+.tree-leaf .rowtext b {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.port-off {
+  color: var(--dim);
+  font-weight: 600;
+}
+
+/* 命令行单独占一行、可换行：它是「这个进程到底是什么」的唯一线索 */
+.tree-cmd {
+  display: block;
+  margin-top: 3px;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--faint);
+  font-family: 'Cascadia Mono', 'Consolas', monospace;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* ============================================================
+   本机页（端口 + 系统视图合并）
+   ------------------------------------------------------------
+   两个子页以 embedded 模式嵌进来，去掉各自的页头与外边距，
+   避免出现两层标题、双重内边距。
+   ============================================================ */
+.page.embedded {
+  padding: 0;
+}
+
+/* 嵌进来的子页顶部留一点，否则标签与第一个控件贴在一起 */
+.page.embedded > .toolbar:first-child,
+.page.embedded > .seg:first-child {
+  margin-top: 14px;
+}
+
+/* 服务徽标用紫色系，和项目徽标（青色）区分开：
+   一个是「这个进程属于哪个仓库」，一个是「它是什么服务」 */
+.svc-badge {
+  background: var(--violet-soft);
+  border-color: rgba(168, 85, 247, 0.28);
+  color: #d8b4fe;
+}
+
+/* ============================================================
+   剪贴板
+   ------------------------------------------------------------
+   类型标记用一个小方块区分文本与图片：整行染色会让长文本读不清。
+   ============================================================ */
+.clip-row {
+  align-items: flex-start;
+}
+
+.clip-kind {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 700;
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--muted);
+}
+
+.clip-kind.image {
+  background: var(--violet-soft);
+  color: #d8b4fe;
+}
+
+/* 置顶项左侧给一条光条，扫一眼就知道哪些不会被自动清掉 */
+.clip-pinned {
+  box-shadow: inset 2px 0 0 rgba(34, 211, 238, 0.7);
+}
+
+.clip-text {
+  display: block;
+  font-weight: 500;
+  color: #dbe2ee;
+  white-space: normal;
+  word-break: break-all;
+}
+
+.clip-thumb-wrap {
+  display: block;
+}
+
+.clip-thumb {
+  max-width: 220px;
+  max-height: 120px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+}
+
+/* ============================================================
+   压缩包
+   ------------------------------------------------------------
+   目录压暗、文件正常：要提取的永远是文件，目录只是结构。
+   ============================================================ */
+.archive-row {
+  cursor: default;
+}
+
+.archive-dir .rowtext b {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.archive-mark {
+  flex: none;
+  width: 12px;
+  color: var(--dim);
+  font-size: var(--fs-chip);
+  user-select: none;
+}
+
+.archive-on {
+  background: rgba(34, 211, 238, 0.07);
+}
+
+/* ============================================================
+   系统视图
+   ------------------------------------------------------------
+   残留项整行压暗 + 名字标红：它们是这一页要处理的对象。
+   ============================================================ */
+.sys-missing .rowtext b {
+  color: var(--danger);
+}
+
+/* 状态点：运行中青、停止灰、未跑过暗 */
+.sys-state {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+
+.sys-state.on {
+  background: var(--ok);
+  box-shadow: 0 0 8px rgba(34, 211, 238, 0.6);
+}
+
+.sys-state.off {
+  background: var(--danger);
+  box-shadow: 0 0 8px rgba(244, 63, 94, 0.4);
+}
+
+.sys-state.idle {
+  background: var(--dim);
+}
+
+/* 类型筛选输入框：和搜索框同排但窄一些 */
+.ext-input {
+  flex: none;
+  width: 160px;
 }
 
 /* ============================================================

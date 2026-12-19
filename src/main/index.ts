@@ -13,11 +13,14 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import {
   IPC,
+  type ClipItem,
   type ImageSaveInput,
   type JenkinsBuildState,
   type JenkinsInstanceInput,
   type MigrateLogEntry,
   type ProjectScan,
+  type ProxyBackup,
+  type ProxyProfile,
   type Result
 } from '../shared/contract'
 import * as disk from './disk'
@@ -26,6 +29,23 @@ import * as projects from './projects'
 import * as recommend from './recommend'
 import * as hosts from './hosts'
 import * as image from './image'
+import * as proxy from './proxy'
+import * as repoCheck from './repo-check-io'
+import * as clip from './clipboard-watch'
+import * as archive from './archive'
+import * as index from './file-index'
+import * as sysview from './sysview'
+import { buildPidMap } from './sys-map'
+import {
+  isQuitting,
+  setupTray,
+  teardownTray,
+  refreshTrayMenu,
+  PANEL_WIDTH,
+  PANEL_HEIGHT,
+  PANEL_MIN_WIDTH,
+  PANEL_MIN_HEIGHT
+} from './tray'
 import {
   installVersion,
   listInstallable,
@@ -40,7 +60,10 @@ import {
   assertPid,
   killByQuery,
   killProcess,
+  killTree,
   listListeningPorts,
+  pidChain,
+  portTree,
   resolveKill
 } from './ports'
 import * as registry from './registry'
@@ -151,6 +174,132 @@ function setupJenkinsStore(): void {
   })
 }
 
+/**
+ * 代理方案落到 userData。
+ *
+ * 三个文件分开存：
+ *   - proxy-profiles.json  用户保存的方案
+ *   - proxy-applied.json   上次应用的是哪个方案（用于界面高亮）
+ *   - proxy-backup.json    第一次动手之前的三处原值，还原时按它写回
+ *
+ * 备份单独放，不和方案混在一起：它代表「我动手之前的样子」，
+ * 每次切换都覆盖的话，还原就变成「回到上一次」而不是「回到原样」。
+ */
+function setupProxyStore(): void {
+  const dir = app.getPath('userData')
+  const profilesFile = join(dir, 'proxy-profiles.json')
+  const appliedFile = join(dir, 'proxy-applied.json')
+  const backupFile = join(dir, 'proxy-backup.json')
+
+  const readJson = async (file: string): Promise<unknown> => {
+    try {
+      return JSON.parse(await readFile(file, 'utf8')) as unknown
+    } catch {
+      // 文件不存在或损坏都当作空，不影响页面打开。
+      return null
+    }
+  }
+
+  const writeJson = async (file: string, value: unknown): Promise<void> => {
+    mkdirSync(dirname(file), { recursive: true })
+    await writeFile(file, JSON.stringify(value, null, 2), 'utf8')
+  }
+
+  proxy.useProxyStore({
+    readProfiles: async () => {
+      const parsed = await readJson(profilesFile)
+      if (!Array.isArray(parsed)) return []
+      return parsed.filter((item): item is ProxyProfile => {
+        const value = item as ProxyProfile | null
+        return Boolean(value && typeof value.id === 'string' && typeof value.name === 'string')
+      })
+    },
+    writeProfiles: (items) => writeJson(profilesFile, items),
+    readApplied: async () => {
+      const parsed = (await readJson(appliedFile)) as { id?: unknown } | null
+      return typeof parsed?.id === 'string' ? parsed.id : null
+    },
+    writeApplied: (id) => writeJson(appliedFile, { id }),
+    readBackup: async () => {
+      const parsed = (await readJson(backupFile)) as ProxyBackup | null
+      if (!parsed || typeof parsed !== 'object') return null
+      const system = (parsed.system ?? {}) as Partial<ProxyBackup['system']>
+      return {
+        system: {
+          enable: Boolean(system.enable),
+          server: typeof system.server === 'string' ? system.server : '',
+          override: typeof system.override === 'string' ? system.override : ''
+        },
+        git: typeof parsed.git === 'string' ? parsed.git : '',
+        npm: typeof parsed.npm === 'string' ? parsed.npm : ''
+      }
+    },
+    writeBackup: (value) => writeJson(backupFile, value)
+  })
+}
+
+/**
+ * 剪贴板历史落到 userData。
+ *
+ * 图片单独放目录：一条截图 base64 后能有几 MB，塞进 json 会让整个
+ * 历史文件变得读写都慢，而且删一条记录也没法回收空间。
+ */
+function setupClipStore(): void {
+  const dir = app.getPath('userData')
+  const file = join(dir, 'clipboard.json')
+  const imageDir = join(dir, 'clipboard-img')
+
+  clip.useClipStore({
+    read: async () => {
+      try {
+        const parsed = JSON.parse(await readFile(file, 'utf8')) as unknown
+        if (!Array.isArray(parsed)) return []
+        return parsed.filter((item): item is ClipItem => {
+          const value = item as ClipItem | null
+          return Boolean(value && typeof value.id === 'string' && typeof value.at === 'number')
+        })
+      } catch {
+        // 文件不存在或损坏都当作空历史。
+        return []
+      }
+    },
+    write: async (items) => {
+      mkdirSync(dirname(file), { recursive: true })
+      await writeFile(file, JSON.stringify(items, null, 2), 'utf8')
+    },
+    imageDir: () => imageDir
+  })
+}
+
+/** 文件索引落到 userData。索引可能几十 MB，单独一个文件。 */
+function setupIndexStore(): void {
+  const file = join(app.getPath('userData'), 'file-index.json')
+
+  index.useIndexStore({
+    read: async () => {
+      try {
+        const parsed = JSON.parse(await readFile(file, 'utf8')) as unknown
+        const value = parsed as { builtAt?: unknown; roots?: unknown; entries?: unknown } | null
+        if (!value || !Array.isArray(value.entries)) return null
+        return {
+          builtAt: typeof value.builtAt === 'number' ? value.builtAt : 0,
+          roots: Array.isArray(value.roots)
+            ? value.roots.filter((item): item is string => typeof item === 'string')
+            : [],
+          entries: value.entries as { p: string; n: string; s: number; m: number }[]
+        }
+      } catch {
+        return null
+      }
+    },
+    write: async (data) => {
+      mkdirSync(dirname(file), { recursive: true })
+      await writeFile(file, JSON.stringify(data), 'utf8')
+    },
+    file: () => file
+  })
+}
+
 function handle<T>(
   channel: string,
   fn: (payload: unknown, sink: (line: string) => void) => Promise<T>
@@ -228,7 +377,14 @@ function formatDuration(ms: number | null): string {
 }
 
 function registerIpc(): void {
+  /*
+   * 磁盘页的占用检测要显示完整进程链路。
+   * disk.ts 不引 electron，这里把实现注入进去，它保持可被普通 node 测试。
+   */
+  disk.useChainLookup({ lookup: (pid) => pidChain(pid) })
+
   handle(IPC.portsList, () => listListeningPorts())
+  handle(IPC.portsTree, async () => portTree(await projects.projectPaths()))
   handle(IPC.portsResolve, (payload) => resolveKill(String(payload ?? '')))
   handle(IPC.portsKillQuery, async (payload) => {
     // 页面传的是「原始查询 + 预览里确认过的 PID 列表」；解析、校验、执行都在主进程。
@@ -243,6 +399,8 @@ function registerIpc(): void {
     // 页面只传 PID 和范围；进程名由主进程用 PID 反查，不接受任意字符串。
     const value = (payload ?? {}) as { pid?: unknown; mode?: unknown }
     assertPid(value.pid)
+    // tree 是另一条路：它要重新取一次进程树，按后代顺序结束，不能塞进 KILL_SCRIPT。
+    if (value.mode === 'tree') return killTree(value.pid)
     assertKillMode(value.mode)
     return killProcess(value.pid, value.mode)
   })
@@ -448,6 +606,124 @@ function registerIpc(): void {
     await projects.stopScript(path)
     return null
   })
+  handle(IPC.projectsCheck, async (payload) => {
+    const path = String(payload ?? '')
+    if (!path) throw new Error('缺少项目路径')
+    return repoCheck.check(path)
+  })
+
+  /* ---- 代理：系统 / git / npm 三处一起切 ---- */
+  handle(IPC.proxyState, async () => proxy.state())
+  handle(IPC.proxyPlan, async (payload) => proxy.plan(String(payload ?? '')))
+  handle(IPC.proxyApply, async (payload) => proxy.apply(String(payload ?? '')))
+  handle(IPC.proxyRestore, async () => proxy.restore())
+  handle(IPC.proxySaveProfile, async (payload) => proxy.saveProfile(payload as ProxyProfile))
+  handle(IPC.proxyDeleteProfile, async (payload) => proxy.deleteProfile(String(payload ?? '')))
+
+  /* ---- 剪贴板：后台轮询，变化时推给界面 ---- */
+  handle(IPC.clipList, async () => clip.list())
+  handle(IPC.clipCopy, async (payload) => {
+    await clip.copyToClipboard(String(payload ?? ''))
+    return null
+  })
+  handle(IPC.clipRemove, async (payload) => clip.remove(String(payload ?? '')))
+  handle(IPC.clipTogglePin, async (payload) => clip.togglePin(String(payload ?? '')))
+  handle(IPC.clipClear, async () => {
+    // 一条条删，顺带清掉图片文件。
+    for (const item of [...clip.list()]) await clip.remove(item.id)
+    return clip.list()
+  })
+  handle(IPC.clipTogglePause, async () => clip.togglePause())
+  handle(IPC.clipPaused, async () => clip.isPaused())
+  handle(IPC.clipImage, async (payload) => {
+    const thumb = String(payload ?? '')
+    // 文件名只允许十六进制哈希，挡住 `..\..\` 这类路径穿越。
+    if (!/^[a-f0-9]{8,64}$/i.test(thumb)) throw new Error('图片标识不合法')
+    const file = join(app.getPath('userData'), 'clipboard-img', `${thumb}.png`)
+    const buffer = await readFile(file).catch(() => null)
+    if (!buffer) throw new Error('图片已经不在了')
+    return `data:image/png;base64,${buffer.toString('base64')}`
+  })
+
+  /* ---- 压缩包：列内容、提取 ---- */
+  handle(IPC.archiveList, async (payload) => archive.list(String(payload ?? '')))
+  handle(IPC.archivePick, async () => {
+    const result = await dialog.showOpenDialog({
+      title: '选择压缩包',
+      properties: ['openFile'],
+      filters: [
+        { name: '压缩包', extensions: ['zip', 'tar', 'gz', 'tgz', 'bz2', '7z'] },
+        { name: '全部文件', extensions: ['*'] }
+      ]
+    })
+    if (result.canceled || result.filePaths.length === 0) return null
+    return result.filePaths[0] ?? null
+  })
+  handle(IPC.archiveExtractOne, async (payload) => {
+    const value = (payload ?? {}) as { path?: unknown; inner?: unknown }
+    const path = typeof value.path === 'string' ? value.path : ''
+    const inner = typeof value.inner === 'string' ? value.inner : ''
+    if (!path || !inner) throw new Error('缺少压缩包路径或内部路径')
+    return archive.extractOne(path, inner)
+  })
+  handle(IPC.archiveExtractAll, async (payload) => {
+    const path = String(payload ?? '')
+    if (!path) throw new Error('缺少压缩包路径')
+    const result = await dialog.showOpenDialog({
+      title: '解压到',
+      properties: ['openDirectory', 'createDirectory']
+    })
+    if (result.canceled || result.filePaths.length === 0) return ''
+    const dest = result.filePaths[0]!
+    await archive.extractAll(path, dest)
+    return dest
+  })
+
+  /* ---- 文件索引：后台建，内存搜 ---- */
+  handle(IPC.indexStatus, async () => index.status())
+  handle(IPC.indexBuild, async () =>
+    index.build(() => broadcast(IPC.indexProgress, index.status()))
+  )
+  handle(IPC.indexSearch, async (payload) => {
+    const value = (payload ?? {}) as {
+      keyword?: unknown
+      extensions?: unknown
+      minSize?: unknown
+      limit?: unknown
+    }
+    return index.search({
+      keyword: typeof value.keyword === 'string' ? value.keyword : '',
+      extensions: Array.isArray(value.extensions)
+        ? value.extensions.filter((item): item is string => typeof item === 'string')
+        : undefined,
+      minSize: Number(value.minSize) || 0,
+      limit: Number(value.limit) || 200
+    })
+  })
+
+  /* ---- 系统视图：全部只读 ---- */
+  handle(IPC.sysServices, async () => sysview.services())
+  handle(IPC.sysStartup, async () => sysview.startup())
+  handle(IPC.sysTasks, async () => sysview.tasks())
+  handle(IPC.sysApps, async () => sysview.apps())
+
+  /*
+   * 端口 ↔ 服务映射。
+   *
+   * 两页共用同一份映射：服务行要显示占着哪些端口，端口行要显示属于哪个服务。
+   * 各查各的会变成两次 PowerShell 往返，而且两边可能对不上。
+   */
+  handle(IPC.sysPidMap, async () => {
+    const [listening, services] = await Promise.all([listListeningPorts(), sysview.services()])
+    const map = buildPidMap(
+      listening.map((item) => ({ pid: item.pid, ports: item.ports })),
+      services.map((item) => ({ pid: item.pid, name: item.name, display: item.display }))
+    )
+    return {
+      portsByPid: [...map.portsByPid],
+      servicesByPid: [...map.servicesByPid]
+    }
+  })
 
   /* ---- Jenkins：列 job、触发构建、跟进进度与日志 ---- */
   handle(IPC.jenkinsInstances, async () => jenkins.listInstances())
@@ -607,13 +883,16 @@ function reshapeAfterRestore(win: BrowserWindow): void {
   }, 0)
 }
 
-function createWindow(): void {
+function createWindow(): BrowserWindow {
   Menu.setApplicationMenu(null)
   const win = new BrowserWindow({
-    width: 1100,
-    height: 720,
-    minWidth: 800,
-    minHeight: 560,
+    // 面板尺寸，不是应用窗口尺寸：呼出时是一块浮在屏幕中间的面板。
+    width: PANEL_WIDTH,
+    height: PANEL_HEIGHT,
+    // 最小尺寸按内容区算：侧栏 250 + 页面左右内边距 56 + 可用内容 414。
+    // 再小下去端口页的「端口 + 名称 + 路径 + 按钮」就换行了。
+    minWidth: PANEL_MIN_WIDTH,
+    minHeight: PANEL_MIN_HEIGHT,
     title: '工具集',
     frame: false,
     transparent: true,
@@ -653,6 +932,8 @@ function createWindow(): void {
   } else {
     void win.loadFile(join(__dirname, '../renderer/index.html'))
   }
+
+  return win
 }
 
 app.whenReady().then(() => {
@@ -661,13 +942,65 @@ app.whenReady().then(() => {
   setupMigrateLogStore()
   setupProjectStore()
   setupJenkinsStore()
+  setupProxyStore()
+  setupClipStore()
+  setupIndexStore()
   registerIpc()
-  createWindow()
+
+  const win = createWindow()
+
+  // 托盘与全局快捷键。窗口关掉只是隐藏，只有托盘菜单的「退出」才真退。
+  setupTray(win, {
+    isClipboardPaused: () => clip.isPaused(),
+    toggleClipboard: () => {
+      clip.togglePause()
+      refreshTrayMenu()
+    },
+    indexStatus: () => {
+      const current = index.status()
+      if (current.scanning) return `正在索引：${current.scannedCount} 个文件`
+      if (current.builtAt) return `索引：${current.entries} 个文件`
+      return '索引：还没建立'
+    }
+  })
+
+  /*
+   * 剪贴板监听与索引加载。
+   *
+   * 两件事都异步启动，不挡窗口显示：
+   * 索引可能几十万条，同步读会让启动卡好几秒。
+   */
+  void clip.start(() => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) win.webContents.send(IPC.clipChanged, clip.list())
+    }
+  })
+  void index.load().then(() => {
+    refreshTrayMenu()
+    // 首次启动（还没有索引）时后台建一次，不打扰用户。
+    if (!index.status().builtAt) {
+      void index
+        .build(() => broadcast(IPC.indexProgress, index.status()))
+        .then(() => {
+          refreshTrayMenu()
+        })
+    }
+  })
+
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
 })
 
+/*
+ * 关掉所有窗口不退出：应用靠托盘常驻，剪贴板历史与索引要继续工作。
+ * 真正的退出走托盘菜单（tray.ts 里置 quitting 后调 app.quit()）。
+ */
 app.on('window-all-closed', () => {
-  app.quit()
+  if (isQuitting()) app.quit()
+})
+
+app.on('before-quit', () => {
+  clip.stop()
+  teardownTray()
 })

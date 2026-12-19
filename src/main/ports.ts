@@ -6,8 +6,17 @@ import type {
   KillTarget,
   KillTargetKind,
   KillTargetProcess,
-  PortProcess
+  PortProcess,
+  ProcessTreeNode
 } from '../shared/contract'
+import {
+  buildProcessTree,
+  countDescendants,
+  ownerOf,
+  redactCommandLine,
+  subtreePids,
+  type FlatProcess
+} from './process-tree.ts'
 
 const execFileAsync = promisify(execFile)
 
@@ -91,6 +100,19 @@ foreach ($p in (Get-Process -ErrorAction SilentlyContinue)) {
   $key = ([string]$p.ProcessName).ToLower()
   if ($counts.ContainsKey($key)) { $counts[$key] = $counts[$key] + 1 } else { $counts[$key] = 1 }
 }
+
+# 父子关系与命令行只能从 CIM 拿。一次取全量：
+# 按 PID 逐个查会变成几百次 WMI 往返，页面上要等十几秒。
+# 取不到不是错误（权限受限时 CommandLine 会是空的），照样往下走。
+$cim = @{}
+try {
+  foreach ($item in (Get-CimInstance Win32_Process -ErrorAction Stop)) {
+    $cim[[int]$item.ProcessId] = $item
+  }
+} catch {
+  $cim = @{}
+}
+
 $rows = foreach ($group in ($conns | Group-Object OwningProcess)) {
   $procId = [int]$group.Name
   $proc = $procs[$procId]
@@ -100,16 +122,48 @@ $rows = foreach ($group in ($conns | Group-Object OwningProcess)) {
     $name = [string]$proc.ProcessName
     try { $exe = [string]$proc.Path } catch { $exe = '' }
   }
+  $parent = $null
+  $cmd = ''
+  $info = $cim[$procId]
+  if ($info) {
+    if ($info.ParentProcessId -gt 0) { $parent = [int]$info.ParentProcessId }
+    if ($info.CommandLine) { $cmd = [string]$info.CommandLine }
+  }
   [pscustomobject]@{
     pid = $procId
     name = $name
     exePath = $exe
+    parentPid = $parent
+    commandLine = $cmd
     sameNameCount = if ($name) { [int]$counts[$name.ToLower()] } else { 0 }
     addresses = @($group.Group | ForEach-Object { [string]$_.LocalAddress } | Sort-Object -Unique)
     ports = @($group.Group | ForEach-Object { [int]$_.LocalPort } | Sort-Object -Unique)
   }
 }
 ConvertTo-Json -InputObject @($rows) -Depth 4 -Compress
+`.trim()
+
+/**
+ * 整机进程表，用于建树。
+ *
+ * 单独一条脚本而不是塞进 LIST_SCRIPT：端口页默认只看列表，
+ * 切到树视图才需要全量进程（几百条，多花一秒）。只在需要时付这个代价。
+ */
+const PROCESS_SCRIPT = `
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+$rows = foreach ($item in (Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)) {
+  $parent = $null
+  if ($item.ParentProcessId -gt 0) { $parent = [int]$item.ParentProcessId }
+  [pscustomobject]@{
+    pid = [int]$item.ProcessId
+    parentPid = $parent
+    name = [string]$item.Name
+    exePath = [string]$item.ExecutablePath
+    commandLine = [string]$item.CommandLine
+  }
+}
+ConvertTo-Json -InputObject @($rows) -Depth 3 -Compress
 `.trim()
 
 /**
@@ -386,7 +440,6 @@ export function assertKillMode(mode: unknown): asserts mode is 'single' | 'all-b
     throw new Error('结束范围只能是单个进程或全部同名进程')
   }
 }
-
 export function isBlockedName(name: string): boolean {
   return BLOCKED_NAMES.includes(name.trim().toLowerCase())
 }
@@ -442,8 +495,18 @@ function normalizeRow(raw: unknown): PortProcess | null {
     exePath: typeof value.exePath === 'string' ? value.exePath : '',
     addresses: toTexts(value.addresses),
     ports: toNumbers(value.ports),
-    sameNameCount: Number.isInteger(sameNameCount) && sameNameCount > 0 ? sameNameCount : 1
+    sameNameCount: Number.isInteger(sameNameCount) && sameNameCount > 0 ? sameNameCount : 1,
+    parentPid: toPid(value.parentPid),
+    commandLine: redactCommandLine(typeof value.commandLine === 'string' ? value.commandLine : ''),
+    // ownerProject 不在这里定：它依赖项目清单，由 portTree() 统一补。
+    ownerProject: null
   }
+}
+
+/** PID 字段的宽松解析：取不到或非法一律 null，不编造 0。 */
+function toPid(input: unknown): number | null {
+  const value = Number(input)
+  return Number.isInteger(value) && value > 0 ? value : null
 }
 
 export async function listListeningPorts(): Promise<PortProcess[]> {
@@ -496,7 +559,14 @@ export function normalizeOutcome(raw: string): KillOutcome {
   const rawMode = value.mode
   return {
     name: typeof value.name === 'string' ? value.name : '',
-    mode: rawMode === 'all-by-name' ? 'all-by-name' : rawMode === 'query' ? 'query' : 'single',
+    mode:
+      rawMode === 'all-by-name'
+        ? 'all-by-name'
+        : rawMode === 'query'
+          ? 'query'
+          : rawMode === 'tree'
+            ? 'tree'
+            : 'single',
     killed: Number.isInteger(killed) && killed >= 0 ? killed : 0,
     vanished: Number.isInteger(vanished) && vanished >= 0 ? vanished : 0,
     failed
@@ -552,12 +622,14 @@ export function normalizeTarget(raw: string, parsed: ParsedQuery): KillTarget {
       const pid = Number(entry.pid)
       if (!Number.isInteger(pid) || pid <= 0) return null
       const ports = toNumbers(entry.ports)
+      const descendants = Number(entry.descendants)
       return {
         pid,
         name: typeof entry.name === 'string' ? entry.name : '',
         exePath: typeof entry.exePath === 'string' ? entry.exePath : '',
         ports,
-        listening: ports.length > 0
+        listening: ports.length > 0,
+        descendants: Number.isInteger(descendants) && descendants > 0 ? descendants : 0
       }
     })
     .filter((item): item is KillTargetProcess => item !== null)
@@ -649,4 +721,194 @@ export async function killByQuery(query: string, expected?: number[]): Promise<K
     TOOLSET_SELF: String(process.pid)
   })
   return normalizeOutcome(output)
+}
+
+/**
+ * 整机进程表。只给树视图用，切过去时才拉。
+ *
+ * 解析失败不抛错：进程表拿不到只影响「链路能不能显示」，
+ * 端口列表本身还是能用的，不该因此让整页报错。
+ */
+export async function listProcesses(): Promise<FlatProcess[]> {
+  const raw = (await runPowerShell(PROCESS_SCRIPT)).trim()
+  if (!raw) return []
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return []
+  }
+  const items = Array.isArray(parsed) ? parsed : [parsed]
+  const out: FlatProcess[] = []
+  for (const item of items) {
+    const value = item as Record<string, unknown> | null
+    if (!value) continue
+    const pid = Number(value.pid)
+    if (!Number.isInteger(pid) || pid <= 0) continue
+    out.push({
+      pid,
+      parentPid: toPid(value.parentPid),
+      name: typeof value.name === 'string' ? value.name : '',
+      exePath: typeof value.exePath === 'string' ? value.exePath : '',
+      commandLine: typeof value.commandLine === 'string' ? value.commandLine : ''
+    })
+  }
+  return out
+}
+
+/**
+ * 端口页的树视图。
+ *
+ * 监听端口那份数据本来就要取（列表视图用），这里只多取一次全量进程表。
+ * projects 由调用方注入，避免 ports.ts 反过来依赖 projects.ts 的存储。
+ */
+export async function portTree(projects: string[] = []): Promise<ProcessTreeNode[]> {
+  /*
+   * 串行而不是并行。
+   *
+   * 两个 powershell.exe 同时启动在 Windows 上会互相拖慢（实测并行反而更久），
+   * 而且 LIST_SCRIPT 自己内部也查了一次 CIM，两个进程同时打 WMI 容易有一个超时。
+   * 这里先拿监听列表（列表视图本来就要它），再补进程表。
+   */
+  const listening = await listListeningPorts()
+  const flat = await listProcesses()
+
+  // 命令行里带路径的，顺手标出归属项目。
+  for (const item of listening) {
+    item.ownerProject = ownerOf(item.commandLine, projects)
+  }
+
+  return buildProcessTree(listening, flat, projects)
+}
+
+/**
+ * 结束整棵子树。
+ *
+ * 和 killByQuery 的区别：这里必须重新取一次树，不能信页面传下来的 PID 列表。
+ * 从预览到点确认之间，`pnpm → node → esbuild` 这条链完全可能已经变了；
+ * 用旧列表去杀，要么漏掉新起来的子进程，要么对着已经复用的 PID 下手。
+ *
+ * 顺序由 subtreePids 保证：深的先、浅的后。反过来会留下孤儿进程继续占着端口。
+ */
+export async function killTree(pid: number): Promise<KillOutcome> {
+  assertPid(pid)
+
+  const tree = await portTree()
+  const pids = subtreePids(tree, pid)
+
+  // 只结束「树里确实存在、且不是保护进程」的那些。保护名单在子树模式下也生效：
+  // 结束一个 svchost 的子进程可能把整个系统带下水。
+  const flat = new Map<number, ProcessTreeNode>()
+  const index = (nodes: ProcessTreeNode[]): void => {
+    for (const node of nodes) {
+      flat.set(node.pid, node)
+      index(node.children)
+    }
+  }
+  index(tree)
+
+  const safe = pids.filter((item) => {
+    const node = flat.get(item)
+    if (!node) return false
+    return !isBlockedName(node.name)
+  })
+  if (safe.length === 0) {
+    const blocked = flat.get(pid)
+    throw new Error(
+      blocked
+        ? `「${blocked.name}」是系统关键进程，不允许结束。`
+        : '这个进程已经不在了，刷新后再试。'
+    )
+  }
+
+  const output = await runPowerShell(KILL_LIST_SCRIPT, {
+    ...process.env,
+    TOOLSET_PIDS: safe.join(','),
+    TOOLSET_SELF: String(process.pid)
+  })
+  const outcome = normalizeOutcome(output)
+  return { ...outcome, mode: 'tree' }
+}
+
+/**
+ * 子树预览：给出「会带走几个进程」，让用户点确认之前心里有数。
+ *
+ * 只读。页面拿到它之后渲染「结束整棵子树（含 N 个后代）」。
+ */
+export async function treePreview(pid: number): Promise<{ pid: number; total: number }> {
+  assertPid(pid)
+  const tree = await portTree()
+  const index = new Map<number, ProcessTreeNode>()
+  const walk = (nodes: ProcessTreeNode[]): void => {
+    for (const node of nodes) {
+      index.set(node.pid, node)
+      walk(node.children)
+    }
+  }
+  walk(tree)
+  const node = index.get(pid)
+  return { pid, total: node ? 1 + countDescendants(node) : 1 }
+}
+
+/**
+ * 查一个 PID 的启动链路与子树规模。
+ *
+ * 给磁盘页的占用检测用：只报「node（PID 4212）」不够，
+ * 用户结束它之后 pnpm 会立刻再拉一个起来。看到 `pnpm → node` 才知道该动哪个。
+ *
+ * 链路取从最上层祖先到自己的名字序列。找不到时返回 null，
+ * 由调用方退回「只有 PID」的展示。
+ */
+export async function pidChain(pid: number): Promise<{ chain: string[]; subtree: number } | null> {
+  if (!Number.isInteger(pid) || pid <= 0) return null
+
+  /*
+   * 用整机进程表而不是端口树：占用文件的进程多半不监听端口
+   * （编译器、打包器、资源管理器），portTree 会把它剪掉。
+   */
+  const flat = await listProcesses()
+  const byPid = new Map<number, (typeof flat)[number]>()
+  for (const item of flat) byPid.set(item.pid, item)
+
+  const self = byPid.get(pid)
+  if (!self) return null
+
+  // 往上找祖先，最多 32 层：PID 复用能拼出很长的假链。
+  const chain: string[] = []
+  let cursor: number | null = pid
+  let depth = 0
+  while (cursor !== null && cursor > 0 && depth < 32) {
+    const node = byPid.get(cursor)
+    if (!node) break
+    chain.unshift(node.name)
+    cursor = node.parentPid
+    depth += 1
+  }
+
+  /*
+   * 子树规模：从自己往下数。
+   *
+   * 不用递归建整棵树，只按 parentPid 做一次广度遍历 ——
+   * 这里只需要数量，不需要结构。
+   */
+  const childrenOf = new Map<number, number[]>()
+  for (const item of flat) {
+    if (item.parentPid === null) continue
+    const list = childrenOf.get(item.parentPid) ?? []
+    list.push(item.pid)
+    childrenOf.set(item.parentPid, list)
+  }
+
+  let subtree = 0
+  const queue = [pid]
+  const seen = new Set<number>()
+  while (queue.length > 0) {
+    const current = queue.shift()!
+    if (seen.has(current)) continue
+    seen.add(current)
+    subtree += 1
+    for (const child of childrenOf.get(current) ?? []) queue.push(child)
+  }
+
+  return { chain, subtree }
 }

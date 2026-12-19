@@ -1,10 +1,37 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import type { KillMode, KillOutcome, KillTarget, PortProcess } from '../../../shared/contract'
+import type {
+  KillOutcome,
+  KillRequestMode,
+  KillTarget,
+  PidMapData,
+  PortProcess,
+  ProcessTreeNode
+} from '../../../shared/contract'
+
+/**
+ * 端口页。
+ *
+ * 两个视图：
+ *   - 列表：一行一个监听进程，和原来一样，快。
+ *   - 树：`pnpm → node → esbuild` 这条链路，用来回答「这个 3000 到底是谁拉起来的」。
+ *
+ * 树视图要多取一次整机进程表（几百条），所以只在切过去时拉，
+ * 不拖慢默认打开的速度。
+ *
+ * embedded 为 true 时嵌在「本机」页的标签里，不渲染自己的标题与说明 ——
+ * 那时外层已经有页头了，重复出现两层标题会把内容挤下去。
+ */
+const props = defineProps<{ embedded?: boolean }>()
+
+type ViewMode = 'list' | 'tree'
 
 const rows = ref<PortProcess[]>([])
+const tree = ref<ProcessTreeNode[]>([])
+const view = ref<ViewMode>('list')
 const error = ref<string | null>(null)
 const loading = ref(true)
+const treeLoading = ref(false)
 const keyword = ref('')
 const busyPid = ref<number | null>(null)
 const pending = ref<PortProcess | null>(null)
@@ -15,15 +42,133 @@ const actionError = ref<string | null>(null)
 const target = ref<KillTarget | null>(null)
 const targetBusy = ref(false)
 
+const query = computed(() => keyword.value.trim().toLowerCase())
+
+/**
+ * PID → 服务名。
+ *
+ * 服务页与端口页共用主进程那一份映射，这里只做查表。
+ * 一个 PID 可能对应多个服务（svchost 里托管多个是常态），
+ * 显示时用顿号连起来，超过两个截断。
+ */
+const servicesByPid = ref<Map<number, { name: string; display: string }[]>>(new Map())
+
+function serviceOf(pid: number): string | null {
+  const list = servicesByPid.value.get(pid)
+  if (!list || list.length === 0) return null
+  if (list.length === 1) return list[0]!.name
+  if (list.length === 2) return `${list[0]!.name}、${list[1]!.name}`
+  return `${list[0]!.name}、${list[1]!.name} 等 ${list.length} 个`
+}
+
+async function loadPidMap(): Promise<void> {
+  const result = await window.toolset.sysPidMap()
+  if (!result.ok) return
+  const data: PidMapData = result.data
+  const next = new Map<number, { name: string; display: string }[]>()
+  for (const [pid, list] of data.servicesByPid) next.set(pid, list)
+  servicesByPid.value = next
+}
+
+/**
+ * 只看开发进程。
+ *
+ * 树里大部分节点是 Windows 系统服务（svchost、lsass、System……），
+ * 它们的端口号小、排得靠前，把真正要找的 node / java 挤到下面去了。
+ * 这个开关按可执行文件路径过滤，默认打开 —— 这个工具的用途是开发，
+ * 不是系统管理。查系统进程时关掉即可。
+ */
+const devOnly = ref(true)
+
+/**
+ * 系统进程判定。
+ *
+ * 优先看 exe 路径；路径读不到时（提权进程的 ExecutablePath 常为空）
+ * 退回进程名 —— 否则 lsass、services、svchost 这些会被当成开发进程，
+ * 「只看开发进程」开关就形同虚设。
+ */
+const SYSTEM_NAMES = new Set([
+  'system',
+  'system idle process',
+  'smss.exe',
+  'csrss.exe',
+  'wininit.exe',
+  'winlogon.exe',
+  'services.exe',
+  'lsass.exe',
+  'svchost.exe',
+  'dwm.exe',
+  'fontdrvhost.exe',
+  'spoolsv.exe',
+  'conhost.exe',
+  'msmpeng.exe',
+  'searchindexer.exe',
+  'sihost.exe',
+  'taskhostw.exe',
+  'ctfmon.exe',
+  'audiodg.exe',
+  'runtimebroker.exe',
+  'dllhost.exe',
+  'wmiprvse.exe',
+  'lsaiso.exe',
+  'securityhealthservice.exe'
+])
+
+function isSystemProcess(node: ProcessTreeNode): boolean {
+  const path = node.exePath.toLowerCase()
+  if (path) {
+    return (
+      path.startsWith('c:\\windows\\') ||
+      path.includes('\\windows\\system32\\') ||
+      path.includes('\\windows\\syswow64\\')
+    )
+  }
+  return SYSTEM_NAMES.has(node.name.toLowerCase())
+}
+
 const visibleRows = computed(() => {
-  const q = keyword.value.trim().toLowerCase()
+  const q = query.value
   if (!q) return rows.value
   // 端口、进程名、地址、PID 都能命中：想按 PID 定位时直接输数字即可。
   return rows.value.filter((row) =>
-    `${row.ports.join(' ')} ${row.name} ${row.pid} ${row.addresses.join(' ')}`
+    `${row.ports.join(' ')} ${row.name} ${row.pid} ${row.addresses.join(' ')} ${row.ownerProject ?? ''}`
       .toLowerCase()
       .includes(q)
   )
+})
+
+/**
+ * 树视图的过滤。
+ *
+ * 只留命中的节点和它们的祖先：把父节点一起留住，缩进才有意义，
+ * 否则一个 node 会孤零零地出现在顶层，看不出是被谁拉起来的。
+ *
+ * 搜索框在树视图下和列表视图共用同一个输入，所以 `name:chrome` 这种
+ * 带前缀的写法也要能命中 —— 前缀在这里剥掉，只拿值去比。
+ */
+const visibleTree = computed(() => {
+  const raw = query.value
+  const needle = raw.replace(/^(name|pid|port)\s*[:：]\s*/, '')
+
+  const keep = (node: ProcessTreeNode): ProcessTreeNode | null => {
+    const children = node.children
+      .map(keep)
+      .filter((item): item is ProcessTreeNode => item !== null)
+
+    // 「只看开发进程」时，系统进程本身藏起来，但它的子进程（可能是开发工具）要留着。
+    const hidden = devOnly.value && isSystemProcess(node) && children.length === 0
+    if (hidden) return null
+
+    if (!needle) return { ...node, children }
+
+    const hit = `${node.ports.join(' ')} ${node.name} ${node.pid} ${node.ownerProject ?? ''}`
+      .toLowerCase()
+      .includes(needle)
+    if (!hit && children.length === 0) return null
+    return { ...node, children }
+  }
+
+  return tree.value.map(keep).filter((item): item is ProcessTreeNode => item !== null)
 })
 
 /** 预览标题。拼成一个字符串再渲染，避免模板换行在「PID 1308」和逗号之间多出一个空格。 */
@@ -47,6 +192,44 @@ async function load(): Promise<void> {
   loading.value = false
 }
 
+async function loadTree(): Promise<void> {
+  treeLoading.value = true
+  const result = await window.toolset.portTree()
+  treeLoading.value = false
+  if (result.ok) {
+    tree.value = result.data
+    error.value = null
+  } else {
+    tree.value = []
+    error.value = result.error
+  }
+}
+
+/**
+ * 切视图。
+ *
+ * 树是按需拉的，第一次切过去才付那一秒。
+ *
+ * 顺手清空搜索框：两个视图的过滤语义不同（列表看端口/地址，树看链路），
+ * 留着上一次的关键词会让人以为切过去是空的，却看不出是被搜索过滤掉的。
+ */
+async function switchView(next: ViewMode): Promise<void> {
+  view.value = next
+  clearMessages()
+  target.value = null
+  pending.value = null
+  keyword.value = ''
+  if (next === 'tree') await loadTree()
+  else await load()
+}
+
+async function refresh(): Promise<void> {
+  // 映射跟着一起刷：服务可能刚被启停，端口归属会变。
+  void loadPidMap()
+  if (view.value === 'tree') await loadTree()
+  else await load()
+}
+
 function clearMessages(): void {
   notice.value = null
   actionError.value = null
@@ -54,16 +237,16 @@ function clearMessages(): void {
 
 /** 回车：把当前输入解析成结束目标，先给人看会杀掉什么。 */
 async function previewKill(): Promise<void> {
-  const query = keyword.value.trim()
+  const text = keyword.value.trim()
   clearMessages()
   pending.value = null
   target.value = null
-  if (!query) {
+  if (!text) {
     actionError.value = '先输入端口、PID 或进程名'
     return
   }
   targetBusy.value = true
-  const result = await window.toolset.resolveKill(query)
+  const result = await window.toolset.resolveKill(text)
   targetBusy.value = false
   if (!result.ok) {
     actionError.value = result.error
@@ -80,11 +263,11 @@ function cancelQuery(): void {
 async function confirmQuery(): Promise<void> {
   const current = target.value
   if (!current || current.blocked || current.processes.length === 0) return
-  const query = keyword.value.trim()
+  const text = keyword.value.trim()
   const pids = current.processes.map((item) => item.pid)
   target.value = null
   targetBusy.value = true
-  const result = await window.toolset.killByQuery(query, pids)
+  const result = await window.toolset.killByQuery(text, pids)
   targetBusy.value = false
 
   if (!result.ok) {
@@ -92,7 +275,7 @@ async function confirmQuery(): Promise<void> {
     return
   }
   notice.value = describeOutcome(result.data)
-  await load()
+  await refresh()
 }
 
 function askKill(row: PortProcess): void {
@@ -114,11 +297,11 @@ function describeOutcome(outcome: KillOutcome): string {
   const head =
     killed === 0
       ? vanished > 0
-        ? `${name} 的进程都已经自行退出`
-        : `没有结束任何 ${name} 进程`
+        ? `${name || '进程'} 的进程都已经自行退出`
+        : `没有结束任何 ${name || '进程'}`
       : killed === 1
-        ? `已结束 ${name}`
-        : `已结束 ${killed} 个 ${name} 进程`
+        ? `已结束 ${name || '进程'}`
+        : `已结束 ${killed} 个 ${name || '进程'}`
 
   const parts = [head]
   if (vanished > 0 && killed > 0) {
@@ -126,13 +309,13 @@ function describeOutcome(outcome: KillOutcome): string {
   }
   if (failed.length > 0) {
     // 失败原因照抄系统原文，权限不够居多（提权进程、系统服务）。
-    const first = failed[0]
+    const first = failed[0]!
     parts.push(`${failed.length} 个没结束，第一个（PID ${first.pid}）：${first.error}`)
   }
   return `${parts.join('；')}。`
 }
 
-async function confirmKill(mode: KillMode): Promise<void> {
+async function confirmKill(mode: KillRequestMode): Promise<void> {
   const row = pending.value
   if (!row) return
   pending.value = null
@@ -145,26 +328,101 @@ async function confirmKill(mode: KillMode): Promise<void> {
     return
   }
   notice.value = describeOutcome(result.data)
-  await load()
+  await refresh()
 }
+
+/** 树节点上的结束入口：和列表行共用同一个确认面板。 */
+function askKillNode(node: ProcessTreeNode): void {
+  askKill({
+    pid: node.pid,
+    name: node.name,
+    exePath: node.exePath,
+    addresses: [],
+    ports: node.ports,
+    sameNameCount: 1,
+    parentPid: node.parentPid,
+    commandLine: node.commandLine,
+    ownerProject: node.ownerProject
+  })
+}
+
+/** 子树里一共有多少个进程（含自己）。确认面板上要写清楚会带走几个。 */
+function subtreeSize(node: ProcessTreeNode): number {
+  let total = 1
+  for (const child of node.children) total += subtreeSize(child)
+  return total
+}
+
+/** 在树里按 PID 找节点。列表视图下树可能还没拉过，找不到就返回 null。 */
+function findNode(pid: number, nodes: ProcessTreeNode[] = tree.value): ProcessTreeNode | null {
+  for (const node of nodes) {
+    if (node.pid === pid) return node
+    const hit = findNode(pid, node.children)
+    if (hit) return hit
+  }
+  return null
+}
+
+/**
+ * 确认面板上的「整棵子树（N 个）」。
+ *
+ * 树没拉过时不知道有几个后代，就退回 1（只有自己）——
+ * 主进程执行时会重新取一次树，所以这个数字只用于文案，不影响实际行为。
+ */
+function treeCount(pid: number): number {
+  const node = findNode(pid)
+  return node ? subtreeSize(node) : 1
+}
+
+/** 把树摊平成一维，模板里只遍历这一层，缩进靠 depth 算。 */
+function flatten(nodes: ProcessTreeNode[], depth = 0): { node: ProcessTreeNode; depth: number }[] {
+  const out: { node: ProcessTreeNode; depth: number }[] = []
+  for (const node of nodes) {
+    out.push({ node, depth })
+    out.push(...flatten(node.children, depth + 1))
+  }
+  return out
+}
+
+const flatTree = computed(() => flatten(visibleTree.value))
 
 onMounted(() => {
   void load()
+  // 服务映射与端口列表并发取：两者互不依赖，串行会多等一次往返。
+  void loadPidMap()
 })
 </script>
 
 <template>
-  <section class="page">
-    <h1>端口</h1>
-    <p class="sub">结束的是整个进程。同一 PID 占了多个端口时会一起释放。</p>
+  <section class="page" :class="{ embedded: props.embedded }">
+    <template v-if="!props.embedded">
+      <h1>端口</h1>
+      <p class="sub">结束的是整个进程。同一 PID 占了多个端口时会一起释放。</p>
+    </template>
+
     <div class="toolbar">
+      <div class="seg" role="group" aria-label="视图">
+        <button type="button" :aria-pressed="view === 'list'" @click="switchView('list')">
+          列表
+        </button>
+        <button
+          type="button"
+          :aria-pressed="view === 'tree'"
+          :title="'按父子关系看链路，切过去要多取一次进程表'"
+          @click="switchView('tree')"
+        >
+          进程树
+        </button>
+      </div>
       <input
         v-model="keyword"
         type="search"
         placeholder="查找并结束：端口 / PID / 进程名，回车确认"
         @keyup.enter="previewKill"
       />
-      <button class="ghost" type="button" :disabled="loading" @click="load">刷新</button>
+      <button class="ghost" type="button" :disabled="loading || treeLoading" @click="refresh">
+        {{ loading || treeLoading ? '刷新中' : '刷新' }}
+      </button>
     </div>
     <p class="hint">
       纯数字先当端口查，查不到再当 PID。要明确指定就写
@@ -204,32 +462,103 @@ onMounted(() => {
       </div>
     </div>
 
-    <p v-if="visibleRows.length === 0" class="empty">{{ error ?? '没有监听中的端口' }}</p>
-    <div v-for="row in visibleRows" :key="row.pid" class="row" :title="row.exePath">
-      <span class="port">{{ row.ports.join(', ') }}</span>
-      <span class="rowtext">
-        <b>{{ row.name }}</b>
-        <span
-          v-if="row.sameNameCount > 1"
-          class="badge muted"
-          :title="`本机同名进程 ${row.sameNameCount} 个`"
+    <!-- 列表视图 -->
+    <template v-if="view === 'list'">
+      <p v-if="visibleRows.length === 0" class="empty">{{ error ?? '没有监听中的端口' }}</p>
+      <div v-for="row in visibleRows" :key="row.pid" class="row" :title="row.exePath">
+        <span class="port">{{ row.ports.join(', ') }}</span>
+        <span class="rowtext">
+          <b>{{ row.name }}</b>
+          <span
+            v-if="row.sameNameCount > 1"
+            class="badge muted"
+            :title="`本机同名进程 ${row.sameNameCount} 个`"
+          >
+            {{ row.sameNameCount }} 个
+          </span>
+          <span v-if="row.ownerProject" class="badge" :title="row.ownerProject">
+            {{ row.ownerProject.split(/[\\/]/).filter(Boolean).slice(-1)[0] }}
+          </span>
+          <span
+            v-if="serviceOf(row.pid)"
+            class="badge svc-badge"
+            :title="`这个 PID 对应的服务：${serviceOf(row.pid)}`"
+          >
+            {{ serviceOf(row.pid) }}
+          </span>
+          <span class="rowmeta">
+            {{ row.addresses.join(', ') }} · PID {{ row.pid
+            }}<template v-if="row.exePath"> · {{ row.exePath }}</template>
+          </span>
+        </span>
+        <button
+          class="texty danger"
+          type="button"
+          :disabled="busyPid === row.pid"
+          @click="askKill(row)"
         >
-          {{ row.sameNameCount }} 个
+          {{ busyPid === row.pid ? '结束中' : '结束' }}
+        </button>
+      </div>
+    </template>
+
+    <!-- 树视图 -->
+    <template v-else>
+      <div class="toolbar tree-toolbar">
+        <label class="checkline">
+          <input v-model="devOnly" type="checkbox" />
+          <span>只看开发进程</span>
+        </label>
+        <span class="hint inline">
+          隐藏 C:\Windows 下的系统进程。它们的端口号小、排得靠前，会盖住要找的 node / java。
         </span>
-        <span class="rowmeta">
-          {{ row.addresses.join(', ') }} · PID {{ row.pid
-          }}<template v-if="row.exePath"> · {{ row.exePath }}</template>
-        </span>
-      </span>
-      <button
-        class="texty danger"
-        type="button"
-        :disabled="busyPid === row.pid"
-        @click="askKill(row)"
+      </div>
+      <p v-if="treeLoading" class="empty">正在读取进程表</p>
+      <p v-else-if="flatTree.length === 0" class="empty">
+        {{
+          error ?? (devOnly ? '没有开发进程在监听端口，取消勾选可以看全部' : '没有可显示的进程链路')
+        }}
+      </p>
+      <div
+        v-for="item in flatTree"
+        :key="item.node.pid"
+        class="row tree-row"
+        :class="{ 'tree-leaf': !item.node.listening }"
+        :style="{ paddingLeft: `${6 + item.depth * 18}px` }"
+        :title="item.node.commandLine || item.node.exePath"
       >
-        {{ busyPid === row.pid ? '结束中' : '结束' }}
-      </button>
-    </div>
+        <span v-if="item.depth > 0" class="tree-elbow" aria-hidden="true">└</span>
+        <span v-if="item.node.ports.length > 0" class="port">
+          {{ item.node.ports.join(', ') }}
+        </span>
+        <span v-else class="port port-off">—</span>
+        <span class="rowtext">
+          <b>{{ item.node.name }}</b>
+          <span v-if="item.node.ownerProject" class="badge" :title="item.node.ownerProject">
+            {{ item.node.ownerProject.split(/[\\/]/).filter(Boolean).slice(-1)[0] }}
+          </span>
+          <span
+            v-if="serviceOf(item.node.pid)"
+            class="badge svc-badge"
+            :title="`这个 PID 对应的服务：${serviceOf(item.node.pid)}`"
+          >
+            {{ serviceOf(item.node.pid) }}
+          </span>
+          <span class="rowmeta">PID {{ item.node.pid }}</span>
+          <span v-if="item.node.commandLine" class="meta tree-cmd">{{
+            item.node.commandLine
+          }}</span>
+        </span>
+        <button
+          class="texty danger"
+          type="button"
+          :disabled="busyPid === item.node.pid"
+          @click="askKillNode(item.node)"
+        >
+          {{ busyPid === item.node.pid ? '结束中' : '结束' }}
+        </button>
+      </div>
+    </template>
 
     <div v-if="pending" class="confirm">
       <p>
@@ -239,9 +568,10 @@ onMounted(() => {
         {{ pending.name }} 在本机共有 {{ pending.sameNameCount }}
         个进程。只结束这一个，通常会被重新拉起来。
       </p>
-      <p v-else class="meta">
+      <p v-else-if="pending.ports.length > 0" class="meta">
         端口 {{ pending.ports.join(', ') }} 会一起释放，没保存的工作会丢失。
       </p>
+      <p v-else class="meta">这个进程没有监听端口，是链路里的中间环节。</p>
       <div class="toolbar">
         <button class="ghost" type="button" @click="confirmKill('single')">
           {{ pending.sameNameCount > 1 ? '只结束这一个' : '确认结束' }}
@@ -254,8 +584,14 @@ onMounted(() => {
         >
           结束全部 {{ pending.sameNameCount }} 个
         </button>
+        <button class="ghost danger" type="button" @click="confirmKill('tree')">
+          结束整棵子树（{{ treeCount(pending.pid) }} 个）
+        </button>
         <button class="texty" type="button" @click="cancelKill">取消</button>
       </div>
+      <p class="meta">
+        整棵子树按「深的先、浅的后」结束。反过来先杀父进程，子进程会变成孤儿继续占着端口。
+      </p>
     </div>
   </section>
 </template>

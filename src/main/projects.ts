@@ -4,6 +4,7 @@ import { readdir, stat } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import type { PackageManager, ProjectInfo, ProjectRunResult, ProjectScan } from '../shared/contract'
+import { SKIP_DEPENDENCIES } from './path-rules.ts'
 
 /**
  * 项目总览：找出机器上的前端项目，把它们的状态摆到一屏里。
@@ -27,24 +28,11 @@ const MAX_DEPTH = 3
 /** 并发扫目录。和 recommend.ts 一样的取舍：大了互相抢磁盘队列。 */
 const SCAN_CONCURRENCY = 6
 
-/** 这些目录永远不进去：要么是依赖，要么是版本库内部，要么是产物。 */
-const SKIP_NAMES = new Set([
-  'node_modules',
-  '.git',
-  '.svn',
-  '.hg',
-  'dist',
-  'out',
-  'release',
-  '.next',
-  '.nuxt',
-  '.output',
-  'coverage',
-  '.cache',
-  '.turbo',
-  '$recycle.bin',
-  'system volume information'
-])
+/**
+ * 跳过哪些目录在 path-rules.ts 里统一定义。
+ * 以前这里自己写一份，和 file-index 那份已经分叉了。
+ */
+const SKIP_NAMES = SKIP_DEPENDENCIES
 
 /**
  * 判成项目的标志文件。
@@ -461,6 +449,17 @@ const running = new Map<string, Running>()
 
 export function isRunning(dir: string): boolean {
   return running.has(resolve(dir))
+}
+
+/**
+ * 清单里的项目路径。
+ *
+ * 端口页要用它判断「这个进程属于哪个仓库」：命令行里的路径落在某个项目目录下，
+ * 就把那一栏标上项目名。只读清单，不重新扫盘。
+ */
+export async function projectPaths(): Promise<string[]> {
+  const saved = await readSaved()
+  return saved?.projects ?? []
 }
 
 /**
