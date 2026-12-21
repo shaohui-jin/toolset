@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import PortsPage from './PortsPage.vue'
 import SysViewPage from './SysViewPage.vue'
+import PageHead from '../components/PageHead.vue'
 
 /**
  * 本机。
@@ -39,23 +40,11 @@ const tabs: { id: Tab; label: string; hint: string }[] = [
 
 <template>
   <section class="page local">
-    <div class="page-head">
-      <span class="page-icon" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
-          <rect x="3.4" y="5" width="17.2" height="6" rx="1.8" />
-          <rect x="3.4" y="13" width="17.2" height="6" rx="1.8" />
-          <circle cx="6.8" cy="8" r=".8" fill="currentColor" stroke="none" />
-          <circle cx="6.8" cy="16" r=".8" fill="currentColor" stroke="none" />
-        </svg>
-      </span>
-      <div class="page-head-text">
-        <h1>本机</h1>
-        <p class="sub">
-          本机在跑什么、装了什么。端口和服务通过 PID
-          关联：端口行标出对应服务，服务行标出占着的端口。
-        </p>
-      </div>
-    </div>
+    <PageHead
+      icon="system"
+      title="本机"
+      sub="本机在跑什么、装了什么。端口和服务通过 PID 关联：端口行标出对应服务，服务行标出占着的端口。"
+    />
 
     <div class="seg" role="group" aria-label="视图">
       <button

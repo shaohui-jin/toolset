@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import type { InstallableVersion, MirrorOption, NvmSnapshot } from '../../../shared/contract'
+import PageHead from '../components/PageHead.vue'
 
 const info = ref<NvmSnapshot | null>(null)
 /** 页面级故障：nvm 未检测到、快照读不到。操作失败只进输出区，不放这里。 */
@@ -219,8 +220,11 @@ onUnmounted(() => {
 
 <template>
   <section class="page">
-    <h1>Node 版本</h1>
-    <p class="sub">切换后，已经打开的终端不会变，新开的终端才是新版本。</p>
+    <PageHead
+      icon="node"
+      title="Node 版本"
+      sub="切换后，已经打开的终端不会变，新开的终端才是新版本。"
+    />
 
     <div v-if="notInstalled" class="guide">
       <h2>没有检测到 nvm</h2>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import type { FileHit, IndexStatus } from '../../../shared/contract'
+import PageHead from '../components/PageHead.vue'
 
 /**
  * 文件搜索。
@@ -117,23 +118,17 @@ onUnmounted(() => {
 
 <template>
   <section class="page">
-    <div class="page-head">
-      <span class="page-icon" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
-          <circle cx="10.6" cy="10.6" r="6.4" />
-          <path d="m15.4 15.4 4.4 4.4" stroke-linecap="round" />
-        </svg>
-      </span>
-      <div class="page-head-text">
-        <h1>文件搜索</h1>
-        <p class="sub">索引在后台建好，搜的是文件名。跳过 node_modules、.git 这些目录。</p>
-      </div>
-      <div class="page-head-act">
+    <PageHead
+      icon="search"
+      title="文件搜索"
+      sub="索引在后台建好，搜的是文件名。跳过 node_modules、.git 这些目录。"
+    >
+      <template #actions>
         <button class="ghost" type="button" :disabled="building" @click="rebuild">
           {{ building ? '建索引中' : hasIndex ? '重建索引' : '建立索引' }}
         </button>
-      </div>
-    </div>
+      </template>
+    </PageHead>
 
     <div class="facts">
       <div class="fact">

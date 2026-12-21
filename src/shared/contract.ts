@@ -340,6 +340,13 @@ export interface HostsSnapshot {
   managed: string[]
   /** 托管块之外用户自己的内容，只读展示。 */
   others: string[]
+  /**
+   * 托管块前面有几行块外内容。
+   *
+   * 界面要把托管块插回原位才能画出整份文件；只给 others（块前 + 块后拼接）
+   * 是拼不回去的。-1 表示文件里还没有托管块。
+   */
+  managedAt: number
   /** 上次应用过的方案 id，用于界面上高亮。 */
   appliedProfileId: string | null
   profiles: HostsProfile[]

@@ -10,6 +10,7 @@ import type {
   MigratePlan,
   Suggestion
 } from '../../../shared/contract'
+import PageHead from '../components/PageHead.vue'
 
 /**
  * 磁盘浏览、删除与迁移。
@@ -734,8 +735,11 @@ onUnmounted(() => {
 
 <template>
   <section class="page">
-    <h1>磁盘</h1>
-    <p class="sub">先看推荐清理，不知道删什么时从这儿下手；下面可以逐层浏览任意目录。</p>
+    <PageHead
+      icon="disk"
+      title="磁盘"
+      sub="先看推荐清理，不知道删什么时从这儿下手；下面可以逐层浏览任意目录。"
+    />
 
     <p v-if="notice" class="notice">{{ notice }}</p>
     <p v-if="error" class="notice danger">{{ error }}</p>

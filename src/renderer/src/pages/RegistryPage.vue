@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import type { RegistrySpeed, RegistryState } from '../../../shared/contract'
+import PageHead from '../components/PageHead.vue'
 
 const state = ref<RegistryState | null>(null)
 const error = ref<string | null>(null)
@@ -113,8 +114,11 @@ onUnmounted(() => stop?.())
 
 <template>
   <section class="page">
-    <h1>npm 源</h1>
-    <p class="sub">测速后一键切换。只改 ~/.npmrc 里的 registry 一行，其他配置原样保留。</p>
+    <PageHead
+      icon="registry"
+      title="npm 源"
+      sub="测速后一键切换。只改 ~/.npmrc 里的 registry 一行，其他配置原样保留。"
+    />
 
     <div class="facts">
       <div class="fact wide">

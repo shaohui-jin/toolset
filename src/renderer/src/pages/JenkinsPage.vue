@@ -8,6 +8,7 @@ import type {
   JenkinsJobHit,
   JenkinsParam
 } from '../../../shared/contract'
+import PageHead from '../components/PageHead.vue'
 
 /**
  * Jenkins：不开网页也能打包。
@@ -898,13 +899,9 @@ onUnmounted(() => {
 
 <template>
   <section class="jroot">
-    <!-- 顶栏：实例 + 操作。压成一行，不占卡片位。 -->
-    <header class="jhead">
-      <div class="jhead-id">
-        <b>{{ active?.name ?? 'Jenkins' }}</b>
-        <span class="jurl">{{ active?.url ?? '还没有配置实例' }}</span>
-      </div>
-      <div class="jhead-act">
+    <!-- 顶栏：页头统一样式，右侧放实例切换与设置 -->
+    <PageHead icon="jenkins" title="Jenkins" :sub="active?.url ?? '还没有配置实例'">
+      <template #actions>
         <select
           v-if="instances.length > 0"
           class="jselect ctl-sm"
@@ -925,8 +922,8 @@ onUnmounted(() => {
         <button class="texty" type="button" @click="settingsOpen = !settingsOpen">
           {{ settingsOpen ? '收起设置' : '设置' }}
         </button>
-      </div>
-    </header>
+      </template>
+    </PageHead>
 
     <!-- 设置：平时收起，展开才占地方 -->
     <div v-if="settingsOpen" class="jpanel">
@@ -1295,51 +1292,20 @@ onUnmounted(() => {
   inset: 0;
   padding: 4px 28px 16px;
   min-height: 0;
-  gap: 10px;
+  gap: 8px;
 }
 
-/* ---------- 顶栏 ---------- */
-
-.jhead {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex: none;
-  padding-bottom: 9px;
-  border-bottom: 1px solid var(--line);
+/*
+ * 页头自己带下边距（.page-head 的 padding-bottom），
+ * 这里再让 gap 生效就多出一截，压掉。
+ */
+.jroot > .page-head {
+  padding-bottom: 4px;
 }
 
-.jhead-id {
-  display: flex;
-  align-items: baseline;
-  gap: 9px;
-  min-width: 0;
-  flex: 1;
-}
+/* ---------- 页头 ---------- */
 
-.jhead-id b {
-  font-size: var(--fs-title);
-  font-weight: 700;
-  letter-spacing: -0.01em;
-  color: var(--ink);
-  white-space: nowrap;
-}
-
-.jurl {
-  color: var(--faint);
-  font-size: var(--fs-caption);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.jhead-act {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex: none;
-}
-
+/* 页头里的实例下拉：页头是统一样式，这里只约束下拉宽度 */
 .jselect {
   max-width: 180px;
 }

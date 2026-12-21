@@ -7,6 +7,7 @@ import type {
   ServiceItem,
   StartupItem
 } from '../../../shared/contract'
+import PageHead from '../components/PageHead.vue'
 
 /**
  * 本机系统视图。
@@ -145,23 +146,16 @@ void loadPidMap()
 
 <template>
   <section class="page" :class="{ embedded: props.embedded }">
-    <div v-if="!props.embedded" class="page-head">
-      <span class="page-icon" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
-          <rect x="3.4" y="5" width="17.2" height="6" rx="1.8" />
-          <rect x="3.4" y="13" width="17.2" height="6" rx="1.8" />
-          <circle cx="6.8" cy="8" r=".8" fill="currentColor" stroke="none" />
-          <circle cx="6.8" cy="16" r=".8" fill="currentColor" stroke="none" />
-        </svg>
-      </span>
-      <div class="page-head-text">
-        <h1>系统视图</h1>
-        <p class="sub">本机到底装了什么、跑着什么。残留项（指向的文件已不存在）排在最前。</p>
-      </div>
-      <div class="page-head-act">
+    <PageHead
+      v-if="!props.embedded"
+      icon="system"
+      title="系统视图"
+      sub="本机到底装了什么、跑着什么。残留项（指向的文件已不存在）排在最前。"
+    >
+      <template #actions>
         <span v-if="residue > 0" class="badge danger">{{ residue }} 个残留</span>
-      </div>
-    </div>
+      </template>
+    </PageHead>
 
     <div class="seg" role="group" aria-label="视图">
       <button

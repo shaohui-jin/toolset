@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { ImageFormat, PickedImage } from '../../../shared/contract'
+import PageHead from '../components/PageHead.vue'
 
 /**
  * 图片压缩。
@@ -189,8 +190,11 @@ function clearAll(): void {
 
 <template>
   <section class="page">
-    <h1>图片压缩</h1>
-    <p class="sub">转 webp / jpeg，或限制宽度。原图不动，输出到同目录的 .min 文件。</p>
+    <PageHead
+      icon="image"
+      title="图片压缩"
+      sub="转 webp / jpeg，或限制宽度。原图不动，输出到同目录的 .min 文件。"
+    />
 
     <div class="toolbar">
       <button class="ghost" type="button" :disabled="busy" @click="pick">选择图片</button>

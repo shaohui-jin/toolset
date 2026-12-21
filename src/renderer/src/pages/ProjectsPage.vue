@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import type { ProjectInfo, ProjectScan, RepoCheck } from '../../../shared/contract'
+import PageHead from '../components/PageHead.vue'
 
 /**
  * 项目总览：把机器上的项目摆到一屏，看状态、跑脚本。
@@ -365,30 +366,20 @@ onUnmounted(() => {
 
 <template>
   <section class="page proj-page">
-    <!-- 页头：图标 + 标题 + 说明，右侧主行动 -->
-    <div class="page-head">
-      <span class="page-icon" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
-          <path
-            d="M3 7.6A2.6 2.6 0 0 1 5.6 5h3.1a2 2 0 0 1 1.6.8l1 1.4h7.1A2.6 2.6 0 0 1 21 9.8v7.6A2.6 2.6 0 0 1 18.4 20H5.6A2.6 2.6 0 0 1 3 17.4z"
-          />
-        </svg>
-      </span>
-      <div class="page-head-text">
-        <h1>项目</h1>
-        <p class="sub">
-          指定几个父目录，自动找出下面的项目。只看状态、跑脚本，不动项目里的任何文件。
-        </p>
-      </div>
-      <div class="page-head-act">
+    <PageHead
+      icon="projects"
+      title="项目"
+      sub="指定几个父目录，自动找出下面的项目。只看状态、跑脚本，不动项目里的任何文件。"
+    >
+      <template #actions>
         <button class="ghost" type="button" :disabled="scanning" @click="addRoot">
           {{ scanning ? '扫描中' : '添加目录' }}
         </button>
         <button class="ghost primary" type="button" :disabled="scanning" @click="refreshProjects()">
           重新扫描
         </button>
-      </div>
-    </div>
+      </template>
+    </PageHead>
 
     <p v-if="error" class="notice danger">{{ error }}</p>
 

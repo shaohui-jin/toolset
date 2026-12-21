@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { ArchiveEntry, ArchiveListing } from '../../../shared/contract'
+import PageHead from '../components/PageHead.vue'
 
 /**
  * 压缩包直接浏览。
@@ -117,25 +118,17 @@ function indentOf(path: string): number {
 
 <template>
   <section class="page" @dragover.prevent @drop="onDrop">
-    <div class="page-head">
-      <span class="page-icon" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
-          <path
-            d="M4 7.5A2.5 2.5 0 0 1 6.5 5h11A2.5 2.5 0 0 1 20 7.5v9A2.5 2.5 0 0 1 17.5 19h-11A2.5 2.5 0 0 1 4 16.5z"
-          />
-          <path d="M10 5v4M14 5v4M10 13h4" stroke-linecap="round" />
-        </svg>
-      </span>
-      <div class="page-head-text">
-        <h1>压缩包</h1>
-        <p class="sub">不先解压就能看内部结构，挑一个文件单独提取。也可以直接把包拖进来。</p>
-      </div>
-      <div class="page-head-act">
+    <PageHead
+      icon="archive"
+      title="压缩包"
+      sub="不先解压就能看内部结构，挑一个文件单独提取。也可以直接把包拖进来。"
+    >
+      <template #actions>
         <button class="ghost primary" type="button" :disabled="busy" @click="pick">
           {{ busy ? '读取中' : '打开压缩包' }}
         </button>
-      </div>
-    </div>
+      </template>
+    </PageHead>
 
     <p v-if="notice" class="notice">{{ notice }}</p>
     <p v-if="error" class="notice danger">{{ error }}</p>

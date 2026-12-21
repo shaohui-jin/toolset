@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import type { ClipItem } from '../../../shared/contract'
+import PageHead from '../components/PageHead.vue'
 
 /**
  * 剪贴板历史。
@@ -119,20 +120,12 @@ onUnmounted(() => {
 
 <template>
   <section class="page">
-    <div class="page-head">
-      <span class="page-icon" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
-          <rect x="7" y="4" width="10" height="4" rx="1.4" />
-          <path
-            d="M8.6 6H6.4A2.4 2.4 0 0 0 4 8.4v9.2A2.4 2.4 0 0 0 6.4 20h11.2a2.4 2.4 0 0 0 2.4-2.4V8.4A2.4 2.4 0 0 0 17.6 6h-2.2"
-          />
-        </svg>
-      </span>
-      <div class="page-head-text">
-        <h1>剪贴板</h1>
-        <p class="sub">关掉窗口也在记录。密码、私钥、Token 不会被记下。</p>
-      </div>
-      <div class="page-head-act">
+    <PageHead
+      icon="clipboard"
+      title="剪贴板"
+      sub="关掉窗口也在记录。密码、私钥、Token 不会被记下。"
+    >
+      <template #actions>
         <button class="ghost" type="button" :disabled="busy" @click="togglePause">
           {{ paused ? '继续记录' : '暂停记录' }}
         </button>
@@ -144,8 +137,8 @@ onUnmounted(() => {
         >
           清空
         </button>
-      </div>
-    </div>
+      </template>
+    </PageHead>
 
     <p v-if="paused" class="notice">记录已暂停。托盘菜单里也能恢复。</p>
     <p v-if="notice" class="notice">{{ notice }}</p>

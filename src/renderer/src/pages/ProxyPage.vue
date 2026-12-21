@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import type { ProxyPlan, ProxyProfile, ProxyState, ProxyTargets } from '../../../shared/contract'
+import PageHead from '../components/PageHead.vue'
 
 /**
  * 代理切换。
@@ -200,8 +201,11 @@ onMounted(() => {
 
 <template>
   <section class="page">
-    <h1>代理</h1>
-    <p class="sub">系统、git、npm 三处一起切。全部在用户配置里，不需要管理员权限，也不会弹 UAC。</p>
+    <PageHead
+      icon="proxy"
+      title="代理"
+      sub="系统、git、npm 三处一起切。全部在用户配置里，不需要管理员权限，也不会弹 UAC。"
+    />
 
     <div class="facts">
       <div class="fact">

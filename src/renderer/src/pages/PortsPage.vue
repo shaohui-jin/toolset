@@ -8,6 +8,7 @@ import type {
   PortProcess,
   ProcessTreeNode
 } from '../../../shared/contract'
+import PageHead from '../components/PageHead.vue'
 
 /**
  * 端口页。
@@ -395,10 +396,12 @@ onMounted(() => {
 
 <template>
   <section class="page" :class="{ embedded: props.embedded }">
-    <template v-if="!props.embedded">
-      <h1>端口</h1>
-      <p class="sub">结束的是整个进程。同一 PID 占了多个端口时会一起释放。</p>
-    </template>
+    <PageHead
+      v-if="!props.embedded"
+      icon="ports"
+      title="端口"
+      sub="结束的是整个进程。同一 PID 占了多个端口时会一起释放。"
+    />
 
     <div class="toolbar">
       <div class="seg" role="group" aria-label="视图">
