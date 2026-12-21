@@ -13,10 +13,27 @@ const execFileAsync = promisify(execFile)
  *
  * 用 Windows 自带的 tar.exe（Win10 1803 起内置，且能读 zip）而不是引一个
  * zip 库：这个功能只需要「列目录」和「取单个文件」，为它加依赖不划算。
- * 实测 `tar -tf x.zip` 能正确列出内部路径。
+ *
+ * `tar -tf` 写到管道里的文件名是系统 ANSI 代码页，不是 UTF-8。
+ * 中文 Windows 上是 GBK：按 UTF-8 读会把「必读.txt」变成乱码，
+ * 单文件提取再把乱码路径交回去，tar 就找不到这个文件。
+ * 列表输出按 ACP 解码。解压本身走 Unicode 参数，文件名是对的，不用改。
  *
  * 7z 需要外部程序，检测不到就明确说「没装」，不假装支持。
  */
+
+/** tar / 7z 列表常见代码页。查不到或不支持时按 UTF-8 读。 */
+const CODE_PAGE_LABEL: Record<number, string> = {
+  936: 'gbk',
+  54936: 'gb18030',
+  950: 'big5',
+  932: 'shift_jis',
+  949: 'euc-kr',
+  65001: 'utf-8',
+  1252: 'windows-1252'
+}
+
+let cachedCodePage: number | null = null
 
 /** 支持的扩展名。7z 单独标注，因为需要外部程序。 */
 const SUPPORTED = ['.zip', '.tar', '.tar.gz', '.tgz', '.tar.bz2', '.7z']
@@ -73,9 +90,9 @@ export async function list(path: string): Promise<ArchiveListing> {
       windowsHide: true,
       timeout: 30000,
       maxBuffer: 32 * 1024 * 1024,
-      encoding: 'utf8'
+      encoding: 'buffer'
     })
-    stdout = result.stdout
+    stdout = decodeArchiveOutput(asBytes(result.stdout), await systemCodePage())
   } catch (error) {
     const text = error instanceof Error ? error.message : String(error)
     // tar 对损坏文件会往 stderr 吐一堆，这里只取第一句有用的。
@@ -83,6 +100,43 @@ export async function list(path: string): Promise<ArchiveListing> {
   }
 
   return { ...base, entries: parseListing(stdout) }
+}
+
+/**
+ * 把 tar / 7z 的列表字节按指定代码页解成字符串。
+ *
+ * 不能用「是合法 UTF-8 就当 UTF-8」：`目录` 的 GBK 字节恰好也是合法 UTF-8，
+ * 会显示成 `Ŀ¼`。代码页由调用方传入，测试才能不依赖本机 ACP。
+ */
+export function decodeArchiveOutput(buffer: Buffer, codePage: number): string {
+  const label = CODE_PAGE_LABEL[codePage] ?? 'utf-8'
+  try {
+    return new TextDecoder(label).decode(buffer)
+  } catch {
+    return buffer.toString('utf8')
+  }
+}
+
+function asBytes(stdout: string | Buffer): Buffer {
+  return Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout, 'binary')
+}
+
+/** 系统 ANSI 代码页。读一次就缓存，列表时不必每次查注册表。 */
+async function systemCodePage(): Promise<number> {
+  if (cachedCodePage !== null) return cachedCodePage
+  try {
+    const { stdout } = await execFileAsync(
+      'reg',
+      ['query', 'HKLM\\SYSTEM\\CurrentControlSet\\Control\\Nls\\CodePage', '/v', 'ACP'],
+      { windowsHide: true, timeout: 4000, encoding: 'utf8' }
+    )
+    const match = stdout.match(/ACP\s+REG_SZ\s+(\d+)/i)
+    const page = match ? Number(match[1]) : Number.NaN
+    cachedCodePage = Number.isInteger(page) && page > 0 ? page : 65001
+  } catch {
+    cachedCodePage = 65001
+  }
+  return cachedCodePage
 }
 
 /**
@@ -128,11 +182,12 @@ async function list7z(path: string): Promise<ArchiveEntry[]> {
     windowsHide: true,
     timeout: 30000,
     maxBuffer: 32 * 1024 * 1024,
-    encoding: 'utf8'
+    encoding: 'buffer'
   })
+  const text = decodeArchiveOutput(asBytes(stdout), await systemCodePage())
 
   const entries: ArchiveEntry[] = []
-  for (const block of stdout.split(/\r?\n\r?\n/)) {
+  for (const block of text.split(/\r?\n\r?\n/)) {
     const get = (key: string): string | null => {
       const match = block.match(new RegExp(`^${key} = (.*)$`, 'm'))
       return match?.[1]?.trim() ?? null
