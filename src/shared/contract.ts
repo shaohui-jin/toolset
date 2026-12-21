@@ -515,6 +515,13 @@ export interface ProxyTargets {
   npm: boolean
 }
 
+/**
+ * 代理方案。
+ *
+ * 四项配置打成一个包：系统代理、git 代理、npm 代理、npm 源。
+ * 前三项是手动填的地址，第四项 registry 是从已有源里挑的 ——
+ * 对用户来说它们是同一类东西，只是填法不同，所以放在同一个方案里。
+ */
 export interface ProxyProfile {
   id: string
   name: string
@@ -523,6 +530,13 @@ export interface ProxyProfile {
   https: string
   /** 不走代理的地址列表，逗号分隔，原样写给各处。 */
   noProxy: string
+  /**
+   * npm 源地址。空串表示这一项不参与，保持现状。
+   *
+   * 和 http/https 并列而不是独立模块：它写的是同一个 ~/.npmrc，
+   * 只是值来自固定候选列表而不是手输。
+   */
+  registry: string
   targets: ProxyTargets
 }
 
@@ -531,6 +545,8 @@ export interface ProxyActual {
   system: string
   git: string
   npm: string
+  /** 当前 npm 源。四项里唯一的「选择型」配置。 */
+  registry: string
 }
 
 /**
@@ -548,7 +564,8 @@ export interface SystemProxyRaw {
 
 /** 一处将要发生的改动。from 为空串表示原来是空的。 */
 export interface ProxyChange {
-  target: 'system' | 'git' | 'npm'
+  /** registry 是第四项：npm 源，写的是 ~/.npmrc 的 registry 行。 */
+  target: 'system' | 'git' | 'npm' | 'registry'
   from: string
   to: string
   /** 写到哪，例如「HKCU\...\Internet Settings」「~/.gitconfig」「~/.npmrc」。 */
@@ -565,18 +582,52 @@ export interface ProxyPlan {
 
 export interface ProxyState {
   actual: ProxyActual
+  /**
+   * 代理配置直接编辑，不再有「方案」这一层。
+   *
+   * 原来有 profiles + appliedProfileId 两个字段，用户要先建方案、再应用，
+   * 多了一步命名和管理。但代理本身只有一份当前状态 —— 改完就是改完，
+   * 不需要先给它起名字。所以界面改成「双击就地改，应用即保存」。
+   *
+   * 这两个字段保留是为了兼容已有配置文件（用户机器上可能还存着旧方案），
+   * 新界面不再读写它们。
+   */
   profiles: ProxyProfile[]
-  /** 上次应用过的方案 id。 */
   appliedProfileId: string | null
   /** 备份是否存在（存在才能还原）。 */
   hasBackup: boolean
   /** 只读展示的环境变量，只给人看，不参与写入。 */
   env: { key: string; value: string }[]
+  /**
+   * npm 源的候选列表。
+   *
+   * 第四项配置（npm 源）和前三项唯一的区别就是「值从已有选项里挑」，
+   * 所以候选要跟 state 一起给，页面不用再单独请求一次。
+   */
+  sources: RegistrySource[]
+  /** 上次测速结果。没测过时为空数组。 */
+  speeds: RegistrySpeed[]
+}
+
+/**
+ * 直接改一份配置的入参。
+ *
+ * 和 ProxyProfile 的区别：没有 id、没有 name。代理只有一份，
+ * 不需要标识和命名 —— 给什么值就写什么值，空串表示清空。
+ */
+export interface ProxyEditInput {
+  http: string
+  https: string
+  noProxy: string
+  /** npm 源。空串表示这一项不参与。 */
+  registry: string
+  /** 要写哪几处。不勾的一个字都不动。 */
+  targets: ProxyTargets
 }
 
 export interface ProxyApplyResult {
   /** 逐处的执行结果。某处失败不影响其他处继续尝试。 */
-  applied: { target: 'system' | 'git' | 'npm'; ok: boolean; error: string | null }[]
+  applied: { target: 'system' | 'git' | 'npm' | 'registry'; ok: boolean; error: string | null }[]
   actual: ProxyActual
 }
 
@@ -711,6 +762,13 @@ export interface ProxyBackup {
   system: SystemProxyRaw
   git: string
   npm: string
+  /**
+   * npm 源的原值。
+   *
+   * 和 npm 代理同属 ~/.npmrc，所以一起备份、一起还原 ——
+   * 用户点「还原」时预期是整份配置回到动手之前，而不是只退代理那一行。
+   */
+  registry: string
 }
 
 /* ---------- Jenkins ---------- */
@@ -978,9 +1036,18 @@ export interface ToolsetApi {
 
   /* 代理 */
   proxyState: () => Promise<Result<ProxyState>>
+  /**
+   * 预览：只算差异不写盘。界面据此标出哪几行会变。
+   *
+   * 传的是「想要的值」而不是方案 id —— 代理只有一份，不需要先存成方案。
+   */
+  proxyPreview: (input: ProxyEditInput) => Promise<Result<ProxyPlan>>
+  /** 直接应用一份配置。写入前自动备份，写哪些由 targets 决定。 */
+  proxyApplyEdit: (input: ProxyEditInput) => Promise<Result<ProxyApplyResult>>
+  proxyRestore: () => Promise<Result<ProxyApplyResult>>
+  /* 下面三个是旧「方案」接口，界面已不用，保留是为了兼容旧配置文件。 */
   proxyPlan: (profileId: string) => Promise<Result<ProxyPlan>>
   proxyApply: (profileId: string) => Promise<Result<ProxyApplyResult>>
-  proxyRestore: () => Promise<Result<ProxyApplyResult>>
   proxySaveProfile: (profile: ProxyProfile) => Promise<Result<ProxyState>>
   proxyDeleteProfile: (id: string) => Promise<Result<ProxyState>>
 
@@ -1138,6 +1205,8 @@ export const IPC = {
   projectsProgress: 'projects:progress',
   projectsCheck: 'projects:check',
   proxyState: 'proxy:state',
+  proxyPreview: 'proxy:preview',
+  proxyApplyEdit: 'proxy:apply-edit',
   proxyPlan: 'proxy:plan',
   proxyApply: 'proxy:apply',
   proxyRestore: 'proxy:restore',

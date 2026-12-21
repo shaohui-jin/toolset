@@ -21,6 +21,7 @@ import {
   type ProjectScan,
   type ProxyBackup,
   type ProxyProfile,
+  type ProxyEditInput,
   type Result
 } from '../shared/contract'
 import * as disk from './disk'
@@ -231,7 +232,9 @@ function setupProxyStore(): void {
           override: typeof system.override === 'string' ? system.override : ''
         },
         git: typeof parsed.git === 'string' ? parsed.git : '',
-        npm: typeof parsed.npm === 'string' ? parsed.npm : ''
+        npm: typeof parsed.npm === 'string' ? parsed.npm : '',
+        // 老备份文件里没有这个字段，读成空串表示「原值没有配源」。
+        registry: typeof parsed.registry === 'string' ? parsed.registry : ''
       }
     },
     writeBackup: (value) => writeJson(backupFile, value)
@@ -612,8 +615,10 @@ function registerIpc(): void {
     return repoCheck.check(path)
   })
 
-  /* ---- 代理：系统 / git / npm 三处一起切 ---- */
+  /* ---- 代理：系统 / git / npm / npm 源 四项一起切 ---- */
   handle(IPC.proxyState, async () => proxy.state())
+  handle(IPC.proxyPreview, async (payload) => proxy.previewEdit(payload as ProxyEditInput))
+  handle(IPC.proxyApplyEdit, async (payload) => proxy.applyEdit(payload as ProxyEditInput))
   handle(IPC.proxyPlan, async (payload) => proxy.plan(String(payload ?? '')))
   handle(IPC.proxyApply, async (payload) => proxy.apply(String(payload ?? '')))
   handle(IPC.proxyRestore, async () => proxy.restore())

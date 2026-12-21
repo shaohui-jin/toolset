@@ -1,4 +1,10 @@
-import type { ProxyActual, ProxyChange, ProxyPlan, ProxyProfile } from '../shared/contract'
+import type {
+  ProxyActual,
+  ProxyChange,
+  ProxyPlan,
+  ProxyProfile,
+  ProxyTargets
+} from '../shared/contract'
 
 /**
  * 代理方案 → 具体改动。纯函数，可单测。
@@ -75,12 +81,35 @@ export interface PlanInput {
 }
 
 /**
+ * 直接编辑的入参。
+ *
+ * 和 ProxyProfile 的区别只有「没有 id 和 name」——
+ * 代理只有一份配置，不需要先给它起名字。
+ */
+export interface EditInput {
+  http: string
+  https: string
+  noProxy: string
+  registry: string
+  targets: ProxyTargets
+}
+
+/**
  * 算出改动清单。
  *
  * blockers 非空时界面不允许执行 —— 和磁盘迁移一样，宁可什么都不做，
  * 也不能把用户的代理配置写成半截。
  */
 export function planProxy({ profile, actual }: PlanInput): ProxyPlan {
+  return planEdit({ ...profile, actual })
+}
+
+/**
+ * 直接按值算改动。这是真正干活的那个，planProxy 只是把它包了一层。
+ *
+ * 界面现在直接调这个：代理只有一份配置，不需要先存成方案再预览。
+ */
+export function planEdit(input: EditInput & { actual: ProxyActual }): ProxyPlan {
   const changes: ProxyChange[] = []
   const blockers: string[] = []
   const warnings: string[] = []
@@ -88,20 +117,21 @@ export function planProxy({ profile, actual }: PlanInput): ProxyPlan {
   let http = ''
   let https = ''
   try {
-    http = assertProxyUrl(profile.http, 'HTTP 代理')
-    https = assertProxyUrl(profile.https, 'HTTPS 代理')
+    http = assertProxyUrl(input.http, 'HTTP 代理')
+    https = assertProxyUrl(input.https, 'HTTPS 代理')
   } catch (error) {
     blockers.push(error instanceof Error ? error.message : String(error))
   }
 
-  const noProxy = profile.noProxy.trim()
+  const noProxy = input.noProxy.trim()
   if (noProxy && /[;"'`]/.test(noProxy)) {
     blockers.push('不走代理的地址里不要出现引号或分号')
   }
 
   if (blockers.length > 0) return { changes, blockers, warnings }
 
-  const targets = profile.targets
+  const targets = input.targets
+  const actual = input.actual
 
   if (targets.system) {
     /*
@@ -131,6 +161,18 @@ export function planProxy({ profile, actual }: PlanInput): ProxyPlan {
     if (noProxy) {
       warnings.push('npm 的 noproxy 只影响部分版本，本地地址建议同时用 NO_PROXY 环境变量')
     }
+  }
+
+  /*
+   * 第四项：npm 源。
+   *
+   * 和上面三项并列，因为它写的是同一个 ~/.npmrc。区别只在值的来源 ——
+   * 前三项来自用户手输的 http/https，这一项来自固定的源列表。
+   * 所以它挂在 targets.npm 下面：勾了「写 npm」才写源，不勾就整份 npmrc 都不动。
+   */
+  if (targets.npm && input.registry.trim()) {
+    const to = input.registry.trim().replace(/\/+$/, '')
+    changes.push({ target: 'registry', from: actual.registry, to, where: '~/.npmrc' })
   }
 
   if (changes.length === 0) {

@@ -8,6 +8,7 @@ import type {
   ProxyActual,
   ProxyApplyResult,
   ProxyBackup,
+  ProxyEditInput,
   ProxyPlan,
   ProxyProfile,
   ProxyState,
@@ -18,9 +19,17 @@ import {
   assertProxyUrl,
   hasChanges,
   parseSystemProxy,
+  planEdit,
   planProxy,
-  systemProxyValue
+  systemProxyValue,
+  type EditInput
 } from './proxy-plan'
+import {
+  readRegistry,
+  state as registryState,
+  validateRegistryUrl,
+  writeRegistry
+} from './registry'
 
 const execFileAsync = promisify(execFile)
 
@@ -215,7 +224,9 @@ async function readActual(): Promise<ProxyActual> {
   return {
     system: system.enable ? parseSystemProxy(system.server) : '',
     git: readGitProxy(gitconfig, 'http', 'proxy') ?? '',
-    npm: readIniKey(npmrc, 'proxy') ?? ''
+    npm: readIniKey(npmrc, 'proxy') ?? '',
+    // 第四项：npm 源。和上面三项同一个文件，只是键名不同。
+    registry: readRegistry(npmrc) ?? ''
   }
 }
 
@@ -303,11 +314,40 @@ async function captureBackup(): Promise<ProxyBackup> {
   return {
     system: { enable: system.enable !== 0, server: system.server, override: system.override },
     git: readGitProxy(gitconfig, 'http', 'proxy') ?? '',
-    npm: readIniKey(npmrc, 'proxy') ?? ''
+    npm: readIniKey(npmrc, 'proxy') ?? '',
+    registry: readRegistry(npmrc) ?? ''
   }
 }
 
 /* ---------- 对外接口 ---------- */
+
+/**
+ * 统一备份：代理与 npm 源共用一份。
+ *
+ * 两者写的是同一份 ~/.npmrc（proxy / https-proxy / registry 三行），
+ * 分开备份会让「还原」只退回一半 —— 用户点还原时预期是整份配置回到原样。
+ *
+ * 这几个入口给 registry.ts 用：它自己不再维护 .npmrc.toolset.bak，
+ * 一律走这里，避免两套备份各说各话。
+ */
+export async function hasUnifiedBackup(): Promise<boolean> {
+  return (await readBackup()) !== null
+}
+
+export async function readUnifiedBackup(): Promise<ProxyBackup | null> {
+  return readBackup()
+}
+
+/**
+ * 首次改动前记下原值。
+ *
+ * 只在没有备份时写 —— 备份代表「我动手之前的样子」，
+ * 每次覆盖就变成「回到上一次」，不是「回到原样」。
+ */
+export async function ensureUnifiedBackup(): Promise<void> {
+  if ((await readBackup()) !== null) return
+  await writeBackup(await captureBackup())
+}
 
 /** 环境变量里的代理。只读展示，不参与写入。 */
 function envEntries(): { key: string; value: string }[] {
@@ -318,18 +358,22 @@ function envEntries(): { key: string; value: string }[] {
 }
 
 export async function state(): Promise<ProxyState> {
-  const [actual, profiles, applied, backup] = await Promise.all([
+  const [actual, profiles, applied, backup, registry] = await Promise.all([
     readActual(),
     readProfiles(),
     readApplied(),
-    readBackup()
+    readBackup(),
+    // 源列表与测速结果从 registry 那边取：它们本就是同一份配置的两个侧面。
+    registryState()
   ])
   return {
     actual,
     profiles,
     appliedProfileId: applied,
     hasBackup: backup !== null,
-    env: envEntries()
+    env: envEntries(),
+    sources: registry.sources,
+    speeds: registry.speeds
   }
 }
 
@@ -339,6 +383,134 @@ export async function plan(profileId: string): Promise<ProxyPlan> {
   if (!profile) throw new Error('找不到这个代理方案')
   const actual = await readActual()
   return planProxy({ profile, actual })
+}
+
+/**
+ * 预览：按值算差异，不写盘。
+ *
+ * 界面现在直接改配置，不再有「方案」这一层 ——
+ * 所以入参是四项的值本身，而不是方案 id。
+ */
+export async function previewEdit(input: ProxyEditInput): Promise<ProxyPlan> {
+  const actual = await readActual()
+  return planEdit({ ...normalizeEdit(input), actual })
+}
+
+/**
+ * 应用一份配置。写入前自动备份，写哪些由 targets 决定。
+ *
+ * 和 apply(profileId) 的区别只有入口：那个从已保存的方案里取值，
+ * 这个直接拿界面传上来的值。落盘逻辑完全共用，避免两份实现跑偏。
+ */
+export async function applyEdit(input: ProxyEditInput): Promise<ProxyApplyResult> {
+  const edit = normalizeEdit(input)
+  const actual = await readActual()
+  const prepared = planEdit({ ...edit, actual })
+  if (prepared.blockers.length > 0) throw new Error(prepared.blockers.join('；'))
+  if (!hasChanges(prepared)) {
+    return { applied: [], actual }
+  }
+
+  await ensureUnifiedBackup()
+  const results = await writeChanges(prepared, edit)
+
+  // 只有全都成功才记「已应用」——这里没有方案了，改成不记。
+  // 半成功时界面仍显示实际值，用户能看出还有问题。
+  return { applied: results, actual: await readActual() }
+}
+
+/** 把入参规整成可信的值：去空白、去末尾斜杠、校验地址。 */
+function normalizeEdit(input: ProxyEditInput): EditInput {
+  return {
+    http: assertProxyUrl(String(input.http ?? ''), 'HTTP 代理'),
+    https: assertProxyUrl(String(input.https ?? ''), 'HTTPS 代理'),
+    noProxy: String(input.noProxy ?? '').trim(),
+    registry: validateRegistryUrl(String(input.registry ?? '')),
+    targets: {
+      system: Boolean(input.targets?.system),
+      git: Boolean(input.targets?.git),
+      npm: Boolean(input.targets?.npm)
+    }
+  }
+}
+
+/**
+ * 按改动清单落盘。
+ *
+ * 从 apply(profileId) 里抽出来的：两个入口共用这一段，
+ * 避免「方案应用」和「直接应用」出现两套写入逻辑。
+ */
+async function writeChanges(
+  prepared: ProxyPlan,
+  edit: EditInput
+): Promise<ProxyApplyResult['applied']> {
+  const results: ProxyApplyResult['applied'] = []
+  const noProxy = edit.noProxy
+
+  /*
+   * npmrc 的两项（npm 代理、npm 源）必须在一次「读-改-写」里完成。
+   *
+   * writeIniKey / writeRegistry 都是「读全文 → 改一行 → 写回」。
+   * 各自读一次再写，后写的会把先写的覆盖掉 —— 表现是「配了代理，
+   * 源被重置了」，或者反过来。这里先在内存里把两处都改好，最后写一次。
+   */
+  const npmrcChanges = prepared.changes.filter(
+    (change) => change.target === 'npm' || change.target === 'registry'
+  )
+
+  for (const change of prepared.changes) {
+    if (change.target === 'npm' || change.target === 'registry') continue
+    try {
+      if (change.target === 'system') {
+        await writeSystem(systemProxyValue(edit.http, edit.https), noProxy)
+      } else {
+        const text = readText(USER_GITCONFIG)
+        const next = writeGitKey(text, 'http', 'proxy', change.to)
+        mkdirSync(dirname(USER_GITCONFIG), { recursive: true })
+        writeFileSync(USER_GITCONFIG, next, 'utf8')
+        // https 的仓库走 http.https://... 这种子段，也一起写。
+        if (change.to) {
+          const again = readText(USER_GITCONFIG)
+          writeFileSync(USER_GITCONFIG, writeGitKey(again, 'https', 'proxy', change.to), 'utf8')
+        }
+      }
+      results.push({ target: change.target, ok: true, error: null })
+    } catch (error) {
+      results.push({
+        target: change.target,
+        ok: false,
+        error: error instanceof Error ? error.message : String(error)
+      })
+    }
+  }
+
+  // npmrc：两项一次写完
+  if (npmrcChanges.length > 0) {
+    try {
+      let text = readText(USER_NPMRC)
+      for (const change of npmrcChanges) {
+        if (change.target === 'npm') {
+          text = writeIniKey(text, 'proxy', change.to)
+          text = writeIniKey(text, 'https-proxy', change.to)
+          if (noProxy) text = writeIniKey(text, 'noproxy', noProxy)
+        } else {
+          text = writeRegistry(text, change.to)
+        }
+      }
+      mkdirSync(dirname(USER_NPMRC), { recursive: true })
+      writeFileSync(USER_NPMRC, text, 'utf8')
+      for (const change of npmrcChanges) {
+        results.push({ target: change.target, ok: true, error: null })
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      for (const change of npmrcChanges) {
+        results.push({ target: change.target, ok: false, error: message })
+      }
+    }
+  }
+
+  return results
 }
 
 export async function saveProfile(input: ProxyProfile): Promise<ProxyState> {
@@ -353,6 +525,11 @@ export async function saveProfile(input: ProxyProfile): Promise<ProxyState> {
     http: assertProxyUrl(String(input.http ?? ''), 'HTTP 代理'),
     https: assertProxyUrl(String(input.https ?? ''), 'HTTPS 代理'),
     noProxy: String(input.noProxy ?? '').trim(),
+    /*
+     * npm 源是四项里的第四项，和 http/https 并列。
+     * 空串表示这一项不参与（保持现状），不强制必须选一个。
+     */
+    registry: validateRegistryUrl(String(input.registry ?? '')),
     targets: {
       system: Boolean(input.targets?.system),
       git: Boolean(input.targets?.git),
@@ -394,43 +571,16 @@ export async function apply(profileId: string): Promise<ProxyApplyResult> {
     return { applied: [], actual }
   }
 
-  // 首次写入前备份三处当前值。之后不再覆盖。
-  if ((await readBackup()) === null) await writeBackup(await captureBackup())
+  // 首次写入前备份四处当前值。之后不再覆盖。
+  await ensureUnifiedBackup()
 
-  const results: ProxyApplyResult['applied'] = []
-  const noProxy = profile.noProxy.trim()
-
-  for (const change of prepared.changes) {
-    try {
-      if (change.target === 'system') {
-        await writeSystem(systemProxyValue(profile.http, profile.https), noProxy)
-      } else if (change.target === 'git') {
-        const text = readText(USER_GITCONFIG)
-        const next = writeGitKey(text, 'http', 'proxy', change.to)
-        mkdirSync(dirname(USER_GITCONFIG), { recursive: true })
-        writeFileSync(USER_GITCONFIG, next, 'utf8')
-        // https 的仓库走 http.https://... 这种子段，也一起写。
-        if (change.to) {
-          const again = readText(USER_GITCONFIG)
-          writeFileSync(USER_GITCONFIG, writeGitKey(again, 'https', 'proxy', change.to), 'utf8')
-        }
-      } else {
-        const text = readText(USER_NPMRC)
-        let next = writeIniKey(text, 'proxy', change.to)
-        next = writeIniKey(next, 'https-proxy', change.to)
-        if (noProxy) next = writeIniKey(next, 'noproxy', noProxy)
-        mkdirSync(dirname(USER_NPMRC), { recursive: true })
-        writeFileSync(USER_NPMRC, next, 'utf8')
-      }
-      results.push({ target: change.target, ok: true, error: null })
-    } catch (error) {
-      results.push({
-        target: change.target,
-        ok: false,
-        error: error instanceof Error ? error.message : String(error)
-      })
-    }
-  }
+  const results = await writeChanges(prepared, {
+    http: profile.http,
+    https: profile.https,
+    noProxy: profile.noProxy.trim(),
+    registry: profile.registry,
+    targets: profile.targets
+  })
 
   // 只有全都成功才记「已应用」。半成功时界面继续显示未应用，
   // 用户能看出还有问题，而不是以为已经切好了。
@@ -474,17 +624,22 @@ export async function restore(): Promise<ProxyApplyResult> {
   }
 
   try {
-    const text = readText(USER_NPMRC)
-    let next = writeIniKey(text, 'proxy', backup.npm)
-    next = writeIniKey(next, 'https-proxy', backup.npm)
-    writeFileSync(USER_NPMRC, next, 'utf8')
+    /*
+     * npmrc 的两项（代理、源）一次写完，理由同 apply：
+     * 分两次「读-改-写」会互相覆盖。
+     */
+    let text = readText(USER_NPMRC)
+    text = writeIniKey(text, 'proxy', backup.npm)
+    text = writeIniKey(text, 'https-proxy', backup.npm)
+    text = writeRegistry(text, backup.registry)
+    mkdirSync(dirname(USER_NPMRC), { recursive: true })
+    writeFileSync(USER_NPMRC, text, 'utf8')
     results.push({ target: 'npm', ok: true, error: null })
+    results.push({ target: 'registry', ok: true, error: null })
   } catch (error) {
-    results.push({
-      target: 'npm',
-      ok: false,
-      error: error instanceof Error ? error.message : String(error)
-    })
+    const message = error instanceof Error ? error.message : String(error)
+    results.push({ target: 'npm', ok: false, error: message })
+    results.push({ target: 'registry', ok: false, error: message })
   }
 
   if (results.every((item) => item.ok)) await writeApplied(null)

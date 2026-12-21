@@ -92,20 +92,12 @@ export const tools: ToolDef[] = [
     load: () => import('../pages/NodePage.vue')
   },
   {
-    id: 'registry',
-    name: 'npm 源',
-    hint: '测速并切换，只改 registry 一行',
-    group: '环境',
-    icon: 'registry',
-    load: () => import('../pages/RegistryPage.vue')
-  },
-  {
-    id: 'proxy',
-    name: '代理',
-    hint: '系统、git、npm 代理一起切',
+    id: 'env',
+    name: '代理与 npm 源',
+    hint: '系统、git、npm 代理与 npm 源，四项配置一起管',
     group: '环境',
     icon: 'proxy',
-    load: () => import('../pages/ProxyPage.vue')
+    load: () => import('../pages/EnvPage.vue')
   },
   {
     id: 'disk',

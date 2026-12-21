@@ -15,7 +15,7 @@ import {
   systemProxyValue
 } from './proxy-plan.ts'
 
-const empty: ProxyActual = { system: '', git: '', npm: '' }
+const empty: ProxyActual = { system: '', git: '', npm: '', registry: '' }
 
 function profile(overrides: Partial<ProxyProfile> = {}): ProxyProfile {
   return {
@@ -24,6 +24,7 @@ function profile(overrides: Partial<ProxyProfile> = {}): ProxyProfile {
     http: 'http://127.0.0.1:7890',
     https: 'http://127.0.0.1:7890',
     noProxy: 'localhost,127.0.0.1',
+    registry: '',
     targets: { system: true, git: true, npm: true },
     ...overrides
   }
@@ -123,7 +124,12 @@ test('https 没填时 git/npm 退回 http 的值', () => {
 test('直连方案（地址全空）会把三处都清掉', () => {
   const plan = planProxy({
     profile: profile({ http: '', https: '' }),
-    actual: { system: 'http://1.1.1.1:1', git: 'http://1.1.1.1:1', npm: 'http://1.1.1.1:1' }
+    actual: {
+      system: 'http://1.1.1.1:1',
+      git: 'http://1.1.1.1:1',
+      npm: 'http://1.1.1.1:1',
+      registry: ''
+    }
   })
   assert.deepEqual(
     plan.changes.map((item) => item.to),
@@ -142,7 +148,8 @@ test('hasChanges 只在真有差异时为 true', () => {
     actual: {
       system: 'http://127.0.0.1:7890',
       git: 'http://127.0.0.1:7890',
-      npm: 'http://127.0.0.1:7890'
+      npm: 'http://127.0.0.1:7890',
+      registry: ''
     }
   })
   assert.equal(hasChanges(same), false)
@@ -154,8 +161,57 @@ test('hasChanges 只在真有差异时为 true', () => {
 test('系统代理改了但 git 保留原值时给出提醒', () => {
   const plan = planProxy({
     profile: profile({ targets: { system: true, git: false, npm: false } }),
-    actual: { system: '', git: 'http://old:1', npm: '' }
+    actual: { system: '', git: 'http://old:1', npm: '', registry: '' }
   })
   assert.equal(plan.warnings.length, 1)
   assert.match(plan.warnings[0]!, /git/)
+})
+
+test('npm 源是第四项，和代理并列出现', () => {
+  const plan = planProxy({
+    profile: profile({ registry: 'https://registry.npmmirror.com' }),
+    actual: { system: '', git: '', npm: '', registry: 'https://registry.npmjs.org' }
+  })
+
+  const targets = plan.changes.map((item) => item.target)
+  assert.deepEqual(targets, ['system', 'git', 'npm', 'registry'])
+
+  const registry = plan.changes.find((item) => item.target === 'registry')
+  assert.equal(registry?.from, 'https://registry.npmjs.org')
+  assert.equal(registry?.to, 'https://registry.npmmirror.com')
+  assert.equal(registry?.where, '~/.npmrc')
+})
+
+test('没勾 npm 时源也不写，整份 npmrc 都不动', () => {
+  const plan = planProxy({
+    profile: profile({
+      registry: 'https://registry.npmmirror.com',
+      targets: { system: true, git: false, npm: false }
+    }),
+    actual: empty
+  })
+  assert.equal(
+    plan.changes.some((item) => item.target === 'registry'),
+    false
+  )
+})
+
+test('registry 为空表示这一项不参与，不产生改动', () => {
+  const plan = planProxy({
+    profile: profile({ registry: '' }),
+    actual: empty
+  })
+  assert.equal(
+    plan.changes.some((item) => item.target === 'registry'),
+    false
+  )
+})
+
+test('registry 末尾斜杠被去掉，避免每次都显示有改动', () => {
+  const plan = planProxy({
+    profile: profile({ registry: 'https://registry.npmmirror.com/' }),
+    actual: { system: '', git: '', npm: '', registry: 'https://registry.npmmirror.com' }
+  })
+  const registry = plan.changes.find((item) => item.target === 'registry')
+  assert.equal(registry?.from, registry?.to)
 })

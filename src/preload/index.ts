@@ -51,6 +51,7 @@ import {
   type ProxyApplyResult,
   type ProxyPlan,
   type ProxyProfile,
+  type ProxyEditInput,
   type ProxyState,
   type RegistrySpeed,
   type RegistryState,
@@ -215,6 +216,10 @@ const toolset: ToolsetApi = {
 
   /* 代理 */
   proxyState: (): Promise<Result<ProxyState>> => ipcRenderer.invoke(IPC.proxyState),
+  proxyPreview: (input: ProxyEditInput): Promise<Result<ProxyPlan>> =>
+    ipcRenderer.invoke(IPC.proxyPreview, input),
+  proxyApplyEdit: (input: ProxyEditInput): Promise<Result<ProxyApplyResult>> =>
+    ipcRenderer.invoke(IPC.proxyApplyEdit, input),
   proxyPlan: (profileId: string): Promise<Result<ProxyPlan>> =>
     ipcRenderer.invoke(IPC.proxyPlan, profileId),
   proxyApply: (profileId: string): Promise<Result<ProxyApplyResult>> =>

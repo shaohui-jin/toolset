@@ -32,6 +32,30 @@ const pendingUninstall = ref<string | null>(null)
 const notInstalled = computed(() => info.value !== null && !info.value.exePath)
 const logText = computed(() => log.value.join('\n'))
 
+/** 左列选中的版本。默认落到当前版本，没装任何版本时为空。 */
+const selectedVersion = ref<string | null>(null)
+
+const selectedItem = computed(() =>
+  (info.value?.installed ?? []).find((item) => item.version === selectedVersion.value)
+)
+
+/**
+ * 选中项回落。
+ *
+ * 切换版本成功后列表会重排，选中的那个可能还在但不再是「当前」；
+ * 卸载后则整个消失。两种情况都要让选中项落到一个存在的版本上，
+ * 否则右栏会空着，看起来像页面坏了。
+ */
+function syncSelection(): void {
+  const list = info.value?.installed ?? []
+  if (list.length === 0) {
+    selectedVersion.value = null
+    return
+  }
+  if (selectedVersion.value && list.some((item) => item.version === selectedVersion.value)) return
+  selectedVersion.value = info.value?.current ?? list[0]?.version ?? null
+}
+
 const installedSet = computed(
   () => new Set((info.value?.installed ?? []).map((item) => item.version))
 )
@@ -61,6 +85,7 @@ async function load(): Promise<void> {
   if (result.ok) {
     info.value = result.data
     error.value = null
+    syncSelection()
   } else {
     info.value = null
     error.value = result.error
@@ -202,6 +227,8 @@ async function confirmUninstall(): Promise<void> {
     const result = await window.toolset.nvmUninstall(version)
     if (result.ok) {
       notice.value = `${version} 已卸载。`
+      // 卸载掉的可能正是选中项，让选中回落到还存在的版本
+      if (selectedVersion.value === version) selectedVersion.value = null
       return { ok: true }
     }
     return { ok: false, error: result.error }
@@ -219,13 +246,20 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <section class="page">
+  <section class="page node-page">
     <PageHead
       icon="node"
       title="Node 版本"
       sub="切换后，已经打开的终端不会变，新开的终端才是新版本。"
-    />
+    >
+      <template #actions>
+        <button class="ghost" type="button" :disabled="loading || Boolean(busy)" @click="load">
+          刷新
+        </button>
+      </template>
+    </PageHead>
 
+    <!-- nvm 没装：整页换成引导，不留半截界面 -->
     <div v-if="notInstalled" class="guide">
       <h2>没有检测到 nvm</h2>
       <ol>
@@ -237,7 +271,7 @@ onUnmounted(() => {
           装完关掉这个窗口再打开，回到这一页点「刷新」。默认位置是 <code>D:\nvm</code>，软链接是
           <code>D:\nvm4w\nodejs</code>。
         </li>
-        <li>检测到之后，在「安装」里填 <code>lts</code> 或具体版本号，装好再点「切换」。</li>
+        <li>检测到之后，在右栏填 <code>lts</code> 或具体版本号安装，装好再点「切换」。</li>
       </ol>
       <p class="paths">只找 PATH 里的 nvm.exe 和默认位置，装在别处时把它的目录加进 PATH。</p>
       <div class="toolbar">
@@ -247,47 +281,51 @@ onUnmounted(() => {
     </div>
 
     <template v-else>
-      <div class="facts">
-        <div class="fact">
-          当前版本<b>{{ info?.current ?? '—' }}</b>
-        </div>
-        <div class="fact">
-          nvm<b>{{ info?.exePath ?? '—' }}</b>
-        </div>
-        <div class="fact">
-          版本库<b>{{ info?.root ?? '—' }}</b>
-        </div>
-        <div class="fact">
-          软链接<b>{{ info?.symlink ?? '—' }}</b>
-        </div>
-        <button class="fact fact-button" type="button" :disabled="mirrorBusy" @click="openMirrors">
-          镜像（点击切换）<b>{{ info?.mirror ?? '—' }}</b>
+      <!-- 状态横条：替代原来四张 facts 卡片 -->
+      <div class="node-strip">
+        <span class="k">当前</span>
+        <b class="v cy">{{ info?.current ?? '—' }}</b>
+        <span class="sep" aria-hidden="true" />
+        <span class="k">已装</span>
+        <b class="v">{{ info?.installed.length ?? 0 }}</b>
+        <span class="sep" aria-hidden="true" />
+        <span class="k">可安装</span>
+        <b class="v">{{ availableLoaded ? installable.length : '—' }}</b>
+        <span class="sep" aria-hidden="true" />
+        <span class="k">镜像</span>
+        <button class="texty node-mirror" type="button" :disabled="mirrorBusy" @click="openMirrors">
+          {{ info?.mirror ?? '—' }}
         </button>
+        <span class="r">{{ info?.root ?? '' }}</span>
       </div>
 
-      <!-- 镜像候选：每项显示它 latest 指向的版本，陈旧的一眼能看出来 -->
-      <div v-if="mirrorOpen" class="confirm">
-        <p><b>选择 Node 镜像</b></p>
-        <p class="meta">
-          nvm 判断「版本是否已发布」靠的是镜像的 latest 别名。latest 陈旧时会误报「not yet
-          released」，装不了新版本。
-        </p>
-        <div class="target-list">
+      <p v-if="notice" class="notice">{{ notice }}</p>
+      <p v-if="error && !info" class="notice danger">{{ error }}</p>
+
+      <!-- 镜像候选：点状态条里的镜像名展开 -->
+      <div v-if="mirrorOpen" class="node-mirror-panel">
+        <div class="node-mirror-head">
+          <b>选择 Node 镜像</b>
+          <span class="meta">
+            nvm 判断「版本是否已发布」靠镜像的 latest 别名，latest 陈旧时会误报装不了
+          </span>
+        </div>
+        <div class="node-mirror-list">
           <button
             v-for="option in mirrors"
             :key="option.url"
-            class="mirror-row"
+            class="node-mirror-row"
             type="button"
             :disabled="mirrorBusy || option.active"
             @click="switchMirror(option)"
           >
-            <span class="target-name">{{ option.name }}</span>
+            <span class="nm">{{ option.name }}</span>
             <span v-if="option.active" class="badge">当前</span>
-            <span class="target-ports"> latest {{ option.latest ?? '取不到' }} </span>
+            <span class="lt">latest {{ option.latest ?? '取不到' }}</span>
           </button>
           <p v-if="mirrors.length === 0" class="empty">正在探测各镜像…</p>
         </div>
-        <div class="toolbar">
+        <div class="node-mirror-custom">
           <input v-model="customNode" type="text" placeholder="自定义 node 镜像地址" />
           <input v-model="customNpm" type="text" placeholder="自定义 npm 镜像地址" />
           <button class="ghost" type="button" :disabled="mirrorBusy" @click="applyCustomMirror">
@@ -297,93 +335,123 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <div class="toolbar">
-        <button class="ghost" type="button" :disabled="loading || Boolean(busy)" @click="load">
-          刷新
-        </button>
-        <button
-          class="ghost"
-          type="button"
-          :disabled="availableLoading || Boolean(busy)"
-          @click="loadAvailable"
-        >
-          {{
-            availableLoading
-              ? '正在取版本列表'
-              : availableLoaded
-                ? '重新取可安装版本'
-                : '查看可安装版本'
-          }}
-        </button>
+      <!-- 主区：左版本列表 + 右操作台 -->
+      <div class="node-body">
+        <aside class="node-list">
+          <div class="node-list-head">
+            <b>已安装</b>
+            <span class="n">{{ info?.installed.length ?? 0 }} 个</span>
+          </div>
+          <div class="node-list-scroll">
+            <p v-if="!info || info.installed.length === 0" class="empty">没有已安装的版本</p>
+            <button
+              v-for="item in info?.installed ?? []"
+              :key="item.version"
+              class="node-item"
+              type="button"
+              :class="{ on: selectedVersion === item.version }"
+              @click="selectedVersion = item.version"
+            >
+              <span class="vv">{{ item.version }}</span>
+              <span v-if="item.current" class="badge">当前</span>
+              <span v-if="busy === `use:${item.version}`" class="spinner" aria-hidden="true" />
+            </button>
+          </div>
+        </aside>
+
+        <section class="node-detail">
+          <div class="node-dhead">
+            <div class="node-dtitle">
+              <b>{{ selectedVersion ?? '选一个版本' }}</b>
+              <span v-if="selectedItem?.current" class="badge">当前</span>
+              <span class="node-dacts">
+                <button
+                  v-if="selectedVersion && !selectedItem?.current"
+                  class="ghost primary"
+                  type="button"
+                  :disabled="Boolean(busy)"
+                  @click="doSwitch(selectedVersion)"
+                >
+                  {{ busy === `use:${selectedVersion}` ? '切换中' : '切换到此版本' }}
+                </button>
+                <button
+                  v-if="selectedVersion && !selectedItem?.current"
+                  class="texty danger"
+                  type="button"
+                  :disabled="Boolean(busy)"
+                  @click="pendingUninstall = selectedVersion"
+                >
+                  卸载
+                </button>
+              </span>
+            </div>
+            <span class="node-dmeta">
+              {{ info?.symlink ?? '—' }}
+            </span>
+          </div>
+
+          <div class="node-dbody">
+            <!-- 安装：手输版本号，或点下面的可安装版本 -->
+            <div class="node-install">
+              <input
+                v-model="installInput"
+                type="text"
+                placeholder="安装新版本，例如 20.19.5 / lts / latest"
+              />
+              <button
+                class="ghost"
+                type="button"
+                :disabled="Boolean(busy) || !installInput.trim()"
+                @click="doInstall(installInput)"
+              >
+                安装
+              </button>
+              <button
+                class="texty"
+                type="button"
+                :disabled="availableLoading || Boolean(busy)"
+                @click="loadAvailable"
+              >
+                {{ availableLoading ? '取列表中' : availableLoaded ? '重新取' : '看可安装版本' }}
+              </button>
+            </div>
+
+            <div v-if="availableLoaded" class="node-avail">
+              <p v-if="installable.length === 0" class="empty">可安装的版本都已经装过了</p>
+              <button
+                v-for="item in installable"
+                :key="item.version"
+                class="node-chip"
+                type="button"
+                :disabled="Boolean(busy)"
+                :title="item.date ? `发布于 ${item.date}` : ''"
+                @click="doInstall(item.version)"
+              >
+                {{ item.version }}
+              </button>
+            </div>
+
+            <!-- 输出：吃掉剩余高度，自己滚 -->
+            <div class="node-out">
+              <div class="node-outbar">
+                <b :class="{ idle: !busy && log.length === 0 }">输出</b>
+                <span class="node-outstate">
+                  <template v-if="busy">{{ busyLabel }}中…</template>
+                  <template v-else-if="log.length > 0">完成</template>
+                  <template v-else>切换或安装后显示</template>
+                </span>
+                <button v-if="log.length > 0" class="texty" type="button" @click="log = []">
+                  清空
+                </button>
+              </div>
+              <pre class="log node-log">{{ logText || '（还没有输出）' }}</pre>
+            </div>
+          </div>
+        </section>
       </div>
 
-      <p v-if="notice" class="notice">{{ notice }}</p>
-      <!-- 页面级故障（快照都读不到）才在这里显示；操作成败统一看下面的输出区 -->
-      <p v-if="error && !info" class="notice danger">{{ error }}</p>
-
-      <h2 class="sect">已安装</h2>
-      <p v-if="!info || info.installed.length === 0" class="empty">没有已安装的版本</p>
-      <div v-for="item in info?.installed ?? []" :key="item.version" class="row">
-        <span class="port">{{ item.version }}</span>
-        <span v-if="item.current" class="badge">当前</span>
-        <span class="grow"></span>
-        <template v-if="!item.current">
-          <button
-            class="texty"
-            type="button"
-            :disabled="Boolean(busy)"
-            @click="doSwitch(item.version)"
-          >
-            {{ busy === `use:${item.version}` ? '切换中' : '切换' }}
-          </button>
-          <button
-            class="texty danger"
-            type="button"
-            :disabled="Boolean(busy)"
-            @click="pendingUninstall = item.version"
-          >
-            {{ busy === `uninstall:${item.version}` ? '卸载中' : '卸载' }}
-          </button>
-        </template>
-      </div>
-
-      <h2 class="sect">安装</h2>
-      <div class="toolbar">
-        <input v-model="installInput" type="text" placeholder="版本号，例如 20.19.5、lts、latest" />
-        <button
-          class="ghost"
-          type="button"
-          :disabled="Boolean(busy) || !installInput.trim()"
-          @click="doInstall(installInput)"
-        >
-          安装
-        </button>
-      </div>
-      <p v-if="availableLoaded && installable.length === 0" class="empty">
-        可安装的版本都已经装过了
-      </p>
-      <div v-if="availableLoaded" class="versions">
-        <button
-          v-for="item in installable"
-          :key="item.version"
-          class="texty"
-          type="button"
-          :disabled="Boolean(busy)"
-          :title="item.date ? `发布于 ${item.date}` : ''"
-          @click="doInstall(item.version)"
-        >
-          {{ item.version }}
-        </button>
-      </div>
-
-      <template v-if="busy || log.length > 0">
-        <h2 class="sect">
-          输出<span v-if="busy" class="meta">{{ busyLabel }}中…</span>
-        </h2>
-        <pre class="log">{{ logText }}</pre>
-      </template>
-
-      <div v-if="pendingUninstall" class="confirm">
+      <!-- 卸载确认 -->
+      <div v-if="pendingUninstall" class="confirm node-confirm">
         <p>
           卸载 <b>{{ pendingUninstall }}</b>？还有项目依赖这个版本的话，先换到别的版本。
         </p>
@@ -395,3 +463,371 @@ onUnmounted(() => {
     </template>
   </section>
 </template>
+
+<style scoped>
+/* ============================================================
+   ��ҳ��ҳͷ�̶������������Ե�ʣ��߶�
+   ============================================================ */
+.node-page {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+}
+
+:global(.content:has(> .node-page)) {
+  overflow: hidden;
+}
+
+/* ---------- ״̬���� ---------- */
+.node-strip {
+  display: flex;
+  align-items: center;
+  flex: none;
+  margin-bottom: 12px;
+  padding: 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--panel);
+}
+
+.node-strip .k {
+  color: var(--faint);
+  font-size: var(--fs-caption);
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.node-strip .v {
+  margin-left: 7px;
+  color: var(--ink);
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-size: var(--fs-body);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.node-strip .v.cy {
+  color: var(--accent);
+  font-size: var(--fs-hero);
+}
+
+.node-strip .sep {
+  width: 1px;
+  height: 15px;
+  margin: 0 15px;
+  background: var(--line);
+}
+
+.node-strip .r {
+  margin-left: auto;
+  color: var(--dim);
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-size: var(--fs-caption);
+}
+
+.node-mirror {
+  margin-left: 4px;
+  color: var(--muted);
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-size: var(--fs-body);
+}
+
+/* ---------- �����ѡ ---------- */
+.node-mirror-panel {
+  flex: none;
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--panel);
+}
+
+.node-mirror-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.node-mirror-head b {
+  color: #dbe2ee;
+  font-size: var(--fs-meta);
+  font-weight: 700;
+}
+
+.node-mirror-head .meta {
+  color: var(--dim);
+  font-size: var(--fs-caption);
+}
+
+.node-mirror-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 160px;
+  overflow-y: auto;
+}
+
+.node-mirror-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 7px 9px;
+  border-radius: 7px;
+  color: var(--muted);
+  font-size: var(--fs-body);
+  text-align: left;
+}
+
+.node-mirror-row:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.node-mirror-row .nm {
+  flex: 1;
+  min-width: 0;
+}
+
+.node-mirror-row .lt {
+  flex: none;
+  color: var(--dim);
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-size: var(--fs-caption);
+}
+
+.node-mirror-custom {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.node-mirror-custom input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ---------- ���� ---------- */
+.node-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 210px 1fr;
+  gap: 12px;
+}
+
+.node-list {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--panel);
+}
+
+.node-list-head {
+  display: flex;
+  align-items: center;
+  flex: none;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.node-list-head b {
+  color: var(--faint);
+  font-size: var(--fs-caption);
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.node-list-head .n {
+  margin-left: auto;
+  color: var(--dim);
+  font-size: var(--fs-caption);
+}
+
+.node-list-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px;
+}
+
+.node-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 8px 9px;
+  margin-bottom: 2px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--muted);
+  text-align: left;
+  transition:
+    background 0.15s,
+    border-color 0.15s;
+}
+
+.node-item:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.node-item.on {
+  border-color: rgba(34, 211, 238, 0.34);
+  background: linear-gradient(100deg, rgba(34, 211, 238, 0.13), rgba(255, 255, 255, 0.02));
+  color: var(--ink);
+}
+
+.node-item .vv {
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-size: var(--fs-body);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- ���� ---------- */
+.node-detail {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid rgba(34, 211, 238, 0.22);
+  border-radius: var(--radius-card);
+  background: linear-gradient(165deg, rgba(34, 211, 238, 0.07), rgba(255, 255, 255, 0.015) 42%);
+}
+
+.node-dhead {
+  flex: none;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.node-dtitle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.node-dtitle > b {
+  color: var(--ink);
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-size: var(--fs-title);
+  font-weight: 750;
+}
+
+.node-dacts {
+  margin-left: auto;
+  display: flex;
+  gap: 5px;
+  flex: none;
+}
+
+.node-dmeta {
+  display: block;
+  overflow: hidden;
+  margin-top: 3px;
+  color: var(--faint);
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-size: var(--fs-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.node-dbody {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 10px 12px 12px;
+}
+
+.node-install {
+  display: flex;
+  gap: 6px;
+  flex: none;
+}
+
+.node-install input {
+  flex: 1;
+  min-width: 0;
+}
+
+.node-avail {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  flex: none;
+}
+
+.node-chip {
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--muted);
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.node-chip:hover:not(:disabled) {
+  border-color: rgba(34, 211, 238, 0.4);
+  color: var(--accent);
+}
+
+/* ��������Ե�ʣ��߶ȣ��Լ��� */
+.node-out {
+  flex: 1;
+  min-height: 90px;
+  display: flex;
+  flex-direction: column;
+}
+
+.node-outbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  margin-bottom: 6px;
+}
+
+.node-outbar b {
+  color: var(--accent);
+  font-size: var(--fs-meta);
+  font-weight: 700;
+}
+
+.node-outbar b.idle {
+  color: var(--faint);
+}
+
+.node-outstate {
+  color: var(--dim);
+  font-size: var(--fs-caption);
+}
+
+.node-outbar .texty {
+  margin-left: auto;
+}
+
+.node-log {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  margin: 0;
+}
+
+.node-confirm {
+  flex: none;
+  margin-top: 10px;
+}
+</style>

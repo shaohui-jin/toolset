@@ -2,6 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { RegistrySource, RegistrySpeed, RegistryState } from '../shared/contract'
+import { ensureUnifiedBackup, hasUnifiedBackup, readUnifiedBackup } from './proxy'
 
 /**
  * npm 源测速与切换。
@@ -17,7 +18,6 @@ import type { RegistrySource, RegistrySpeed, RegistryState } from '../shared/con
  */
 
 const USER_NPMRC = join(homedir(), '.npmrc')
-const BACKUP_NPMRC = join(homedir(), '.npmrc.toolset.bak')
 
 /** 测速用的包：体积够大能测出差异，又是几乎所有项目都会装的。 */
 const PROBE_PACKAGE = 'typescript/-/typescript-5.9.3.tgz'
@@ -87,7 +87,20 @@ export function writeRegistry(text: string, url: string): string {
 
 export function assertRegistryUrl(url: unknown): string {
   if (typeof url !== 'string' || !url.trim()) throw new Error('源地址不能为空')
+  return validateRegistryUrl(url)
+}
+
+/**
+ * 校验源地址，允许空串。
+ *
+ * 空串在「直接改配置」的语境里是合法值，表示「这一项不参与，保持现状」。
+ * 和 assertRegistryUrl 的区别只有这一条 —— 切换源必须给地址，
+ * 但保存一份代理配置时可以不碰源。
+ */
+export function validateRegistryUrl(url: unknown): string {
+  if (typeof url !== 'string') throw new Error('源地址必须是字符串')
   const value = url.trim()
+  if (!value) return ''
   let parsed: URL
   try {
     parsed = new URL(value)
@@ -206,7 +219,11 @@ export async function state(): Promise<RegistryState> {
     userconfig: USER_NPMRC,
     sources: SOURCES,
     speeds: lastSpeeds,
-    hasBackup: existsSync(BACKUP_NPMRC)
+    /*
+     * 备份现在统一由 proxy.ts 管（ProxyBackup 里含 registry 原值）。
+     * 这里只报「能不能还原」，和代理页共用同一个判断。
+     */
+    hasBackup: await hasUnifiedBackup()
   }
 }
 
@@ -217,18 +234,29 @@ export async function testAndRemember(
   return lastSpeeds
 }
 
+/**
+ * 切换源（独立入口）。
+ *
+ * 合并页走的是 proxy.apply，这里保留是为了 IPC 兼容 ——
+ * 单独调它时同样要在改动前记下原值，否则「还原」会变成回到上一次而不是原样。
+ */
 export async function setRegistry(url: unknown): Promise<RegistryState> {
   const value = assertRegistryUrl(url)
   const text = readNpmrc()
-  // 第一次改动前备份，之后不再覆盖备份 —— 备份代表「我动手之前的样子」。
-  if (!existsSync(BACKUP_NPMRC) && text) writeFileSync(BACKUP_NPMRC, text, 'utf8')
+  await ensureUnifiedBackup()
   writeFileSync(USER_NPMRC, writeRegistry(text, value), 'utf8')
   return state()
 }
 
+/** 还原 registry 那一行。由 proxy.restore 统一调用，不单独暴露给界面。 */
+export async function restoreRegistryOnly(original: string): Promise<void> {
+  const text = readNpmrc()
+  writeFileSync(USER_NPMRC, writeRegistry(text, original), 'utf8')
+}
+
 export async function restore(): Promise<RegistryState> {
-  if (!existsSync(BACKUP_NPMRC)) throw new Error('还没有备份，先切换一次源才会生成备份')
-  const backup = readFileSync(BACKUP_NPMRC, 'utf8')
-  writeFileSync(USER_NPMRC, backup, 'utf8')
+  const backup = await readUnifiedBackup()
+  if (!backup) throw new Error('还没有备份，先切换一次源才会生成备份')
+  await restoreRegistryOnly(backup.registry)
   return state()
 }
