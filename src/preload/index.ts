@@ -30,6 +30,8 @@ import {
   type JenkinsParam,
   type JenkinsRestore,
   type JenkinsSearchResult,
+  type JenkinsBuildsResult,
+  type JenkinsBuildLog,
   type KillOutcome,
   type KillRequestMode,
   type KillTarget,
@@ -298,6 +300,14 @@ const toolset: ToolsetApi = {
     ipcRenderer.invoke(IPC.jenkinsStopWatch, { id, jobUrl }),
   jenkinsRestore: (id: string, jobUrl: string): Promise<Result<JenkinsRestore | null>> =>
     ipcRenderer.invoke(IPC.jenkinsRestore, { id, jobUrl }),
+  jenkinsBuilds: (
+    id: string,
+    jobUrl: string,
+    limit?: number
+  ): Promise<Result<JenkinsBuildsResult>> =>
+    ipcRenderer.invoke(IPC.jenkinsBuilds, { id, jobUrl, limit }),
+  jenkinsBuildLog: (id: string, jobUrl: string, number: number): Promise<Result<JenkinsBuildLog>> =>
+    ipcRenderer.invoke(IPC.jenkinsBuildLog, { id, jobUrl, number }),
   jenkinsAbort: (id: string, jobUrl: string, number: number): Promise<Result<null>> =>
     ipcRenderer.invoke(IPC.jenkinsAbort, { id, jobUrl, number }),
   onJenkinsBuild: (listener: (event: JenkinsBuildEvent) => void): (() => void) => {

@@ -833,6 +833,46 @@ export interface JenkinsRestore {
   live: boolean
 }
 
+/**
+ * 一次历史构建。
+ *
+ * 只放列表要显示的字段：构建号、结果、耗时、开始时间。
+ * 日志不在这里 —— 点开某一次时用 jenkinsWatch 从那个构建号跟起，
+ * 复用同一条读日志的路径，不另开一套。
+ */
+export interface JenkinsBuild {
+  number: number
+  /** SUCCESS / FAILURE / ABORTED / UNSTABLE，未结束为 null。 */
+  result: string | null
+  /** 这一构建还在跑（Jenkins 上正在执行）。 */
+  building: boolean
+  /** 开始时间戳，毫秒。 */
+  timestamp: number
+  /** 耗时毫秒。未结束时 Jenkins 给 0。 */
+  durationMs: number
+}
+
+export interface JenkinsBuildsResult {
+  /** 按构建号倒序，最近的在前。 */
+  builds: JenkinsBuild[]
+  /** Jenkins 保留的构建总数，用来提示「只显示了最近 N 次」。 */
+  total: number
+}
+
+/**
+ * 读一次历史构建的结果。
+ *
+ * 和跟进循环无关：只读，不注册轮询，不会打断正在跑的实时跟进。
+ * 这是刻意的 —— 用户在构建进行中去翻旧构建，不该把当前那次弄丢。
+ */
+export interface JenkinsBuildLog {
+  state: JenkinsBuildState
+  /** 完整日志。building 为 true 时为空。 */
+  log: string
+  /** 这次构建其实还在跑。页面据此提示「切到当前看实时」。 */
+  building: boolean
+}
+
 export interface ToolsetApi {
   listPorts: () => Promise<Result<PortProcess[]>>
   killProcess: (pid: number, mode: KillRequestMode) => Promise<Result<KillOutcome>>
@@ -1008,6 +1048,18 @@ export interface ToolsetApi {
    * 没跟过这个 job 时返回 null。
    */
   jenkinsRestore: (id: string, jobUrl: string) => Promise<Result<JenkinsRestore | null>>
+  /** 列某个 job 的最近构建记录，最近的在前。 */
+  jenkinsBuilds: (
+    id: string,
+    jobUrl: string,
+    limit?: number
+  ) => Promise<Result<JenkinsBuildsResult>>
+  /**
+   * 读某一次构建的完整日志。
+   *
+   * 只读，不启动跟进循环 —— 构建进行中去翻旧构建不会打断当前那次。
+   */
+  jenkinsBuildLog: (id: string, jobUrl: string, number: number) => Promise<Result<JenkinsBuildLog>>
   jenkinsAbort: (id: string, jobUrl: string, number: number) => Promise<Result<null>>
   onJenkinsBuild: (listener: (event: JenkinsBuildEvent) => void) => () => void
   onJenkinsLog: (listener: (event: JenkinsLogEvent) => void) => () => void
@@ -1117,6 +1169,8 @@ export const IPC = {
   jenkinsWatch: 'jenkins:watch',
   jenkinsStopWatch: 'jenkins:stop-watch',
   jenkinsRestore: 'jenkins:restore',
+  jenkinsBuilds: 'jenkins:builds',
+  jenkinsBuildLog: 'jenkins:build-log',
   jenkinsAbort: 'jenkins:abort',
   jenkinsBuildChanged: 'jenkins:build-changed',
   jenkinsLog: 'jenkins:log',

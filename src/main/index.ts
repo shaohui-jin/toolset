@@ -805,6 +805,23 @@ function registerIpc(): void {
     if (!id || !jobUrl) throw new Error('缺少实例 id 或 job 地址')
     return jenkins.snapshot(id, jobUrl)
   })
+  handle(IPC.jenkinsBuilds, async (payload) => {
+    const value = (payload ?? {}) as { id?: unknown; jobUrl?: unknown; limit?: unknown }
+    const id = typeof value.id === 'string' ? value.id : ''
+    const jobUrl = typeof value.jobUrl === 'string' ? value.jobUrl : ''
+    if (!id || !jobUrl) throw new Error('缺少实例 id 或 job 地址')
+    const limit = typeof value.limit === 'number' ? value.limit : undefined
+    return jenkins.builds(id, jobUrl, limit)
+  })
+  handle(IPC.jenkinsBuildLog, async (payload) => {
+    const value = (payload ?? {}) as { id?: unknown; jobUrl?: unknown; number?: unknown }
+    const id = typeof value.id === 'string' ? value.id : ''
+    const jobUrl = typeof value.jobUrl === 'string' ? value.jobUrl : ''
+    const number = Number(value.number)
+    if (!id || !jobUrl) throw new Error('缺少实例 id 或 job 地址')
+    if (!Number.isInteger(number) || number <= 0) throw new Error('构建号不合法')
+    return jenkins.buildLog(id, jobUrl, number)
+  })
   handle(IPC.jenkinsAbort, async (payload) => {
     const value = (payload ?? {}) as { id?: unknown; jobUrl?: unknown; number?: unknown }
     const id = typeof value.id === 'string' ? value.id : ''

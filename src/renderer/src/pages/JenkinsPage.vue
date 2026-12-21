@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import type {
+  JenkinsBuild,
   JenkinsBuildState,
   JenkinsInstance,
   JenkinsJob,
@@ -87,6 +88,60 @@ const logBox = ref<HTMLElement | null>(null)
 /** 用户往上滚了就别再自动贴底，否则看日志时会被不断拽下去。 */
 const follow = ref(true)
 
+/* ---------- 构建历史 ---------- */
+
+/**
+ * 日志区两个 tab。
+ *
+ * live 是当前跟进的构建（自己点的、别人点的、或者刚恢复的那次），
+ * history 是最近构建列表。两者共用同一个日志框，切 tab 换内容。
+ */
+const logTab = ref<'live' | 'history'>('live')
+
+const history = ref<JenkinsBuild[]>([])
+const historyLoading = ref(false)
+/** 历史列表里点开的那次构建。null 表示还没点。 */
+const viewingNumber = ref<number | null>(null)
+/** 历史构建的日志。和实时日志分开存，切 tab 才不会互相覆盖。 */
+const historyLog = ref('')
+const historyState = ref<JenkinsBuildState | null>(null)
+/** 正在读取日志的构建号，用来给那一行加个「读取中」。 */
+const historyLoadingId = ref<number | null>(null)
+/**
+ * 读取序号。
+ *
+ * 快速连点两个构建时，先发出的请求可能后返回 —— 只比对构建号不够，
+ * 因为两次点击的号不同、都能通过。用递增序号认领最后一次点击。
+ */
+let historySeq = 0
+
+/** 当前该显示哪份日志。 */
+const shownLog = computed(() => (logTab.value === 'live' ? logText.value : historyLog.value))
+
+/** 正在看历史时，顶部显示的是那一次构建的状态。 */
+const shownState = computed(() => (logTab.value === 'live' ? buildState.value : historyState.value))
+
+/**
+ * 日志区没有内容时说什么。
+ *
+ * 三种情况分开说，别让人对着「选一次构建」发愣 ——
+ * 尤其是点了正在跑的那次：日志本来就还没落定，该去看「当前」。
+ */
+const logEmptyText = computed(() => {
+  if (logTab.value === 'live') return '还没有日志。点「开始构建」后会实时出现。'
+  if (historyLoadingId.value !== null) return '正在读取日志…'
+  const state = historyState.value
+  if (state && (state.phase === 'queue' || state.phase === 'running')) {
+    return `#${state.number ?? '?'} 还在跑，切到「当前」看实时日志`
+  }
+  return '选一次构建看日志'
+})
+
+/** 历史列表里正在跑的那一行：Jenkins 报 building，或者就是本地正在跟的那次。 */
+function isHistoryRunning(item: JenkinsBuild): boolean {
+  return item.building || (activeBuild.value && item.number === buildState.value?.number)
+}
+
 /**
  * 「正在跑」= 还在跟进，且构建没结束。
  *
@@ -154,6 +209,14 @@ function stopTicker(): void {
 
 /** 界面显示用的耗时：结束以 Jenkins 为准，进行中看本地计时。 */
 const shownDuration = computed(() => {
+  /*
+   * 看历史时不要用本地计时。
+   *
+   * elapsedMs 是「这次本地跟进的起点到现在」，对一次已经跑完的旧构建
+   * 毫无意义 —— 直接读 Jenkins 给的 duration。
+   */
+  if (logTab.value === 'history') return historyState.value?.durationMs ?? 0
+
   const state = buildState.value
   if (!state) return 0
   if (state.phase === 'done' || state.phase === 'failed') return state.durationMs ?? elapsedMs.value
@@ -386,6 +449,12 @@ async function pickJob(job: JenkinsJob): Promise<void> {
   logText.value = ''
   watching.value = false
   stopTicker()
+  // 换了 job，历史列表和点开的那次都不再适用
+  logTab.value = 'live'
+  history.value = []
+  viewingNumber.value = null
+  historyLog.value = ''
+  historyState.value = null
   paramsLoading.value = true
   error.value = null
 
@@ -431,6 +500,116 @@ async function restore(jobUrl: string): Promise<void> {
   if (follow.value) void nextTick().then(scrollToBottom)
 }
 
+/* ---------- 构建历史 ---------- */
+
+/** 切 tab。切到历史时刷新列表；实时日志一直都在 logText 里，不用搬运。 */
+async function switchLogTab(next: 'live' | 'history'): Promise<void> {
+  if (logTab.value === next) return
+  logTab.value = next
+  if (next === 'history') {
+    await loadHistory()
+    return
+  }
+  follow.value = true
+  const job = selected.value
+  if (job) await restore(job.url)
+}
+
+/** 拉最近构建列表。 */
+async function loadHistory(): Promise<void> {
+  const job = selected.value
+  if (!job || historyLoading.value) return
+  historyLoading.value = true
+  const result = await window.toolset.jenkinsBuilds(activeId.value, job.url, 20)
+  historyLoading.value = false
+  // 期间切走了 job 或实例，这份列表已经不属于当前页面
+  if (selected.value?.url !== job.url) return
+  if (!result.ok) {
+    error.value = result.error
+    history.value = []
+    return
+  }
+  history.value = result.data.builds
+  // 还没点过任何一次时，默认选中最近那次，省一次点击
+  if (viewingNumber.value === null) {
+    const first = result.data.builds[0]
+    if (first) await openBuild(first.number)
+  }
+}
+
+/**
+ * 打开某一次构建的日志。
+ *
+ * 走只读的 jenkinsBuildLog，不是 jenkinsWatch：
+ * watch 会重启同一个 job 的跟进循环，用户在看历史时正在跑的构建就会被
+ * 打断（不通知、日志断掉）。历史构建的日志是静态的，一次读完就够。
+ *
+ * 如果点的那次其实还在跑，不在这里跟 —— 提示人切回「当前」，
+ * 那边本来就在实时追加。
+ */
+async function openBuild(number: number): Promise<void> {
+  const job = selected.value
+  if (!job) return
+  const seq = ++historySeq
+  viewingNumber.value = number
+  /*
+   * 这里刻意不清空 historyState / historyLog。
+   *
+   * 清空会让 v-if="shownState" 把整个状态条卸载，等数据回来再挂上 ——
+   * 表现为切换记录时上面那条「已完成 · 耗时」闪一下。留着上一次的内容，
+   * 新数据到了原地替换文字，容器始终在，切换是连续的。
+   *
+   * 代价是几百毫秒里显示的是上一次的号，所以用 historyLoadingId 在
+   * 列表那一行标个「…」，让人知道正在读。
+   */
+  historyLoadingId.value = number
+  follow.value = true
+  error.value = null
+
+  const result = await window.toolset.jenkinsBuildLog(activeId.value, job.url, number)
+  // 期间点了别的构建、切走了 job、或换了实例，这次结果作废
+  if (seq !== historySeq || selected.value?.url !== job.url) return
+  historyLoadingId.value = null
+  if (!result.ok) {
+    error.value = result.error
+    return
+  }
+
+  historyState.value = result.data.state
+  historyLog.value = cleanLog(result.data.log)
+  /*
+   * 点的那次还在跑：不在这里跟，日志留空。
+   *
+   * 不给顶部提示 —— 状态条里已经有「#号 / 构建中」，
+   * 历史列表那一行也带着脉动点，再来一条横幅是重复的。
+   */
+  if (result.data.building) {
+    historyLog.value = ''
+    return
+  }
+  if (follow.value) void nextTick().then(scrollToBottom)
+}
+
+/** 历史列表里的一次构建，结果对应的文字色。 */
+function historyTone(item: JenkinsBuild): string {
+  if (item.building) return 'ok'
+  return resultTone(item.result)
+}
+
+/** 相对时间：今天只显示时分，更早显示日期。 */
+function historyTime(ts: number): string {
+  if (!ts) return '—'
+  const date = new Date(ts)
+  const now = new Date()
+  const sameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate()
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  if (sameDay) return `${pad(date.getHours())}:${pad(date.getMinutes())}`
+  return `${date.getMonth() + 1}/${date.getDate()} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
 /* ---------- 构建 ---------- */
 
 function isChecked(name: string): boolean {
@@ -448,6 +627,11 @@ async function start(): Promise<void> {
   error.value = null
   notice.value = null
   logText.value = ''
+  // 自己点了构建，视线应该回到实时日志
+  logTab.value = 'live'
+  viewingNumber.value = null
+  historyLog.value = ''
+  historyState.value = null
   follow.value = true
 
   // values 是 Vue 的响应式对象（Proxy），直接过 IPC 会抛
@@ -492,6 +676,10 @@ async function followRemote(number: number): Promise<void> {
   if (!job) return
   error.value = null
   logText.value = ''
+  logTab.value = 'live'
+  viewingNumber.value = null
+  historyLog.value = ''
+  historyState.value = null
   follow.value = true
   const result = await window.toolset.jenkinsWatch(activeId.value, job.url, number)
   if (!result.ok) {
@@ -617,6 +805,11 @@ watch(activeId, () => {
   values.value = {}
   buildState.value = null
   logText.value = ''
+  logTab.value = 'live'
+  history.value = []
+  viewingNumber.value = null
+  historyLog.value = ''
+  historyState.value = null
   keyword.value = ''
   hits.value = []
   notice.value = null
@@ -640,15 +833,35 @@ onMounted(() => {
       watching.value = false
       stopTicker()
     }
+    // 历史列表里那一行的「构建中」也跟着走，不用等下次刷新列表
+    syncHistoryBuilding(event.state)
   })
   stopLog = window.toolset.onJenkinsLog((event) => {
     if (event.instanceId !== activeId.value) return
     if (event.jobUrl.replace(/\/+$/, '') !== selected.value?.url.replace(/\/+$/, '')) return
+    /*
+     * 日志只属于实时跟进的那次构建。
+     *
+     * 历史构建的日志是一次性读完的静态内容，不会走这条通道。
+     * 所以这里不用管当前在哪个 tab：在历史 tab 里时实时日志照旧
+     * 攒进 logText，切回「当前」就能看到完整的一份。
+     */
     void appendLog(event.chunk, event.reset)
   })
   void loadInstances()
   startAutoRefresh()
 })
+
+/** 把事件里的构建状态同步到历史列表，让那一行的「构建中」实时更新。 */
+function syncHistoryBuilding(state: JenkinsBuildState): void {
+  if (state.number === null) return
+  const item = history.value.find((entry) => entry.number === state.number)
+  if (!item) return
+  const building = state.phase === 'queue' || state.phase === 'running'
+  item.building = building
+  if (state.result !== null) item.result = state.result
+  if (state.durationMs !== null) item.durationMs = state.durationMs
+}
 
 /** 把事件里的构建状态同步到列表项，保证左栏的标记不过期。 */
 function syncJobBuilding(jobUrl: string, state: JenkinsBuildState): void {
@@ -975,32 +1188,86 @@ onUnmounted(() => {
           </div>
 
           <!-- 进度 -->
-          <div v-if="buildState" class="jstate">
-            <span v-if="buildState.number" class="jstate-k">#{{ buildState.number }}</span>
-            <span v-if="buildState.phase === 'queue'" class="jstate-v">
-              排队中：{{ buildState.queueWhy ?? '等待中' }}
+          <div v-if="shownState" class="jstate">
+            <span v-if="shownState.number" class="jstate-k">#{{ shownState.number }}</span>
+            <span v-if="shownState.phase === 'queue'" class="jstate-v">
+              排队中：{{ shownState.queueWhy ?? '等待中' }}
+            </span>
+            <span v-else-if="logTab === 'history'" class="jstate-v">
+              已完成 · 耗时 {{ formatDuration(shownState.durationMs) }}
             </span>
             <span v-else class="jstate-v">
               已用 {{ formatDuration(shownDuration)
-              }}<template v-if="buildState.estimatedMs">
-                / 预计 {{ formatDuration(buildState.estimatedMs) }}</template
+              }}<template v-if="shownState.estimatedMs">
+                / 预计 {{ formatDuration(shownState.estimatedMs) }}</template
               >
             </span>
-            <span v-if="buildState.error" class="jstate-v danger-text">{{ buildState.error }}</span>
+            <span v-if="shownState.error" class="jstate-v danger-text">{{ shownState.error }}</span>
           </div>
 
-          <!-- 日志 -->
+          <!-- 日志：当前构建 / 历史构建，共用同一个日志框 -->
           <div class="jlog-wrap">
-            <div class="jlog-head">
-              <span>日志<span v-if="running" class="jmeta">实时追加</span></span>
-              <button v-if="!follow && logText" class="texty" type="button" @click="resumeFollow">
+            <div class="jlog-tabs">
+              <button
+                class="jlog-tab"
+                type="button"
+                :class="{ on: logTab === 'live' }"
+                @click="switchLogTab('live')"
+              >
+                当前
+                <span v-if="running" class="jmeta">实时</span>
+              </button>
+              <button
+                class="jlog-tab"
+                type="button"
+                :class="{ on: logTab === 'history' }"
+                @click="switchLogTab('history')"
+              >
+                历史
+                <span v-if="history.length" class="jmeta">{{ history.length }}</span>
+              </button>
+              <button
+                v-if="!follow && shownLog"
+                class="texty jlog-latest"
+                type="button"
+                @click="resumeFollow"
+              >
                 回到最新
               </button>
             </div>
-            <pre v-if="logText" ref="logBox" class="log jlog" @scroll="onLogScroll">{{
-              logText
+
+            <!-- 历史：最近构建列表 -->
+            <div v-if="logTab === 'history'" class="jhistory">
+              <p v-if="historyLoading" class="empty">正在读取…</p>
+              <p v-else-if="history.length === 0" class="empty">这个 job 还没有构建记录</p>
+              <button
+                v-for="item in history"
+                :key="item.number"
+                class="jbuild-row"
+                type="button"
+                :class="{ on: viewingNumber === item.number }"
+                @click="openBuild(item.number)"
+              >
+                <span class="jbuild-no" :class="historyTone(item)">#{{ item.number }}</span>
+                <span class="jbuild-result" :class="historyTone(item)">
+                  {{ item.building ? '构建中' : (item.result ?? '—') }}
+                </span>
+                <span class="jbuild-dur">{{ formatDuration(item.durationMs) }}</span>
+                <span class="jbuild-time">{{ historyTime(item.timestamp) }}</span>
+                <span v-if="historyLoadingId === item.number" class="jbuild-loading">…</span>
+                <span v-else-if="isHistoryRunning(item)" class="jbusy-dot" aria-hidden="true" />
+              </button>
+            </div>
+
+            <!-- 日志区始终留在 DOM 里：切记录时不清空，避免整块闪一下 -->
+            <pre v-if="shownLog" ref="logBox" class="log jlog" @scroll="onLogScroll">{{
+              shownLog
             }}</pre>
-            <p v-else class="empty">还没有日志。点「开始构建」后会实时出现。</p>
+            <p v-else class="empty">{{ logEmptyText }}</p>
+            <!-- 换记录时旧日志还在，给一条细提示说明正在读新的那份 -->
+            <p v-if="shownLog && historyLoadingId !== null" class="jlog-loading">
+              正在读取 #{{ historyLoadingId }} 的日志…
+            </p>
           </div>
         </template>
       </main>
@@ -1051,7 +1318,7 @@ onUnmounted(() => {
 }
 
 .jhead-id b {
-  font-size: 15px;
+  font-size: var(--fs-title);
   font-weight: 700;
   letter-spacing: -0.01em;
   color: var(--ink);
@@ -1060,7 +1327,7 @@ onUnmounted(() => {
 
 .jurl {
   color: var(--faint);
-  font-size: var(--fs-chip);
+  font-size: var(--fs-caption);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1154,7 +1421,7 @@ onUnmounted(() => {
 
 .jsearch-state {
   color: var(--faint);
-  font-size: 10px;
+  font-size: var(--fs-caption);
   white-space: nowrap;
 }
 
@@ -1166,19 +1433,19 @@ onUnmounted(() => {
   flex: none;
   padding: 7px 10px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.05);
-  font-size: 11px;
+  font-size: var(--fs-meta);
   line-height: 1.4;
 }
 
 .jcrumb .texty {
   height: 20px;
   padding: 0 4px;
-  font-size: 11px;
+  font-size: var(--fs-meta);
 }
 
 .jcrumb-meta {
   color: var(--faint);
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
 }
 
 .jsep {
@@ -1192,15 +1459,6 @@ onUnmounted(() => {
   padding: 4px;
 }
 
-.jscroll::-webkit-scrollbar {
-  width: 7px;
-}
-
-.jscroll::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.13);
-  border-radius: 4px;
-}
-
 /* 列表项：整行可点，比「一行 + 右侧按钮」省一次精确点击 */
 .jitem {
   display: flex;
@@ -1210,7 +1468,7 @@ onUnmounted(() => {
   padding: 7px 8px;
   border-radius: 7px;
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--fs-body);
   text-align: left;
   transition: background 0.12s;
 }
@@ -1243,10 +1501,10 @@ onUnmounted(() => {
 
 .jitem-path {
   /* 搜索结果的层级路径要能看清：原来 10px + --dim 在暗底上几乎糊成一片。
-     提到 11px 并换成 --faint，和正文拉开但不到正文的亮度。 */
+     现在统一到 caption 档，颜色用 --faint 和正文拉开。 */
   color: var(--faint);
-  font-size: 11px;
-  line-height: 1.35;
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1255,7 +1513,7 @@ onUnmounted(() => {
 .jitem-act {
   flex: none;
   color: var(--faint);
-  font-size: 10px;
+  font-size: var(--fs-caption);
   opacity: 0;
   transition: opacity 0.12s;
 }
@@ -1275,7 +1533,7 @@ onUnmounted(() => {
   border-radius: 5px;
   background: rgba(34, 211, 238, 0.14);
   color: var(--accent);
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
   font-weight: 600;
   line-height: 1.5;
   white-space: nowrap;
@@ -1305,7 +1563,7 @@ onUnmounted(() => {
 /* 上一次构建的号，颜色表示结果 */
 .jlast {
   flex: none;
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
   font-variant-numeric: tabular-nums;
   color: var(--faint);
 }
@@ -1333,15 +1591,6 @@ onUnmounted(() => {
   padding-right: 2px;
 }
 
-.jbuild::-webkit-scrollbar {
-  width: 7px;
-}
-
-.jbuild::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.13);
-  border-radius: 4px;
-}
-
 .jplaceholder {
   margin: auto;
   text-align: center;
@@ -1362,7 +1611,7 @@ onUnmounted(() => {
 }
 
 .jbuild-head h2 {
-  font-size: 15px;
+  font-size: var(--fs-title);
   font-weight: 700;
   letter-spacing: -0.01em;
   color: var(--ink);
@@ -1406,23 +1655,145 @@ onUnmounted(() => {
   min-height: 180px;
 }
 
-.jlog-head {
+/* 日志区 tab：当前 / 历史 */
+.jlog-tabs {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 2px;
   flex: none;
-  padding-bottom: 5px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 8px;
+}
+
+.jlog-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px;
+  border-radius: 6px;
   color: var(--faint);
-  font-size: 10.5px;
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  transition:
+    background 0.15s,
+    color 0.15s;
+}
+
+.jlog-tab:hover {
+  color: var(--muted);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.jlog-tab.on {
+  background: rgba(34, 211, 238, 0.12);
+  color: var(--accent);
+}
+
+/* 「回到最新」靠右，只在往上翻过之后出现 */
+.jlog-latest {
+  margin-left: auto;
+}
+
+/* 历史构建列表 */
+.jhistory {
+  flex: none;
+  max-height: 34%;
+  overflow-y: auto;
+  margin-bottom: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-ctl);
+  background: rgba(0, 0, 0, 0.22);
+}
+
+.jbuild-row {
+  display: grid;
+  grid-template-columns: 54px 1fr 76px 92px 12px;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+  color: var(--muted);
+  font-size: var(--fs-body);
+  text-align: left;
+  transition: background 0.12s;
+}
+
+.jbuild-row:last-child {
+  border-bottom: 0;
+}
+
+.jbuild-row:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.jbuild-row.on {
+  background: rgba(34, 211, 238, 0.1);
+}
+
+.jbuild-no {
+  font-variant-numeric: tabular-nums;
   font-weight: 700;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.jbuild-result {
+  overflow: hidden;
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jbuild-dur,
+.jbuild-time {
+  color: var(--faint);
+  font-size: var(--fs-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.jbuild-time {
+  text-align: right;
+}
+
+.jbuild-no.ok,
+.jbuild-result.ok {
+  color: var(--ok-ink);
+}
+
+.jbuild-no.warn,
+.jbuild-result.warn {
+  color: var(--warn);
+}
+
+.jbuild-no.danger,
+.jbuild-result.danger {
+  color: var(--danger);
+}
+
+.jbuild-no.muted,
+.jbuild-result.muted {
+  color: var(--faint);
+}
+
+.jbuild-loading {
+  color: var(--accent);
+  font-size: var(--fs-caption);
+}
+
+/* 换记录时的细提示：旧日志还在屏幕上，说明正在读新的那份 */
+.jlog-loading {
+  flex: none;
+  margin: 6px 0 0;
+  color: var(--accent);
+  font-size: var(--fs-caption);
 }
 
 .jmeta {
   margin-left: 7px;
   color: var(--faint);
-  font-size: 10px;
+  font-size: var(--fs-caption);
   font-weight: 500;
   letter-spacing: 0;
   text-transform: none;

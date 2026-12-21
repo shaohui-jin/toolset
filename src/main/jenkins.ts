@@ -2,6 +2,8 @@ import { net, safeStorage, session } from 'electron'
 import { randomUUID } from 'node:crypto'
 import type {
   JenkinsBuildState,
+  JenkinsBuildsResult,
+  JenkinsBuildLog,
   JenkinsInstance,
   JenkinsInstanceInput,
   JenkinsJob,
@@ -11,6 +13,7 @@ import type {
   JenkinsParamKind,
   JenkinsSearchResult
 } from '../shared/contract'
+import { BUILD_HISTORY_DEFAULT, clampBuildLimit, parseBuilds } from './jenkins-parse'
 
 /**
  * Jenkins：列 job、填参数、触发构建、跟进进度、尾随日志。
@@ -460,6 +463,32 @@ export async function jobs(id: string, folderUrl?: string): Promise<JenkinsJob[]
 }
 
 /**
+ * 列一个 job 的最近构建记录。
+ *
+ * 只读，一个 tree 查询拿完。用 `builds[...]{0,N}` 取最近 N 次，
+ * 解析与容错在 jenkins-parse.ts（那边不 import electron，能单测）。
+ *
+ * 日志不在这里拿：点开某一次时走 buildLog（同样是只读），
+ * 不复用 watch —— watch 会重启跟进循环，打断正在跑的那次。
+ */
+export async function builds(
+  id: string,
+  jobUrl: string,
+  limit = BUILD_HISTORY_DEFAULT
+): Promise<JenkinsBuildsResult> {
+  const inst = await resolve(id)
+  const base = assertWithin(inst, jobUrl).replace(/\/+$/, '')
+  const count = clampBuildLimit(limit)
+
+  const reply = await request(
+    inst,
+    jsonUrl(base, `builds[number,result,building,timestamp,duration]{0,${count}}`)
+  )
+  assertOk(reply, '列构建记录')
+  return parseBuilds(parseJson(reply, '列构建记录'), count)
+}
+
+/**
  * 列一层的 job，复用已解析的实例。
  *
  * 搜索要遍历几百个文件夹，每个都走一次 resolve 就是几百次
@@ -667,6 +696,13 @@ interface Watch {
   wake: (() => void) | null
   /** 这条循环跟的是哪个 job。 */
   jobUrl: string
+  /**
+   * 这条循环跟的是哪一次构建。
+   *
+   * 排队阶段还没号时为 null。页面用它判断「当前 tab 跟的是不是
+   * 历史列表里我点开的那一次」，也用来在列表里高亮正在跑的那一行。
+   */
+  number: number | null
   /** 已收到的日志，切回来时能补上。 */
   log: string
   /** 最近一次推出去的状态。 */
@@ -739,10 +775,10 @@ export function stopAllWatching(instanceId: string): void {
 export function snapshot(
   instanceId: string,
   jobUrl: string
-): { state: JenkinsBuildState; log: string; live: boolean } | null {
+): { state: JenkinsBuildState; log: string; live: boolean; number: number | null } | null {
   const entry = watches.get(watchKey(instanceId, jobUrl))
   if (!entry) return null
-  return { state: entry.state, log: entry.log, live: !entry.stopped }
+  return { state: entry.state, log: entry.log, live: !entry.stopped, number: entry.number }
 }
 
 /** 主进程里每个 job 最多留这么多日志字符。页面侧也有一份同样的上限。 */
@@ -853,6 +889,79 @@ export async function watch(
   void follow(inst, base, null, number, null, sink)
 }
 
+/** 读一次构建日志时的上限，和跟进循环保持一致。 */
+const BUILD_LOG_LIMIT = 400_000
+/** 增量拉取最多几轮。已结束的构建一般一两轮就到底。 */
+const BUILD_LOG_ROUNDS = 60
+
+/**
+ * 读一次构建的完整日志（只读，不启动跟进循环）。
+ *
+ * 为什么不复用 watch：follow 开头会 stopWatching 同一个 job 的循环。
+ * 用户在构建进行中去点历史里的旧构建，就会把正在跑的实时跟进杀掉 ——
+ * 构建结束不通知、日志也断了，这恰恰是原代码费劲避免的事。
+ *
+ * 历史构建已经结束，日志是静态的，一次拉完即可，没有轮询的必要。
+ * 若这次其实还在跑，返回 building 让页面切回实时，而不是在这里跟。
+ */
+export async function buildLog(
+  id: string,
+  jobUrl: string,
+  number: number
+): Promise<JenkinsBuildLog> {
+  const inst = await resolve(id)
+  if (!Number.isInteger(number) || number <= 0) throw new Error('构建号不合法')
+  const base = assertWithin(inst, jobUrl).replace(/\/+$/, '')
+  const buildUrl = `${base}/${number}`
+
+  const info = await request(inst, jsonUrl(buildUrl, 'building,result,duration,estimatedDuration'))
+  assertOk(info, '查构建状态')
+  const data = parseJson(info, '查构建状态') as {
+    building?: boolean
+    result?: string | null
+    duration?: number
+    estimatedDuration?: number
+  }
+
+  const building = data.building === true
+  const state = stateOf({
+    phase: building ? 'running' : data.result === 'SUCCESS' ? 'done' : 'failed',
+    number,
+    result: data.result ?? null,
+    durationMs: typeof data.duration === 'number' ? data.duration : null,
+    estimatedMs: typeof data.estimatedDuration === 'number' ? data.estimatedDuration : null
+  })
+
+  // 还在跑就别拉了：日志不完整，而且页面应该看实时
+  if (building) return { state, log: '', building: true }
+
+  let text = ''
+  let cursor = 0
+  for (let round = 0; round < BUILD_LOG_ROUNDS; round++) {
+    const reply = await request(inst, `${buildUrl}/logText/progressiveText?start=${cursor}`, {
+      timeoutMs: 20_000
+    })
+    // 没有日志（构建被跳过之类）不是错误
+    if (reply.status >= 400) break
+
+    text += reply.body
+    if (text.length > BUILD_LOG_LIMIT) {
+      text = text.slice(-BUILD_LOG_LIMIT)
+      break
+    }
+
+    const sizeHeader = reply.headers['x-text-size']
+    if (sizeHeader !== undefined) {
+      const size = Number(sizeHeader)
+      // 同上：缺 header 时别把游标打回 0，否则会把整份日志重拉一遍
+      if (Number.isFinite(size) && size >= cursor) cursor = size
+    }
+    if (reply.headers['x-more-data'] !== 'true') break
+  }
+
+  return { state, log: text, building: false }
+}
+
 /**
  * 后台循环：排队 -> 构建 -> 结束。
  *
@@ -879,6 +988,7 @@ async function follow(
     timer: null,
     wake: null,
     jobUrl,
+    number: knownNumber,
     log: '',
     state: stateOf({})
   }
@@ -974,6 +1084,8 @@ async function follow(
     }
 
     /* ---- 构建阶段 ---- */
+    // 号码到这里才确定（排队阶段可能刚拿到），补记进条目，页面靠它认领
+    entry.number = number
     const buildUrl = `${jobUrl}/${number}`
     publish(stateOf({ phase: 'running', number }))
 

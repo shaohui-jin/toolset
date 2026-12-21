@@ -22,8 +22,13 @@ const scanning = ref(false)
 const visitedDirs = ref(0)
 const error = ref<string | null>(null)
 
-/** 当前展开脚本面板的项目路径。同时只展开一个：一屏里塞不下两个输出区。 */
-const expanded = ref<string | null>(null)
+/**
+ * 左列选中的项目。
+ *
+ * 双栏布局里「选中看详情」和「跑脚本」是两件事：
+ * 选中只决定右栏显示谁，跑脚本才需要日志区。
+ */
+const selected = ref<string | null>(null)
 
 interface RunState {
   script: string
@@ -42,12 +47,30 @@ const checking = ref<string | null>(null)
 
 const projects = computed(() => scan.value?.items ?? streaming.value)
 
+/** 右栏显示的项目。选中项被移除或还没选时落到第一个。 */
+const current = computed<ProjectInfo | null>(() => {
+  const list = projects.value
+  if (list.length === 0) return null
+  return list.find((item) => item.path === selected.value) ?? list[0]!
+})
+
 const dirtyTotal = computed(
   () => projects.value.filter((item) => (item.dirtyCount ?? 0) > 0).length
 )
 
 /** 已装依赖的项目数。只判断 node_modules 存不存在，不算体积。 */
 const withDeps = computed(() => projects.value.filter((item) => item.hasDependencies).length)
+
+/** 左列过滤词。名字和路径都能命中，和文件搜索页的习惯一致。 */
+const keyword = ref('')
+
+const visibleProjects = computed(() => {
+  const q = keyword.value.trim().toLowerCase()
+  if (!q) return projects.value
+  return projects.value.filter(
+    (item) => item.name.toLowerCase().includes(q) || item.path.toLowerCase().includes(q)
+  )
+})
 
 /** 上次扫描的时间，只给个相对说法，精确到分钟没意义。 */
 const scannedLabel = computed(() => {
@@ -58,12 +81,6 @@ const scannedLabel = computed(() => {
   if (mins < 60) return `${mins} 分钟前`
   return `${Math.floor(mins / 60)} 小时前`
 })
-
-/** 只留路径最后两层，一屏里能看清是哪个项目又不至于把行撑爆。 */
-function shortPath(path: string): string {
-  const parts = path.split(/[\\/]/).filter(Boolean)
-  return parts.slice(-2).join('\\')
-}
 
 function runOf(path: string): RunState | undefined {
   return runs.value.get(path)
@@ -159,7 +176,7 @@ async function removeProject(path: string): Promise<void> {
       items: before.items.filter((item) => pathKey(item.path) !== target)
     }
   }
-  if (expanded.value === path) expanded.value = null
+  if (selected.value === path) selected.value = null
   if (runs.value.has(path)) {
     const next = new Map(runs.value)
     next.delete(path)
@@ -196,7 +213,8 @@ async function runScript(project: ProjectInfo, script: string): Promise<void> {
   const next = new Map(runs.value)
   next.set(project.path, { script, lines: [], done: false, code: null, stopped: false })
   runs.value = next
-  expanded.value = project.path
+  // 跑脚本时把右栏切到它：输出就在右栏，不切过去等于让人自己找
+  selected.value = project.path
 
   const result = await window.toolset.projectsRun(project.path, script)
   const final = new Map(runs.value)
@@ -257,8 +275,55 @@ function checkSummary(path: string): { fail: number; warn: number } | null {
   }
 }
 
-function toggleExpand(path: string): void {
-  expanded.value = expanded.value === path ? null : path
+/**
+ * 左列点击：只切右栏显示谁，不动日志区。
+ *
+ * 之前卡片是「点一下同时展开脚本和输出」，一屏里放不下两个，
+ * 所以点开一个就得关掉另一个。双栏之后右栏只有一个，不用再互斥。
+ */
+function select(path: string): void {
+  selected.value = path
+}
+
+/**
+ * 状态归类，决定左列的状态点和右栏的徽标。
+ *
+ * 读不动优先于缺依赖，缺依赖优先于有改动：前一个问题不解决，
+ * 后面的问题也没法验证。
+ */
+function stateOf(item: ProjectInfo): { dot: string; label: string } {
+  if (item.problem) return { dot: 'err', label: '读不动' }
+  if (!item.hasDependencies) return { dot: 'err', label: '未装依赖' }
+  if ((item.dirtyCount ?? 0) > 0) return { dot: 'dirty', label: `${item.dirtyCount} 处改动` }
+  return { dot: 'ok', label: '可干活' }
+}
+
+/**
+ * 脚本按用途分组。
+ *
+ * 原来的做法是把 package.json 里所有脚本平铺成一排同款按钮，
+ * build/dev/test 长得一模一样，看不出哪个是天天点的。
+ * 分组之后「常跑」排第一，组内第一个给主色。
+ */
+function scriptGroups(item: ProjectInfo): { label: string; scripts: string[] }[] {
+  const groups = [
+    { label: '常跑', test: /^(dev|start|serve|watch)/, scripts: [] as string[] },
+    {
+      label: '构建',
+      test: /^(build|clean|prebuild|prepack|prepare|pack|bundle)/,
+      scripts: [] as string[]
+    },
+    { label: '检查', test: /^(test|lint|format|typecheck|check|tsc)/, scripts: [] as string[] },
+    { label: '其它', test: /.*/, scripts: [] as string[] }
+  ]
+  for (const name of item.scripts) {
+    // 从上往下第一个匹配的组收走，避免 test:units 同时落进两个组
+    const group = groups.find((entry) => entry.test.test(name))
+    group?.scripts.push(name)
+  }
+  return groups
+    .filter((entry) => entry.scripts.length > 0)
+    .map(({ label, scripts }) => ({ label, scripts }))
 }
 
 let stopOutput: (() => void) | undefined
@@ -299,7 +364,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <section class="page">
+  <section class="page proj-page">
     <!-- 页头：图标 + 标题 + 说明，右侧主行动 -->
     <div class="page-head">
       <span class="page-icon" aria-hidden="true">
@@ -327,28 +392,22 @@ onUnmounted(() => {
 
     <p v-if="error" class="notice danger">{{ error }}</p>
 
-    <!-- 统计卡：一屏顶部的关键数字 -->
-    <div class="stats">
-      <div class="stat">
-        <span class="stat-k">项目</span>
-        <b class="stat-v cy">{{ projects.length }}</b>
-        <span class="stat-s">{{ projects.length > 0 ? '已加入清单' : '还没加项目' }}</span>
-      </div>
-      <div class="stat">
-        <span class="stat-k">待处理</span>
-        <b class="stat-v am">{{ dirtyTotal }}</b>
-        <span class="stat-s">有未提交改动</span>
-      </div>
-      <div class="stat">
-        <span class="stat-k">已装依赖</span>
-        <b class="stat-v vi">{{ withDeps }} / {{ projects.length }}</b>
-        <span class="stat-s">有 node_modules</span>
-      </div>
-      <div class="stat">
-        <span class="stat-k">{{ scanning ? '正在读取' : '上次刷新' }}</span>
-        <b class="stat-v ro">{{ scanning ? visitedDirs : scannedLabel }}</b>
-        <span class="stat-s">{{ scanning ? '个目录' : '刷新时间' }}</span>
-      </div>
+    <!-- 统计横条：原来四张 100px 高的卡压成一行，把高度让给下面的列表 -->
+    <div class="proj-strip">
+      <span class="k">项目</span>
+      <b class="v cy">{{ projects.length }}</b>
+      <span class="sep" aria-hidden="true" />
+      <span class="k">待处理</span>
+      <b class="v am">{{ dirtyTotal }}</b>
+      <span class="sep" aria-hidden="true" />
+      <span class="k">已装依赖</span>
+      <b class="v vi"
+        >{{ withDeps }}<small> / {{ projects.length }}</small></b
+      >
+      <span class="sep" aria-hidden="true" />
+      <span class="k">{{ scanning ? '正在读取' : '上次刷新' }}</span>
+      <b class="v plain">{{ scanning ? visitedDirs : scannedLabel }}</b>
+      <span class="right">{{ scanning ? '个目录' : '刷新时间' }}</span>
     </div>
 
     <p v-if="!scanning && projects.length === 0" class="empty">
@@ -359,81 +418,93 @@ onUnmounted(() => {
       目录层数较多，只找到第 3 层为止。把更靠里的目录单独加一次可以看全。
     </p>
 
-    <!-- 项目卡片网格 -->
-    <div class="proj-grid">
-      <div v-for="item in projects" :key="item.path" class="proj-wrap">
-        <!-- 移除按钮放在卡片外面：.proj 本身是 button，按钮不能嵌按钮 -->
-        <button
-          class="proj-remove"
-          type="button"
-          :disabled="scanning"
-          :title="`从清单移除 ${item.name}（只移除条目，不删磁盘文件）`"
-          @click.stop="removeProject(item.path)"
-        >
-          移除
-        </button>
-        <button
-          class="proj"
-          type="button"
-          :class="{ 'proj-on': expanded === item.path, 'proj-busy': isRunning(item.path) }"
-          @click="toggleExpand(item.path)"
-        >
-          <span
-            class="proj-stripe"
-            :class="item.problem ? 'err' : (item.dirtyCount ?? 0) > 0 ? 'dirty' : 'ok'"
-            aria-hidden="true"
-          />
-          <span class="proj-top">
-            <b class="proj-name">{{ item.name }}</b>
-            <span class="badge muted">{{ item.packageManager }}</span>
-            <span v-if="item.branch" class="badge muted">{{ item.branch }}</span>
-            <span v-if="(item.dirtyCount ?? 0) > 0" class="badge warn">
-              {{ item.dirtyCount }} 处改动
+    <!-- 双栏工作台：左列挑项目，右列看详情、跑脚本、读输出 -->
+    <div v-if="projects.length > 0" class="proj-body">
+      <aside class="proj-list">
+        <input v-model="keyword" type="search" placeholder="过滤项目" />
+        <div class="proj-list-scroll">
+          <div v-for="item in visibleProjects" :key="item.path" class="proj-item-wrap">
+            <button
+              class="proj-item"
+              type="button"
+              :class="{ 'proj-item-on': current?.path === item.path }"
+              :title="item.path"
+              @click="select(item.path)"
+            >
+              <span class="check-dot" :class="`check-${stateOf(item).dot}`" aria-hidden="true" />
+              <span class="proj-item-text">
+                <b>{{ item.name }}</b>
+                <span class="proj-item-meta">
+                  {{ item.branch ?? '非 git' }} · {{ item.packageManager }}
+                </span>
+              </span>
+              <span v-if="isRunning(item.path)" class="spinner" aria-hidden="true" />
+              <span v-else-if="(item.dirtyCount ?? 0) > 0" class="proj-item-count">
+                {{ item.dirtyCount }}
+              </span>
+            </button>
+            <button
+              class="proj-item-remove"
+              type="button"
+              :disabled="scanning"
+              :title="`从清单移除 ${item.name}（只移除条目，不删磁盘文件）`"
+              @click.stop="removeProject(item.path)"
+            >
+              移除
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      <section v-if="current" class="proj-detail">
+        <div class="proj-dhead">
+          <div class="proj-dtitle">
+            <b>{{ current.name }}</b>
+            <span class="badge muted">{{ current.packageManager }}</span>
+            <span v-if="current.branch" class="badge muted">{{ current.branch }}</span>
+            <span class="badge" :class="current.hasDependencies ? 'muted' : 'danger'">
+              {{ current.hasDependencies ? '已装依赖' : '未装依赖' }}
             </span>
-            <span v-if="item.problem" class="badge danger">读不动</span>
-            <span v-if="isRunning(item.path)" class="badge row-progress">
-              <span class="spinner" aria-hidden="true" />
-              {{ runOf(item.path)?.script }}
+            <span v-if="(current.dirtyCount ?? 0) > 0" class="badge warn">
+              {{ current.dirtyCount }} 处改动
             </span>
-          </span>
-          <span class="proj-path" :title="item.path">{{ shortPath(item.path) }}</span>
-          <span class="proj-foot">
-            <span>{{
-              item.nodeRange
-                ? `Node ${item.nodeRange}`
-                : item.nodePin
-                  ? `Node ${item.nodePin}`
+            <span v-if="current.problem" class="badge danger">读不动</span>
+            <span class="proj-dnode">{{
+              current.nodeRange
+                ? `Node ${current.nodeRange}`
+                : current.nodePin
+                  ? `Node ${current.nodePin}`
                   : '未声明 Node'
             }}</span>
-            <span class="proj-size">{{ item.hasDependencies ? '已装依赖' : '未装依赖' }}</span>
-          </span>
-        </button>
-        <!-- 展开：脚本按钮 + 就绪检查 + 该项目的输出区 -->
-        <template v-if="expanded === item.path">
-          <p v-if="item.problem" class="hint danger-text">{{ item.problem }}</p>
+          </div>
+          <span class="proj-dpath">{{ current.path }}</span>
+
+          <p v-if="current.problem" class="hint danger-text">{{ current.problem }}</p>
 
           <!-- 就绪检查：回答「现在能不能直接干活」，只读 -->
-          <div class="toolbar">
+          <div class="proj-check">
             <button
               class="ghost"
               type="button"
               :disabled="checking !== null"
-              @click="checkProject(item)"
+              @click="checkProject(current)"
             >
-              {{ checking === item.path ? '检查中' : '就绪检查' }}
+              {{ checking === current.path ? '检查中' : '就绪检查' }}
             </button>
-            <span v-if="checkSummary(item.path)?.fail" class="badge danger">
-              {{ checkSummary(item.path)?.fail }} 项阻塞
+            <span v-if="checkSummary(current.path)?.fail" class="badge danger">
+              {{ checkSummary(current.path)?.fail }} 项阻塞
             </span>
-            <span v-else-if="checkSummary(item.path)?.warn" class="badge warn">
-              {{ checkSummary(item.path)?.warn }} 项注意
+            <span v-else-if="checkSummary(current.path)?.warn" class="badge warn">
+              {{ checkSummary(current.path)?.warn }} 项注意
             </span>
-            <span v-else-if="checkSummary(item.path)" class="badge muted"> 全部通过 </span>
+            <span v-else-if="checkSummary(current.path)" class="badge muted">全部通过</span>
+            <span v-else class="proj-check-hint">还没查过，点一下看看缺什么</span>
           </div>
 
-          <template v-if="checks.get(item.path)">
+          <!-- 检查明细只留前三条，多出来的给个总数，不把右栏顶长 -->
+          <template v-if="checks.get(current.path)">
             <div
-              v-for="row in checks.get(item.path)?.items ?? []"
+              v-for="row in (checks.get(current.path)?.items ?? []).slice(0, 3)"
               :key="row.id"
               class="row"
               :class="`check-${row.level}`"
@@ -445,46 +516,71 @@ onUnmounted(() => {
                 <span v-if="row.fix" class="meta">建议：{{ row.fix }}</span>
               </span>
             </div>
-          </template>
-
-          <p v-if="item.scripts.length === 0" class="hint">package.json 里没有脚本</p>
-          <div v-else class="toolbar">
-            <button
-              v-for="script in item.scripts"
-              :key="script"
-              class="ghost"
-              type="button"
-              :disabled="isRunning(item.path)"
-              @click="runScript(item, script)"
-            >
-              {{ script }}
-            </button>
-          </div>
-
-          <template v-if="runOf(item.path)">
-            <p class="hint">
-              {{ runOf(item.path)?.script }}：
-              <template v-if="isRunning(item.path)">运行中</template>
-              <template v-else-if="runOf(item.path)?.stopped">已停止</template>
-              <template v-else-if="runOf(item.path)?.code === 0">完成</template>
-              <template v-else-if="runOf(item.path)?.done">
-                退出码 {{ runOf(item.path)?.code }}
-              </template>
-              <button
-                v-if="isRunning(item.path)"
-                class="texty danger"
-                type="button"
-                @click="stopScript(item)"
-              >
-                停止
-              </button>
+            <p v-if="(checks.get(current.path)?.items.length ?? 0) > 3" class="hint">
+              还有 {{ (checks.get(current.path)?.items.length ?? 0) - 3 }} 项未展开
             </p>
-            <pre class="log">{{
-              (runOf(item.path)?.lines ?? []).join('\n') || '（还没有输出）'
-            }}</pre>
           </template>
-        </template>
-      </div>
+        </div>
+
+        <!-- 脚本按用途分组，常跑的第一个给主色 -->
+        <div class="proj-scripts">
+          <p v-if="current.scripts.length === 0" class="hint">package.json 里没有脚本</p>
+          <template v-else>
+            <div
+              v-for="group in scriptGroups(current)"
+              :key="group.label"
+              class="proj-script-group"
+            >
+              <span class="proj-script-label">{{ group.label }}</span>
+              <i class="proj-script-line" aria-hidden="true" />
+              <button
+                v-for="(script, index) in group.scripts"
+                :key="script"
+                class="chip"
+                :class="{ primary: group.label === '常跑' && index === 0 }"
+                type="button"
+                :disabled="isRunning(current.path)"
+                @click="runScript(current, script)"
+              >
+                {{ script }}
+              </button>
+            </div>
+          </template>
+        </div>
+
+        <!-- 输出区占满剩余高度，自己滚，不再把整页撑长 -->
+        <div class="proj-logwrap">
+          <div class="proj-logbar">
+            <template v-if="runOf(current.path)">
+              <b>{{ runOf(current.path)?.script }}</b>
+              <span class="proj-logstate">
+                <template v-if="isRunning(current.path)">运行中</template>
+                <template v-else-if="runOf(current.path)?.stopped">已停止</template>
+                <template v-else-if="runOf(current.path)?.code === 0">完成</template>
+                <template v-else>退出码 {{ runOf(current.path)?.code }}</template>
+              </span>
+              <span class="proj-logact">
+                <button
+                  v-if="isRunning(current.path)"
+                  class="ghost"
+                  type="button"
+                  @click="stopScript(current)"
+                >
+                  停止
+                </button>
+              </span>
+            </template>
+            <template v-else>
+              <b class="proj-logidle">输出</b>
+              <span class="proj-logstate">点上面的脚本开始跑</span>
+            </template>
+          </div>
+          <pre class="log proj-log">{{
+            (runOf(current.path)?.lines ?? []).join('\n') ||
+            (runOf(current.path) ? '（还没有输出）' : '（这个项目还没跑过脚本）')
+          }}</pre>
+        </div>
+      </section>
     </div>
   </section>
 </template>
