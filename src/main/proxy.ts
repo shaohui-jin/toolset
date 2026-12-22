@@ -12,17 +12,16 @@ import type {
   ProxyPlan,
   ProxyProfile,
   ProxyState,
-  SystemProxyRaw
+  ProxyTarget
 } from '../shared/contract'
 import { readGitProxy, readIniKey, writeGitKey, writeIniKey } from './ini'
 import {
   assertProxyUrl,
   hasChanges,
   parseSystemProxy,
-  planEdit,
-  planProxy,
-  systemProxyValue,
-  type EditInput
+  planTargetEdit,
+  planTargets,
+  systemProxyValue
 } from './proxy-plan'
 import {
   readRegistry,
@@ -30,6 +29,7 @@ import {
   validateRegistryUrl,
   writeRegistry
 } from './registry'
+import * as hostsApi from './hosts'
 
 const execFileAsync = promisify(execFile)
 
@@ -153,8 +153,12 @@ if ($server) {
 } else {
   Remove-ItemProperty -Path $key -Name ProxyServer -ErrorAction SilentlyContinue
 }
+# 空值也要删掉，不能「什么都不做」：清空代理后留着旧的排除列表，
+# 下次再配代理时会把那串没人记得的地址重新带出来。
 if ($override) {
   Set-ItemProperty -Path $key -Name ProxyOverride -Value $override -Type String
+} else {
+  Remove-ItemProperty -Path $key -Name ProxyOverride -ErrorAction SilentlyContinue
 }
 
 # 通知系统配置变了。不调这个，浏览器要重启才认新代理。
@@ -173,12 +177,12 @@ try {
 'ok'
 `.trim()
 
-/** 按原始状态写注册表。还原用，保留「关着但留了地址」这种状态。 */
-async function writeSystemRaw(raw: SystemProxyRaw): Promise<void> {
-  await writeSystemValue(raw.enable ? 1 : 0, raw.server, raw.override)
-}
-
-/** 按代理地址写。应用方案用，会顺带打开 ProxyEnable。 */
+/**
+ * 按代理地址写。应用方案用，会顺带打开 ProxyEnable。
+ *
+ * 原来还有一个 writeSystemRaw() 用来「按原始状态还原」，现在不需要了：
+ * 还原的语义是「回到默认（空）」，直接 writeSystemValue(0, '', '') 就行。
+ */
 async function writeSystem(server: string, noProxy: string): Promise<void> {
   const enable = server ? 1 : 0
   const override = server && noProxy ? noProxy.replace(/,/g, ';') : ''
@@ -215,10 +219,12 @@ async function writeSystemValue(enable: number, server: string, override: string
 }
 
 async function readActual(): Promise<ProxyActual> {
-  const [system, npmrc, gitconfig] = await Promise.all([
+  const [system, npmrc, gitconfig, hostsState] = await Promise.all([
     readSystem(),
     Promise.resolve(readText(USER_NPMRC)),
-    Promise.resolve(readText(USER_GITCONFIG))
+    Promise.resolve(readText(USER_GITCONFIG)),
+    // hosts 要读系统文件，失败时 snapshot 自己会给 readable: false。
+    hostsApi.snapshot().catch(() => null)
   ])
 
   return {
@@ -226,7 +232,9 @@ async function readActual(): Promise<ProxyActual> {
     git: readGitProxy(gitconfig, 'http', 'proxy') ?? '',
     npm: readIniKey(npmrc, 'proxy') ?? '',
     // 第四项：npm 源。和上面三项同一个文件，只是键名不同。
-    registry: readRegistry(npmrc) ?? ''
+    registry: readRegistry(npmrc) ?? '',
+    // 第五项：hosts 托管块。多行内容用 \n 连起来，界面按行拆。
+    hosts: hostsState?.managed.join('\n') ?? ''
   }
 }
 
@@ -358,13 +366,15 @@ function envEntries(): { key: string; value: string }[] {
 }
 
 export async function state(): Promise<ProxyState> {
-  const [actual, profiles, applied, backup, registry] = await Promise.all([
+  const [actual, profiles, applied, backup, registry, hostsState] = await Promise.all([
     readActual(),
     readProfiles(),
     readApplied(),
     readBackup(),
     // 源列表与测速结果从 registry 那边取：它们本就是同一份配置的两个侧面。
-    registryState()
+    registryState(),
+    // hosts 托管块的元信息：页面要用 file / readable / others 画那一行。
+    hostsApi.snapshot()
   ])
   return {
     actual,
@@ -373,7 +383,8 @@ export async function state(): Promise<ProxyState> {
     hasBackup: backup !== null,
     env: envEntries(),
     sources: registry.sources,
-    speeds: registry.speeds
+    speeds: registry.speeds,
+    hosts: hostsState
   }
 }
 
@@ -382,78 +393,89 @@ export async function plan(profileId: string): Promise<ProxyPlan> {
   const profile = profiles.find((item) => item.id === profileId)
   if (!profile) throw new Error('找不到这个代理方案')
   const actual = await readActual()
-  return planProxy({ profile, actual })
+  return planTargets({
+    http: profile.http,
+    https: profile.https,
+    noProxy: profile.noProxy,
+    registry: profile.registry,
+    targets: profile.targets,
+    actual
+  })
 }
 
 /**
- * 预览：按值算差异，不写盘。
+ * 预览：按单项算差异，不写盘。
  *
- * 界面现在直接改配置，不再有「方案」这一层 ——
- * 所以入参是四项的值本身，而不是方案 id。
+ * 界面现在直接改配置，而且一次只改一行 ——
+ * 所以入参是「哪一项 + 要写成什么」，而不是一份含四项的配置。
  */
 export async function previewEdit(input: ProxyEditInput): Promise<ProxyPlan> {
   const actual = await readActual()
-  return planEdit({ ...normalizeEdit(input), actual })
+  return planTargetEdit({
+    target: normalizeTarget(input.target),
+    value: String(input.value ?? ''),
+    noProxy: input.noProxy,
+    actual
+  })
 }
 
 /**
- * 应用一份配置。写入前自动备份，写哪些由 targets 决定。
+ * 应用一项配置。写入前自动备份。
  *
- * 和 apply(profileId) 的区别只有入口：那个从已保存的方案里取值，
- * 这个直接拿界面传上来的值。落盘逻辑完全共用，避免两份实现跑偏。
+ * 只写 target 指的那一处：改系统代理不会碰 git 和 npm 的地址。
+ * 这是这一版的核心 —— 四项各自独立，用户想只改一处就只改一处。
  */
 export async function applyEdit(input: ProxyEditInput): Promise<ProxyApplyResult> {
-  const edit = normalizeEdit(input)
+  const target = normalizeTarget(input.target)
   const actual = await readActual()
-  const prepared = planEdit({ ...edit, actual })
+  const prepared = planTargetEdit({
+    target,
+    value: String(input.value ?? ''),
+    noProxy: input.noProxy,
+    actual
+  })
   if (prepared.blockers.length > 0) throw new Error(prepared.blockers.join('；'))
   if (!hasChanges(prepared)) {
     return { applied: [], actual }
   }
 
   await ensureUnifiedBackup()
-  const results = await writeChanges(prepared, edit)
+  const results = await writeChanges(prepared, String(input.noProxy ?? '').trim())
 
-  // 只有全都成功才记「已应用」——这里没有方案了，改成不记。
   // 半成功时界面仍显示实际值，用户能看出还有问题。
   return { applied: results, actual: await readActual() }
 }
 
-/** 把入参规整成可信的值：去空白、去末尾斜杠、校验地址。 */
-function normalizeEdit(input: ProxyEditInput): EditInput {
-  return {
-    http: assertProxyUrl(String(input.http ?? ''), 'HTTP 代理'),
-    https: assertProxyUrl(String(input.https ?? ''), 'HTTPS 代理'),
-    noProxy: String(input.noProxy ?? '').trim(),
-    registry: validateRegistryUrl(String(input.registry ?? '')),
-    targets: {
-      system: Boolean(input.targets?.system),
-      git: Boolean(input.targets?.git),
-      npm: Boolean(input.targets?.npm)
-    }
+/** 界面传上来的 target 不可信，按白名单收窄。 */
+function normalizeTarget(value: unknown): ProxyTarget {
+  if (
+    value === 'system' ||
+    value === 'git' ||
+    value === 'npm' ||
+    value === 'registry' ||
+    value === 'hosts'
+  ) {
+    return value
   }
+  throw new Error(`未知的代理项：${String(value)}`)
 }
 
 /**
  * 按改动清单落盘。
  *
- * 从 apply(profileId) 里抽出来的：两个入口共用这一段，
- * 避免「方案应用」和「直接应用」出现两套写入逻辑。
+ * 方案应用与新界面共用这一段，避免出现两套写入逻辑。
+ *
+ * npmrc 的两项（npm 代理、npm 源）必须在一次「读-改-写」里完成：
+ * writeIniKey / writeRegistry 都是「读全文 → 改一行 → 写回」，
+ * 各自读一次再写，后写的会把先写的覆盖掉 —— 表现是「配了代理，
+ * 源被重置了」，或者反过来。所以先把 npmrc 的两项攒起来，最后写一次。
  */
 async function writeChanges(
   prepared: ProxyPlan,
-  edit: EditInput
+  noProxy: string
 ): Promise<ProxyApplyResult['applied']> {
   const results: ProxyApplyResult['applied'] = []
-  const noProxy = edit.noProxy
 
-  /*
-   * npmrc 的两项（npm 代理、npm 源）必须在一次「读-改-写」里完成。
-   *
-   * writeIniKey / writeRegistry 都是「读全文 → 改一行 → 写回」。
-   * 各自读一次再写，后写的会把先写的覆盖掉 —— 表现是「配了代理，
-   * 源被重置了」，或者反过来。这里先在内存里把两处都改好，最后写一次。
-   */
   const npmrcChanges = prepared.changes.filter(
     (change) => change.target === 'npm' || change.target === 'registry'
   )
@@ -462,17 +484,29 @@ async function writeChanges(
     if (change.target === 'npm' || change.target === 'registry') continue
     try {
       if (change.target === 'system') {
-        await writeSystem(systemProxyValue(edit.http, edit.https), noProxy)
+        // 界面上只有一个地址：http 与 https 同值，注册表里就是单个 host:port。
+        await writeSystem(systemProxyValue(change.to, change.to), noProxy)
+      } else if (change.target === 'hosts') {
+        /*
+         * hosts 走提权写入，会弹 UAC。
+         *
+         * change.to 是多行文本（行之间 \n），writeManaged 内部再校验一次
+         * 并负责「只替换托管块、块外逐字保留」。
+         */
+        await hostsApi.writeManaged(change.to ? change.to.split('\n') : [])
       } else {
+        /*
+         * git 的 http 与 https 两段都要写，包括值为空的时候。
+         *
+         * 只写 http 段、https 段留着旧值，表现是「清空了代理，
+         * git 拉私有库还在走旧代理」—— 原来用 `if (change.to)` 挡住，
+         * 正是这个 bug。writeGitKey 传空串会删掉那一行，所以直接两段都写。
+         */
         const text = readText(USER_GITCONFIG)
-        const next = writeGitKey(text, 'http', 'proxy', change.to)
+        const httpNext = writeGitKey(text, 'http', 'proxy', change.to)
+        const next = writeGitKey(httpNext, 'https', 'proxy', change.to)
         mkdirSync(dirname(USER_GITCONFIG), { recursive: true })
         writeFileSync(USER_GITCONFIG, next, 'utf8')
-        // https 的仓库走 http.https://... 这种子段，也一起写。
-        if (change.to) {
-          const again = readText(USER_GITCONFIG)
-          writeFileSync(USER_GITCONFIG, writeGitKey(again, 'https', 'proxy', change.to), 'utf8')
-        }
       }
       results.push({ target: change.target, ok: true, error: null })
     } catch (error) {
@@ -484,7 +518,6 @@ async function writeChanges(
     }
   }
 
-  // npmrc：两项一次写完
   if (npmrcChanges.length > 0) {
     try {
       let text = readText(USER_NPMRC)
@@ -492,6 +525,7 @@ async function writeChanges(
         if (change.target === 'npm') {
           text = writeIniKey(text, 'proxy', change.to)
           text = writeIniKey(text, 'https-proxy', change.to)
+          // noproxy 只增不减：清空代理时保留用户原来的排除列表，那是他自己的配置。
           if (noProxy) text = writeIniKey(text, 'noproxy', noProxy)
         } else {
           text = writeRegistry(text, change.to)
@@ -565,7 +599,14 @@ export async function apply(profileId: string): Promise<ProxyApplyResult> {
   if (!profile) throw new Error('找不到这个代理方案')
 
   const actual = await readActual()
-  const prepared = planProxy({ profile, actual })
+  const prepared = planTargets({
+    http: profile.http,
+    https: profile.https,
+    noProxy: profile.noProxy,
+    registry: profile.registry,
+    targets: profile.targets,
+    actual
+  })
   if (prepared.blockers.length > 0) throw new Error(prepared.blockers.join('；'))
   if (!hasChanges(prepared)) {
     return { applied: [], actual }
@@ -574,13 +615,7 @@ export async function apply(profileId: string): Promise<ProxyApplyResult> {
   // 首次写入前备份四处当前值。之后不再覆盖。
   await ensureUnifiedBackup()
 
-  const results = await writeChanges(prepared, {
-    http: profile.http,
-    https: profile.https,
-    noProxy: profile.noProxy.trim(),
-    registry: profile.registry,
-    targets: profile.targets
-  })
+  const results = await writeChanges(prepared, profile.noProxy.trim())
 
   // 只有全都成功才记「已应用」。半成功时界面继续显示未应用，
   // 用户能看出还有问题，而不是以为已经切好了。
@@ -589,16 +624,25 @@ export async function apply(profileId: string): Promise<ProxyApplyResult> {
   return { applied: results, actual: await readActual() }
 }
 
-/** 还原到备份里的值。 */
+/**
+ * 还原代理：回到默认状态，也就是「什么都不配」。
+ *
+ * 不是「回到备份里那份历史快照」。
+ *
+ * 这条改过：原来读 proxy-backup.json 把值写回去，于是「还原」等于
+ * 「回到我第一次动手之前的样子」—— 如果第一次动手前机器上已经配了
+ * 127.0.0.1:9753，那还原后还是 9753，用户看到的是「点了还原没清掉」。
+ * 对用户来说「默认」就是没配过：系统代理关掉、git 两段删掉、
+ * npm 的 proxy/https-proxy 删掉。这才是还原该有的样子。
+ *
+ * npm 源（registry）不动：它不是代理，是包源，清掉会让人装不了包。
+ */
 export async function restore(): Promise<ProxyApplyResult> {
-  const backup = await readBackup()
-  if (!backup) throw new Error('还没有备份，先应用一次方案才会生成备份')
-
   const results: ProxyApplyResult['applied'] = []
 
   try {
-    // 按原始状态还原：原来就是「关着但留了地址」的，还原后还是那样。
-    await writeSystemRaw(backup.system)
+    // 关掉并删掉地址。override 一并清掉，否则会留下一个没人用的排除列表。
+    await writeSystemValue(0, '', '')
     results.push({ target: 'system', ok: true, error: null })
   } catch (error) {
     results.push({
@@ -609,10 +653,10 @@ export async function restore(): Promise<ProxyApplyResult> {
   }
 
   try {
+    // 两段都传空串：writeGitKey 会删掉那一行，段落空了连段头一起删。
     const text = readText(USER_GITCONFIG)
-    const value = backup.git ? backup.git : ''
-    let next = writeGitKey(text, 'http', 'proxy', value)
-    next = writeGitKey(next, 'https', 'proxy', value)
+    const httpNext = writeGitKey(text, 'http', 'proxy', '')
+    const next = writeGitKey(httpNext, 'https', 'proxy', '')
     writeFileSync(USER_GITCONFIG, next, 'utf8')
     results.push({ target: 'git', ok: true, error: null })
   } catch (error) {
@@ -625,21 +669,20 @@ export async function restore(): Promise<ProxyApplyResult> {
 
   try {
     /*
-     * npmrc 的两项（代理、源）一次写完，理由同 apply：
-     * 分两次「读-改-写」会互相覆盖。
+     * npm 只清代理两行，registry 原样留着。
+     *
+     * 分两次「读-改-写」会互相覆盖，所以一次改完再写。
+     * writeIniKey 传空串就是删掉那一行。
      */
     let text = readText(USER_NPMRC)
-    text = writeIniKey(text, 'proxy', backup.npm)
-    text = writeIniKey(text, 'https-proxy', backup.npm)
-    text = writeRegistry(text, backup.registry)
+    text = writeIniKey(text, 'proxy', '')
+    text = writeIniKey(text, 'https-proxy', '')
     mkdirSync(dirname(USER_NPMRC), { recursive: true })
     writeFileSync(USER_NPMRC, text, 'utf8')
     results.push({ target: 'npm', ok: true, error: null })
-    results.push({ target: 'registry', ok: true, error: null })
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     results.push({ target: 'npm', ok: false, error: message })
-    results.push({ target: 'registry', ok: false, error: message })
   }
 
   if (results.every((item) => item.ok)) await writeApplied(null)

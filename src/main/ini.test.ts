@@ -111,3 +111,22 @@ test('多个段落时只改第一个匹配的段', () => {
   const next = writeGitKey(input, 'http', 'proxy', 'c')
   assert.equal(next, '[http]\n\tproxy = c\n[http]\n\tproxy = b\n')
 })
+
+test('清空 git 代理时 http 与 https 两段都要清掉', () => {
+  // proxy.ts 写入时连调两次 writeGitKey（先 http 段再 https 段）。
+  // 原来只在值非空时才写 https 段，于是「清空了代理，拉私有库还在走旧代理」。
+  const input = [
+    '[user]',
+    '\tname = ada',
+    '[http]',
+    '\tproxy = http://old:1',
+    '[https]',
+    '\tproxy = http://old:2',
+    ''
+  ].join('\n')
+
+  const cleared = writeGitKey(writeGitKey(input, 'http', 'proxy', ''), 'https', 'proxy', '')
+  assert.equal(cleared, '[user]\n\tname = ada\n')
+  assert.equal(readGitProxy(cleared, 'http', 'proxy'), null)
+  assert.equal(readGitProxy(cleared, 'https', 'proxy'), null)
+})

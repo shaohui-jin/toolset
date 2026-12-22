@@ -4,6 +4,16 @@ import { join } from 'node:path'
 import type { RegistrySource, RegistrySpeed, RegistryState } from '../shared/contract'
 import { ensureUnifiedBackup, hasUnifiedBackup, readUnifiedBackup } from './proxy'
 
+/*
+ * registry 那一行的读写是纯函数，放在 registry-ini.ts 里。
+ * 这里 import 进来再用（本文件自己也要用），同时原样转出去 ——
+ * 调用方（proxy.ts）不用关心它落在哪个文件，单测也只拉 registry-ini.ts，
+ * 不把 proxy.ts 的 IO 链一起拖进来。
+ */
+import { readRegistry, writeRegistry } from './registry-ini'
+
+export { readRegistry, writeRegistry }
+
 /**
  * npm 源测速与切换。
  *
@@ -49,41 +59,10 @@ function readNpmrc(): string {
   }
 }
 
-/** 从 npmrc 文本里取 registry。没有配置时返回 null，不猜默认源。 */
-export function readRegistry(text: string): string | null {
-  for (const line of text.split(/\r?\n/)) {
-    const match = line.match(/^\s*registry\s*=\s*(.+?)\s*$/)
-    if (match) return match[1] ?? null
-  }
-  return null
-}
-
 /**
- * 把 npmrc 里的 registry 换成目标值，其他行原样保留。
- * 没有 registry 行时追加到末尾；有多个时只改第一处。
+ * registry 那一行的读写实现在 registry-ini.ts（纯函数、可单测）。
+ * 文件顶部的 import 已经把它引进来，这里不再重复导出。
  */
-export function writeRegistry(text: string, url: string): string {
-  const eol = text.includes('\r\n') ? '\r\n' : '\n'
-  const lines = text.split(/\r?\n/)
-  let replaced = false
-  const next = lines.map((line) => {
-    if (replaced) return line
-    if (/^\s*registry\s*=/.test(line)) {
-      replaced = true
-      return `registry=${url}`
-    }
-    return line
-  })
-  if (!replaced) next.push(`registry=${url}`)
-
-  /*
-   * 末尾的空串要清掉再统一补一个换行。
-   * 原文本以换行结尾时 split 会多出一个 ''，不去掉的话
-   * 每次切换都会多长一个空行（幂等测试就是卡在这里）。
-   */
-  while (next.length > 0 && next[next.length - 1] === '') next.pop()
-  return `${next.join(eol)}${eol}`
-}
 
 export function assertRegistryUrl(url: unknown): string {
   if (typeof url !== 'string' || !url.trim()) throw new Error('源地址不能为空')

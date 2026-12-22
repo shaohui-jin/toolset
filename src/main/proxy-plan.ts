@@ -3,14 +3,19 @@ import type {
   ProxyChange,
   ProxyPlan,
   ProxyProfile,
+  ProxyTarget,
   ProxyTargets
 } from '../shared/contract'
 
 /**
- * 代理方案 → 具体改动。纯函数，可单测。
+ * 代理改动 → 具体改动。纯函数，可单测。
  *
  * 和 disk.ts 的 planMigrate() 是同一个形状：先把「将要发生什么」算清楚给界面看，
  * 用户确认了再执行。不允许「点了应用才知道改了哪」。
+ *
+ * 四处各管各的，一次只算一项。这是刻意的：系统代理、git 代理、npm 代理、
+ * npm 源是四个独立的位置，改一处不该连带改另外三处 —— 用户可能就想让
+ * git 走 A、系统走 B，那是合法配置，不是「配错了」。
  *
  * 三处的取值格式并不一样，这是唯一需要动脑的地方：
  *   - 系统代理（注册表 ProxyServer）不带协议头，多个协议用分号分开：
@@ -21,6 +26,14 @@ import type {
  */
 
 const ALLOWED = /^https?:\/\/[^\s"'`;]+$/i
+
+/**
+ * 合法 hosts 条目：IP 后面跟一个或多个域名。
+ *
+ * 和 hosts-format.ts 里的 ENTRY 是同一套规则，两处各留一份是刻意的：
+ * 那边在落盘前校验，这边在预览时校验，都要能独立跑起来（这里不依赖 IO 层）。
+ */
+const HOSTS_ENTRY = /^(\d{1,3}\.){3}\d{1,3}(\s+[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?)+$/
 
 /** 校验用户填的代理地址。空串合法，表示直连。 */
 export function assertProxyUrl(value: string, label: string): string {
@@ -75,45 +88,187 @@ export function parseSystemProxy(raw: string): string {
   return chosen ? `http://${chosen}` : ''
 }
 
+/** 每一项写到哪，界面上「位置」那一列直接用这个。 */
+export const WHERE_OF: Record<ProxyTarget, string> = {
+  system: 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings',
+  git: '~/.gitconfig',
+  npm: '~/.npmrc',
+  registry: '~/.npmrc',
+  hosts: 'C:\\Windows\\System32\\drivers\\etc\\hosts'
+}
+
+/** 给人看的名字，报错与提示里统一用它。 */
+export const LABEL_OF: Record<ProxyTarget, string> = {
+  system: '系统代理',
+  git: 'git 代理',
+  npm: 'npm 代理',
+  registry: 'npm 源',
+  hosts: 'hosts'
+}
+
+/**
+ * 按 target 校验并规整值。空串一律合法，表示清空。
+ *
+ * registry 的校验在这里独立一份，而不是调 registry.ts 的 validateRegistryUrl：
+ * 这个文件是纯函数模块，不反向依赖 IO 层。
+ */
+function normalizeValue(target: ProxyTarget, value: string): string {
+  if (target === 'registry') {
+    const text = value.trim()
+    if (!text) return ''
+    let parsed: URL
+    try {
+      parsed = new URL(text)
+    } catch {
+      throw new Error('npm 源不是合法的 URL')
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error('npm 源只支持 http 或 https')
+    }
+    return text.replace(/\/+$/, '')
+  }
+
+  if (target === 'hosts') return normalizeHosts(value)
+
+  return assertProxyUrl(value, LABEL_OF[target])
+}
+
+/**
+ * hosts 托管块：按行拆、逐行校验、去重，再用 \n 拼回。
+ *
+ * 校验规则和 hosts-format.ts 的 validateEntries 保持一致（那边是落盘前的
+ * 最后一道校验，这里是预览时的第一道）。刻意不 import 那个模块：
+ * 它是 IO 层的邻居，而这个文件要能在 node --test 里裸跑。
+ *
+ * 空串合法：表示把托管块清空（标记行还在，块外内容不动）。
+ */
+function normalizeHosts(value: string): string {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const raw of value.split(/\r?\n/)) {
+    const line = raw.trim()
+    if (!line) continue
+    if (!HOSTS_ENTRY.test(line)) {
+      throw new Error(`这一行不合法：${line}。格式应为「IP 域名」，例如 127.0.0.1 api.test.com`)
+    }
+    const normalized = line.replace(/\s+/g, ' ')
+    if (seen.has(normalized)) continue
+    seen.add(normalized)
+    out.push(normalized)
+  }
+  return out.join('\n')
+}
+
+/** 清空某项时要说清的后果。按 target 给一句，不写「某项」这种含糊话。 */
+const CLEAR_WARNING: Record<ProxyTarget, string> = {
+  system: '系统代理会被关掉，之后走直连',
+  git: 'git 代理会被清空，之后走直连',
+  npm: 'npm 代理会被清空，之后走直连',
+  registry: 'npm 源会删掉，之后走 npm 默认源',
+  hosts: 'hosts 托管块会被清空，块外你自己的内容不受影响'
+}
+
+/**
+ * 按单项算改动。
+ *
+ * `value` 为空串是合法输入，表示清空那一处 —— 不再有「空 = 这一项不参与」
+ * 这种二义性。用户双击某行、把内容删干净、回车，就该是「清空」，
+ * 而不是「什么都没发生」。
+ */
+export function planTargetEdit(input: {
+  target: ProxyTarget
+  value: string
+  noProxy?: string
+  actual: ProxyActual
+}): ProxyPlan {
+  const changes: ProxyChange[] = []
+  const blockers: string[] = []
+  const warnings: string[] = []
+
+  let to = ''
+  try {
+    to = normalizeValue(input.target, input.value)
+  } catch (error) {
+    blockers.push(error instanceof Error ? error.message : String(error))
+  }
+
+  const noProxy = String(input.noProxy ?? '').trim()
+  if (noProxy && /[;"'`]/.test(noProxy)) {
+    blockers.push('不走代理的地址里不要出现引号或分号')
+  }
+
+  if (blockers.length > 0) return { changes, blockers, warnings }
+
+  changes.push({
+    target: input.target,
+    from: input.actual[input.target],
+    to,
+    where: WHERE_OF[input.target]
+  })
+
+  // 清空是正常操作，只提醒后果，不拦。
+  if (!to) warnings.push(CLEAR_WARNING[input.target])
+  if (input.target === 'npm' && noProxy) {
+    warnings.push('npm 的 noproxy 只影响部分版本，本地地址建议同时用 NO_PROXY 环境变量')
+  }
+  /*
+   * hosts 写盘要提权。这条提醒只在真的要写时给，让人对即将弹出的
+   * 管理员确认框有预期 —— 不然会以为是应用出问题了。
+   */
+  if (input.target === 'hosts' && to !== input.actual.hosts) {
+    warnings.push('hosts 在系统目录下，写入会弹出管理员权限确认框')
+  }
+
+  return { changes, blockers, warnings }
+}
+
 export interface PlanInput {
   profile: ProxyProfile
   actual: ProxyActual
 }
 
 /**
- * 直接编辑的入参。
+ * 旧「方案」→ 改动清单。
  *
- * 和 ProxyProfile 的区别只有「没有 id 和 name」——
- * 代理只有一份配置，不需要先给它起名字。
+ * 界面已经不用方案了，这里保留是为了兼容用户机器上存着的旧配置：
+ * 按 targets 逐项算，再合并成一份计划。合并逻辑和新界面共用
+ * planTargetEdit，避免两条路各写一套。
  */
-export interface EditInput {
+export function planProxy({ profile, actual }: PlanInput): ProxyPlan {
+  return planTargets({
+    http: profile.http,
+    https: profile.https,
+    noProxy: profile.noProxy,
+    registry: profile.registry,
+    targets: profile.targets,
+    actual
+  })
+}
+
+/**
+ * 按一份「含四项的值 + 勾选」算改动。旧方案入口用。
+ *
+ * 和 planTargetEdit 的区别只有「一次算几项」：这里按 targets 把勾上的
+ * 几项各算一条，再拼起来。
+ */
+export function planTargets(input: {
   http: string
   https: string
   noProxy: string
   registry: string
   targets: ProxyTargets
-}
-
-/**
- * 算出改动清单。
- *
- * blockers 非空时界面不允许执行 —— 和磁盘迁移一样，宁可什么都不做，
- * 也不能把用户的代理配置写成半截。
- */
-export function planProxy({ profile, actual }: PlanInput): ProxyPlan {
-  return planEdit({ ...profile, actual })
-}
-
-/**
- * 直接按值算改动。这是真正干活的那个，planProxy 只是把它包了一层。
- *
- * 界面现在直接调这个：代理只有一份配置，不需要先存成方案再预览。
- */
-export function planEdit(input: EditInput & { actual: ProxyActual }): ProxyPlan {
+  actual: ProxyActual
+}): ProxyPlan {
   const changes: ProxyChange[] = []
   const blockers: string[] = []
   const warnings: string[] = []
 
+  /*
+   * 旧方案里 http 与 https 是两个独立字段，两个都要校验。
+   *
+   * 实际写入时只用其中一个（https 优先），但用户填错的可能是没被用到的那一个 ——
+   * 现在放过它，等哪天改成用它才炸，反而更难查。
+   */
   let http = ''
   let https = ''
   try {
@@ -121,73 +276,54 @@ export function planEdit(input: EditInput & { actual: ProxyActual }): ProxyPlan 
     https = assertProxyUrl(input.https, 'HTTPS 代理')
   } catch (error) {
     blockers.push(error instanceof Error ? error.message : String(error))
+    return { changes, blockers, warnings }
   }
 
-  const noProxy = input.noProxy.trim()
-  if (noProxy && /[;"'`]/.test(noProxy)) {
-    blockers.push('不走代理的地址里不要出现引号或分号')
-  }
+  // git 与 npm 只认一个代理：拉取仓库走 https 居多，取 https，没有就退回 http。
+  const address = https || http
+  const registry = input.registry.trim()
 
-  if (blockers.length > 0) return { changes, blockers, warnings }
+  const wanted: { target: ProxyTarget; value: string }[] = []
+  if (input.targets.system) wanted.push({ target: 'system', value: address })
+  if (input.targets.git) wanted.push({ target: 'git', value: address })
+  if (input.targets.npm) wanted.push({ target: 'npm', value: address })
+  // 旧语义：源为空表示这一项不参与，保持现状。单项编辑那边才把空当清空。
+  if (input.targets.npm && registry) wanted.push({ target: 'registry', value: registry })
 
-  const targets = input.targets
-  const actual = input.actual
-
-  if (targets.system) {
-    /*
-     * 界面统一显示完整 URL，但注册表里存的是 `host:port`。
-     * 这里 to 用完整 URL 是为了让「当前值 → 目标值」两栏可比 ——
-     * 一边 `http://127.0.0.1:7890`、一边 `127.0.0.1:7890` 会让人以为没配好。
-     * 真正写入时由 proxy.ts 调 systemProxyValue 转成注册表格式。
-     */
-    changes.push({
-      target: 'system',
-      from: actual.system,
-      to: https || http,
-      where: 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings'
-    })
-  }
-
-  if (targets.git) {
-    // git 只认一个代理，取 https 的（拉取仓库走 https 居多），没有就退回 http。
-    const to = https || http
-    changes.push({ target: 'git', from: actual.git, to, where: '~/.gitconfig' })
-    if (!to) warnings.push('git 代理会被清空，之后走直连')
-  }
-
-  if (targets.npm) {
-    const to = https || http
-    changes.push({ target: 'npm', from: actual.npm, to, where: '~/.npmrc' })
-    if (noProxy) {
-      warnings.push('npm 的 noproxy 只影响部分版本，本地地址建议同时用 NO_PROXY 环境变量')
-    }
-  }
-
-  /*
-   * 第四项：npm 源。
-   *
-   * 和上面三项并列，因为它写的是同一个 ~/.npmrc。区别只在值的来源 ——
-   * 前三项来自用户手输的 http/https，这一项来自固定的源列表。
-   * 所以它挂在 targets.npm 下面：勾了「写 npm」才写源，不勾就整份 npmrc 都不动。
-   */
-  if (targets.npm && input.registry.trim()) {
-    const to = input.registry.trim().replace(/\/+$/, '')
-    changes.push({ target: 'registry', from: actual.registry, to, where: '~/.npmrc' })
-  }
-
-  if (changes.length === 0) {
+  if (wanted.length === 0) {
     blockers.push('没有勾选任何要写入的位置')
+    return { changes, blockers, warnings }
   }
 
-  // 系统代理开了但 git 没开，是很常见的「配了一半」：提醒但不拦。
-  if (targets.system && !targets.git && actual.git) {
-    warnings.push('系统代理会改，但 git 仍保留原来的代理，两边可能不一致')
+  for (const item of wanted) {
+    const one = planTargetEdit({
+      target: item.target,
+      value: item.value,
+      noProxy: input.noProxy,
+      actual: input.actual
+    })
+    changes.push(...one.changes)
+    /*
+     * 同一个阻塞原因会在每一项里各出现一次（比如 noProxy 带分号）。
+     * 原样拼起来会变成「不要出现引号或分号；不要出现引号或分号；…」，
+     * 所以按文本去重。
+     */
+    for (const text of one.blockers) if (!blockers.includes(text)) blockers.push(text)
+    /*
+     * 清空的提醒在这里是噪音：方案应用一次改好几处，把「git 会被清空」
+     * 「系统代理会被关掉」一起刷出来，反而盖住真正要看的 warning。
+     * 单项编辑（新界面）那边仍然保留，因为那一次确实只清这一项。
+     */
+    for (const text of one.warnings) {
+      if (text === CLEAR_WARNING[item.target]) continue
+      if (!warnings.includes(text)) warnings.push(text)
+    }
   }
 
   return { changes, blockers, warnings }
 }
 
-/** 有没有实际差异。界面用它决定「应用」按钮是否可点。 */
+/** 有没有实际差异。界面用它决定要不要写盘。 */
 export function hasChanges(plan: ProxyPlan): boolean {
   return plan.changes.some((item) => item.from.trim() !== item.to.trim())
 }

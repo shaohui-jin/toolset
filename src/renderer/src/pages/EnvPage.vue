@@ -1,21 +1,33 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
-import type { ProxyActual, ProxyEditInput, ProxyPlan, ProxyState } from '../../../shared/contract'
+import type {
+  ProxyActual,
+  ProxyEditInput,
+  ProxyPlan,
+  ProxyState,
+  ProxyTarget
+} from '../../../shared/contract'
 import PageHead from '../components/PageHead.vue'
 
 /**
- * 代理与 npm 源。
+ * 代理与 hosts。
  *
- * 四项配置写在同一套用户配置里：
+ * 五项配置写在同一套用户环境里：
  *   系统代理   注册表 Internet Settings
  *   git 代理   ~/.gitconfig
  *   npm 代理   ~/.npmrc 的 proxy / https-proxy
  *   npm 源     ~/.npmrc 的 registry
- * 对用户来说它们是同一类东西，只是 npm 源的值从候选里挑而不是手输。
+ *   hosts      C:\Windows\System32\drivers\etc\hosts 的托管块
+ * 对用户来说它们是同一类东西：改一处环境配置、有备份可还原。
  *
- * 只有一份配置，没有「方案」这一层。
- * 原来要先建方案再应用，多了一步命名和管理 —— 而代理本身只有一份当前状态。
- * 现在：双击某行就地改，点「应用」时只写改过的那几项。
+ * 五项**各自独立**：双击哪一行就只改哪一行。改系统代理不会连带改 git 的地址 ——
+ * 用户可能就想让 git 走 A、系统走 B，那是合法配置。
+ * 只有一份配置，没有「方案」这一层（hosts 也一样，不再有多个方案可切换）。
+ *
+ * 空值是合法的：把内容删干净再保存就是清空那一项（直连 / 删掉那一行 /
+ * 清空托管块），不需要先打个空格来「表示空」。
+ *
+ * hosts 和其它四项唯一的差别：写盘要提权，会弹管理员确认框。
  */
 
 const state = ref<ProxyState | null>(null)
@@ -23,35 +35,40 @@ const error = ref<string | null>(null)
 const notice = ref<string | null>(null)
 const busy = ref(false)
 
-type RowKey = 'system' | 'git' | 'npm' | 'registry'
-
 /** 正在编辑的那一行。null 表示没有在编辑。 */
-const editingRow = ref<RowKey | null>(null)
+const editingRow = ref<ProxyTarget | null>(null)
 
 /**
  * 编辑中的值，只服务当前这一行。
  *
  * 不用 draft 而用单独一个 ref：draft 会在每次 load() 时被实际值重写，
  * 用户打字打到一半时如果后台刷新一次，输入就被冲掉了。
- * 编辑框绑这个独立变量，只有点保存才合并回 draft。
+ * 编辑框绑这个独立变量，只有点保存才提交给主进程。
  */
 const editValue = ref('')
-
-/** 要写入的值。四项，加载时从实际值灌入。 */
-const draft = ref<ProxyEditInput>({
-  http: '',
-  https: '',
-  noProxy: '',
-  registry: '',
-  targets: { system: true, git: true, npm: true }
-})
 
 /** 预览结果：只算差异，不写盘。 */
 const plan = ref<ProxyPlan | null>(null)
 
 /** 当前实际值，用作「没在编辑时」的显示。 */
 const actual = computed<ProxyActual>(
-  () => state.value?.actual ?? { system: '', git: '', npm: '', registry: '' }
+  () => state.value?.actual ?? { system: '', git: '', npm: '', registry: '', hosts: '' }
+)
+
+/** hosts 托管块的行数，显示在「当前值」列。 */
+const hostsCount = computed(() => {
+  const text = actual.value.hosts
+  return text ? text.split('\n').filter((line) => line.trim() !== '').length : 0
+})
+
+/**
+ * 代理三项里有没有配过的。
+ *
+ * 「还原代理」现在等于「全部清空」，所以判断条件是「有没有东西可清」，
+ * 而不是「有没有备份」。都没配时按钮置灰 —— 点了也没事发生。
+ */
+const hasAnyProxy = computed(() =>
+  Boolean(actual.value.system || actual.value.git || actual.value.npm)
 )
 
 const speeds = computed(() => state.value?.speeds ?? [])
@@ -59,22 +76,6 @@ const testing = ref(false)
 
 function load(next: ProxyState): void {
   state.value = next
-  /*
-   * 把实际值灌进草稿。
-   *
-   * 三处代理共用一个地址：代理服务器就一个，拆成三份分别填反而容易
-   * 填出不一致（系统走 A、git 走 B，很难查）。所以草稿里 http 和 https
-   * 都取「当前实际生效的那个地址」——优先 system，为空时退到 git / npm，
-   * 避免出现「系统没配代理，于是把 git 的代理也一起清掉」。
-   */
-  const address = next.actual.system || next.actual.git || next.actual.npm
-  draft.value = {
-    http: address,
-    https: address,
-    noProxy: '',
-    registry: next.actual.registry,
-    targets: { ...draft.value.targets }
-  }
 }
 
 async function refresh(): Promise<void> {
@@ -83,10 +84,11 @@ async function refresh(): Promise<void> {
   else error.value = result.error
 }
 
-function startEdit(row: RowKey): void {
+function startEdit(row: ProxyTarget): void {
   editingRow.value = row
-  // 编辑框从这个独立变量起步，不受后续 load() 影响
-  editValue.value = row === 'registry' ? draft.value.registry : draft.value.http
+  // 从这个独立变量起步，不受后续 load() 影响。
+  // 空值就是空串，用户看到的是「真的没配」，而不是一个占位值。
+  editValue.value = actual.value[row]
   error.value = null
   notice.value = null
   plan.value = null
@@ -104,7 +106,6 @@ function cancelEdit(): void {
 /**
  * 回车 = 保存。
  *
- * 原来回车只算预览，然后要再点一次「应用」，用户容易卡在「下一步该点哪」。
  * 代理改动是可逆的（有备份、可还原），没必要强制二次确认 ——
  * 所以回车直接写盘，写完在顶部给出结果，差异面板仍然显示刚才改了什么。
  */
@@ -122,11 +123,9 @@ async function commit(): Promise<void> {
   busy.value = true
   error.value = null
   /*
-   * 这里不清 notice。
-   *
-   * 清在 startEdit 里做（用户开始下一次编辑时）。如果每次 commit 开头都清，
-   * 一次操作可能触发两次 commit（回车 + 状态更新），第二次会把第一次的
-   * 成功提示擦掉 —— 表现就是「明明写进去了但界面什么都没说」。
+   * 这里不清 notice。清在 startEdit 里做（用户开始下一次编辑时）。
+   * 如果每次 commit 开头都清，一次操作可能触发两次 commit（回车 + 状态更新），
+   * 第二次会把第一次的成功提示擦掉。
    */
 
   /*
@@ -134,39 +133,21 @@ async function commit(): Promise<void> {
    *
    * 任何一步抛异常（IPC 失败、主进程报错）都必须把 busy 放掉，
    * 否则后续所有保存都会被第一句 `if (busy) return` 挡住，
-   * 表现就是「点了保存没反应」——这正是之前踩过的坑。
+   * 表现就是「点了保存没反应」。
    */
   try {
     /*
-     * payload 直接用 editValue 构造，不经过 draft。
+     * payload 直接用 editValue 构造，不回退到旧值。
      *
-     * draft 会在每次 load() 时被实际值整体替换。如果两次 await 之间
-     * 恰好有一次后台刷新（refresh），draft 就被换回旧值 ——
-     * 表现是「明明输入了新地址，写进去的还是上一次的」。
-     * 编辑框里的值才是用户此刻的意图，直接用它。
-     */
-    const isRegistryRow = editingRow.value === 'registry'
-    const address = isRegistryRow ? draft.value.http : editValue.value || draft.value.http
-    const registry = isRegistryRow ? editValue.value : draft.value.registry
-
-    /*
-     * 深拷贝成纯对象再送 IPC。
-     *
-     * draft 是 Vue 的响应式对象（Proxy），结构化克隆不认 Proxy，
-     * 直接传会抛「An object could not be cloned」。targets 是嵌套对象，
-     * 浅展开外层不够，必须把里层也摊平。
+     * 原来这里写的是 `editValue.value || 旧值`，于是「把内容删干净再回车」
+     * 会被当成「没改」而静默失败，用户只能先打一个空格才能清空。
+     * 现在空串就是空串，主进程按「清空这一项」处理。
      */
     const payload: ProxyEditInput = {
-      http: address,
-      https: address,
-      noProxy: draft.value.noProxy,
-      registry,
-      targets: {
-        system: draft.value.targets.system,
-        git: draft.value.targets.git,
-        npm: draft.value.targets.npm
-      }
+      target: editingRow.value,
+      value: editValue.value.trim()
     }
+
     const previewed = await window.toolset.proxyPreview(payload)
     if (!previewed.ok) {
       error.value = previewed.error
@@ -182,12 +163,21 @@ async function commit(): Promise<void> {
     }
 
     // 没变化就别写盘，也别假装成功
-    const willChange = previewed.data.changes.some((item) => item.from !== item.to)
-    if (!willChange) {
+    if (!previewed.data.changes.some((item) => item.from !== item.to)) {
       plan.value = null
       editingRow.value = null
       notice.value = '没有改动'
       return
+    }
+
+    /*
+     * hosts 写盘要提权，会弹管理员确认框。
+     *
+     * 提示必须在 await 之前给：写盘期间界面是 busy 状态、什么都不动，
+     * 用户看着没反应会以为卡死了。先告诉他「去点系统弹窗的允许」。
+     */
+    if (payload.target === 'hosts') {
+      notice.value = '正在请求管理员权限，请在系统弹窗里允许…'
     }
 
     const result = await window.toolset.proxyApplyEdit(payload)
@@ -209,10 +199,20 @@ async function commit(): Promise<void> {
       return
     }
 
-    // 写成功：把刚写进去的几项列出来，让人确认确实生效了
-    const done = previewed.data.changes.filter((item) => item.from !== item.to)
-    notice.value = `已写入 ${done.length} 项：${done.map((item) => labelOf(item.target)).join('、')}`
-    // 留着这次写了哪几项，让表格里对应的行亮一下
+    // 写成功：说清写了哪一项、写成了什么
+    if (payload.target === 'hosts') {
+      // hosts 的「值」是多行映射，整段贴进提示里没法读，改成报条数
+      const count = payload.value ? payload.value.split('\n').filter((l) => l.trim()).length : 0
+      notice.value = count
+        ? `已写入 hosts 托管块：${count} 条映射`
+        : '已清空 hosts 托管块，块外你自己的内容没动'
+    } else {
+      const to = previewed.data.changes[0]?.to ?? ''
+      notice.value = to
+        ? `已写入${labelOf(payload.target)}：${to}`
+        : `已清空${labelOf(payload.target)}，之后走直连`
+    }
+    // 留着这次改了什么，让表格里对应的行亮一下
     plan.value = previewed.data
   } catch (thrown) {
     error.value = thrown instanceof Error ? thrown.message : String(thrown)
@@ -221,8 +221,7 @@ async function commit(): Promise<void> {
      * 编辑态和刷新都放在 finally。
      *
      * 刷新放 try 里的话，只要它抛错就跳过收尾，编辑框会一直留着 ——
-     * 表现是「点了保存没反应」。而写盘已经成功，界面却还停在编辑态，
-     * 最容易让人以为没生效。
+     * 表现是「点了保存没反应」。而写盘已经成功，界面却还停在编辑态。
      */
     editingRow.value = null
     editValue.value = ''
@@ -231,13 +230,7 @@ async function commit(): Promise<void> {
   }
 }
 
-/**
- * 点保存：和 npm 源选候选走同一条路。
- *
- * 单独包一层而不是直接绑 commit，是为了避免把 DOM 事件对象传进去 ——
- * 虽然 commit 不接参数，但绑裸函数时 Vue 会传 event，
- * 一旦将来给 commit 加参数就会拿到一个 MouseEvent 而不是预期值。
- */
+/** 点保存：和回车走同一条路。单独包一层，避免把 DOM 事件对象传进去。 */
 async function saveEdit(): Promise<void> {
   await commit()
 }
@@ -254,6 +247,12 @@ async function pickRegistry(url: string): Promise<void> {
   await commit()
 }
 
+/**
+ * 还原代理 = 把三项都清空，回到没配过的状态。
+ *
+ * 不是「回到某份历史备份」：那个语义会让人点了还原还看到旧地址
+ * （备份里存的就是当时的地址）。对用户来说默认就是空的。
+ */
 async function restore(): Promise<void> {
   if (busy.value) return
   busy.value = true
@@ -269,16 +268,36 @@ async function restore(): Promise<void> {
   if (failed.length > 0) {
     error.value = failed.map((item) => `${labelOf(item.target)}：${item.error}`).join('；')
   } else {
-    notice.value = '已还原为第一次改动之前的配置'
+    notice.value = '已清空系统代理、git 代理、npm 代理，现在走直连（npm 源没动）'
   }
   plan.value = null
   await refresh()
 }
 
-function labelOf(target: RowKey): string {
+/** 还原 hosts。会弹 UAC，所以提示要先说清。 */
+async function restoreHosts(): Promise<void> {
+  if (busy.value) return
+  busy.value = true
+  error.value = null
+  notice.value = '正在请求管理员权限，请在系统弹窗里允许…'
+  const result = await window.toolset.hostsRestore()
+  busy.value = false
+
+  if (!result.ok) {
+    notice.value = null
+    error.value = result.error
+    return
+  }
+  notice.value = `hosts 已还原为首次改动之前的备份，当前托管 ${result.data.managed.length} 行`
+  plan.value = null
+  await refresh()
+}
+
+function labelOf(target: ProxyTarget): string {
   if (target === 'system') return '系统代理'
   if (target === 'git') return 'git 代理'
   if (target === 'npm') return 'npm 代理'
+  if (target === 'hosts') return 'hosts'
   return 'npm 源'
 }
 
@@ -313,20 +332,21 @@ async function runTest(): Promise<void> {
 }
 
 /** 双击进入编辑。用 dblclick 而不是单击：单击要留给将来可能的选中动作。 */
-function onDoubleClick(row: RowKey): void {
+function onDoubleClick(row: ProxyTarget): void {
   startEdit(row)
 }
 
-const inputRef = ref<HTMLInputElement | null>(null)
+const inputRef = ref<HTMLInputElement | HTMLTextAreaElement | null>(null)
 
 async function focusInput(): Promise<void> {
   await nextTick()
   inputRef.value?.focus()
+  // textarea 也支持 select()，一行输入框和 hosts 的多行框共用这一段
   inputRef.value?.select()
 }
 
 /** 某一行在最近一次提交里是否被改动，用来加绿条。 */
-function willChange(row: RowKey): boolean {
+function willChange(row: ProxyTarget): boolean {
   return Boolean(plan.value?.changes.some((item) => item.target === row && item.from !== item.to))
 }
 
@@ -339,8 +359,8 @@ onMounted(() => {
   <section class="page env-page">
     <PageHead
       icon="proxy"
-      title="代理与 npm 源"
-      sub="四项配置写在同一套用户配置里：系统代理、git 代理、npm 代理、npm 源。双击某行即可修改。"
+      title="代理"
+      sub="五项各自独立：双击某一行只改那一行，留空保存即清空。hosts 写盘会弹管理员确认框。"
     >
       <template #actions>
         <button class="ghost" type="button" :disabled="testing || busy" @click="runTest">
@@ -349,10 +369,19 @@ onMounted(() => {
         <button
           class="ghost danger"
           type="button"
-          :disabled="busy || !state?.hasBackup"
+          :disabled="busy || !hasAnyProxy"
+          title="把系统、git、npm 代理都清掉，回到没配过的状态"
           @click="restore"
         >
-          还原
+          还原代理
+        </button>
+        <button
+          class="ghost danger"
+          type="button"
+          :disabled="busy || !state?.hosts.hasBackup"
+          @click="restoreHosts"
+        >
+          还原 hosts
         </button>
       </template>
     </PageHead>
@@ -361,7 +390,7 @@ onMounted(() => {
     <p v-if="error" class="notice danger">{{ error }}</p>
 
     <div class="env-body">
-      <!-- 四项配置：同一张表，双击就地编辑 -->
+      <!-- 五项配置：同一张表，双击就地编辑 -->
       <div class="env-table">
         <div class="env-thead">
           <span>配置项</span>
@@ -385,22 +414,22 @@ onMounted(() => {
               v-model="editValue"
               class="env-input"
               type="text"
-              placeholder="http://127.0.0.1:7890，留空表示直连"
+              placeholder="http://127.0.0.1:7890，留空即清空"
               @keydown.enter.prevent="commit"
               @keydown.esc.prevent="cancelEdit"
             />
-            <span v-else class="cur" :class="{ empty: !actual.system }">
+            <span v-else class="cur" :class="{ unset: !actual.system }">
               {{ actual.system || '（未配置，直连）' }}
             </span>
-            <span class="hintcol"
-              ><template v-if="editingRow === 'system'"
-                ><button class="env-save" type="button" :disabled="busy" @click="saveEdit">
-                  保存</button
-                ><button class="env-cancel" type="button" @click="cancelEdit">
-                  取消
-                </button></template
-              ><template v-else>双击修改</template></span
-            >
+            <span class="hintcol">
+              <template v-if="editingRow === 'system'">
+                <button class="env-save" type="button" :disabled="busy" @click="saveEdit">
+                  保存
+                </button>
+                <button class="env-cancel" type="button" @click="cancelEdit">取消</button>
+              </template>
+              <template v-else>双击修改</template>
+            </span>
           </div>
 
           <!-- git 代理 -->
@@ -417,22 +446,22 @@ onMounted(() => {
               v-model="editValue"
               class="env-input"
               type="text"
-              placeholder="与系统代理同一个地址"
+              placeholder="http://127.0.0.1:7890，留空即清空"
               @keydown.enter.prevent="commit"
               @keydown.esc.prevent="cancelEdit"
             />
-            <span v-else class="cur" :class="{ empty: !actual.git }">
+            <span v-else class="cur" :class="{ unset: !actual.git }">
               {{ actual.git || '（未配置，直连）' }}
             </span>
-            <span class="hintcol"
-              ><template v-if="editingRow === 'git'"
-                ><button class="env-save" type="button" :disabled="busy" @click="saveEdit">
-                  保存</button
-                ><button class="env-cancel" type="button" @click="cancelEdit">
-                  取消
-                </button></template
-              ><template v-else>双击修改</template></span
-            >
+            <span class="hintcol">
+              <template v-if="editingRow === 'git'">
+                <button class="env-save" type="button" :disabled="busy" @click="saveEdit">
+                  保存
+                </button>
+                <button class="env-cancel" type="button" @click="cancelEdit">取消</button>
+              </template>
+              <template v-else>双击修改</template>
+            </span>
           </div>
 
           <!-- npm 代理 -->
@@ -449,22 +478,22 @@ onMounted(() => {
               v-model="editValue"
               class="env-input"
               type="text"
-              placeholder="与系统代理同一个地址"
+              placeholder="http://127.0.0.1:7890，留空即清空"
               @keydown.enter.prevent="commit"
               @keydown.esc.prevent="cancelEdit"
             />
-            <span v-else class="cur" :class="{ empty: !actual.npm }">
+            <span v-else class="cur" :class="{ unset: !actual.npm }">
               {{ actual.npm || '（未配置，直连）' }}
             </span>
-            <span class="hintcol"
-              ><template v-if="editingRow === 'npm'"
-                ><button class="env-save" type="button" :disabled="busy" @click="saveEdit">
-                  保存</button
-                ><button class="env-cancel" type="button" @click="cancelEdit">
-                  取消
-                </button></template
-              ><template v-else>双击修改</template></span
-            >
+            <span class="hintcol">
+              <template v-if="editingRow === 'npm'">
+                <button class="env-save" type="button" :disabled="busy" @click="saveEdit">
+                  保存
+                </button>
+                <button class="env-cancel" type="button" @click="cancelEdit">取消</button>
+              </template>
+              <template v-else>双击修改</template>
+            </span>
           </div>
 
           <!-- npm 源：这一行的编辑方式是「从候选里挑」 -->
@@ -475,7 +504,7 @@ onMounted(() => {
           >
             <span class="name">npm 源</span>
             <span class="where">~/.npmrc</span>
-            <span v-if="editingRow !== 'registry'" class="cur" :class="{ empty: !actual.registry }">
+            <span v-if="editingRow !== 'registry'" class="cur" :class="{ unset: !actual.registry }">
               {{ actual.registry ? registryLabel(actual.registry) : '（未配置，走 npm 默认）' }}
               <span class="pick">选择</span>
             </span>
@@ -499,12 +528,58 @@ onMounted(() => {
                 :disabled="busy"
                 @click="pickRegistry('')"
               >
-                不改
+                清空
               </button>
             </div>
             <span class="hintcol">{{
               editingRow === 'registry' ? '点一个即保存' : '双击修改'
             }}</span>
+          </div>
+
+          <!--
+            hosts：多行内容，编辑时行内展开 textarea。
+            这一行会临时变高（textarea 是多行的），其余四行保持 42px。
+          -->
+          <div
+            class="env-row"
+            :class="{
+              editing: editingRow === 'hosts',
+              changed: willChange('hosts'),
+              multiline: editingRow === 'hosts'
+            }"
+            @dblclick="onDoubleClick('hosts')"
+          >
+            <span class="name">hosts</span>
+            <span class="where">C:\Windows\System32\drivers\etc\hosts</span>
+            <textarea
+              v-if="editingRow === 'hosts'"
+              ref="inputRef"
+              v-model="editValue"
+              class="env-textarea"
+              rows="5"
+              spellcheck="false"
+              :disabled="busy || !state?.hosts.readable"
+              placeholder="127.0.0.1 api.example.com&#10;127.0.0.1 admin.example.com"
+              @keydown.esc.prevent="cancelEdit"
+            />
+            <span v-else class="cur" :class="{ unset: hostsCount === 0 }">
+              {{
+                hostsCount > 0
+                  ? `${hostsCount} 条映射`
+                  : state?.hosts.readable
+                    ? '（未配置，托管块是空的）'
+                    : '（读不到 hosts 文件）'
+              }}
+            </span>
+            <span class="hintcol">
+              <template v-if="editingRow === 'hosts'">
+                <button class="env-save" type="button" :disabled="busy" @click="saveEdit">
+                  保存
+                </button>
+                <button class="env-cancel" type="button" @click="cancelEdit">取消</button>
+              </template>
+              <template v-else>双击修改</template>
+            </span>
           </div>
         </div>
       </div>
@@ -542,11 +617,13 @@ onMounted(() => {
 
       <!-- 未预览时的提示 -->
       <p v-else class="env-tip">
-        双击任意一行修改它的值，回车保存改动，确认后点「应用」。只写你改过的那几项。
+        双击任意一行只改那一项：回车保存，留空保存即清空。五项互不影响，hosts
+        保存时会弹管理员确认框。
       </p>
     </div>
   </section>
 </template>
+
 <style scoped>
 /* ============================================================
    整页
@@ -572,6 +649,15 @@ onMounted(() => {
 
 /* ---------- 四项配置表 ---------- */
 .env-table {
+  /*
+   * 行高基准：控件高 + 上下内边距。
+   *
+   * 之前每行是 min-height，实际高度由内容撑：已配置行是一行文字、
+   * 编辑态是 26px 输入框、npm 源展开候选时换行成两排 —— 三种高度各不相同，
+   * 于是「未配置」的两行看着明显矮一截。
+   * 现在钉成一个值，四种状态共用：内容再高也不撑行，而是自己滚。
+   */
+  --env-row-h: calc(var(--ctl-h) + var(--row-pad-y) * 2);
   flex: 1;
   min-height: 0;
   display: flex;
@@ -587,6 +673,15 @@ onMounted(() => {
 .env-row {
   display: grid;
   grid-template-columns: 88px 168px 1fr 96px;
+  /*
+   * 轨道固定成一行、且等于行高。
+   *
+   * 只写 align-items: center 是不够的：轨道高度由内容撑，任何一个子元素
+   * 变高（比如误命中带 padding 的全局类），轨道就超过行高，居中变成
+   * 「在超高轨道里居中」= 文字整体下沉。钉死轨道高度，子元素再高也只在
+   * 这一行里居中，不会改变行内基线。
+   */
+  grid-template-rows: 100%;
   align-items: center;
   gap: 10px;
   padding: 0 14px;
@@ -610,7 +705,10 @@ onMounted(() => {
 }
 
 .env-row {
-  min-height: 44px;
+  /* 固定高度：未配置、已配置、编辑中、候选展开四种状态都一样高 */
+  flex: none;
+  height: var(--env-row-h);
+  min-height: var(--env-row-h);
   border-bottom: 1px solid rgba(255, 255, 255, 0.04);
   cursor: default;
 }
@@ -629,7 +727,7 @@ onMounted(() => {
   box-shadow: inset 2px 0 0 var(--ok);
 }
 
-/* 应用后会变：绿色左条 */
+/* 刚改过：绿色左条 */
 .env-row.changed {
   background: rgba(52, 211, 153, 0.06);
   box-shadow: inset 2px 0 0 rgba(52, 211, 153, 0.7);
@@ -639,27 +737,54 @@ onMounted(() => {
   color: var(--ink);
   font-size: var(--fs-body);
   font-weight: 650;
+  line-height: var(--lh-tight);
 }
 
 .env-row .where {
   overflow: hidden;
   color: var(--dim);
   font-family: 'Cascadia Mono', Consolas, monospace;
-  font-size: 9.5px;
+  font-size: var(--fs-caption);
+  line-height: var(--lh-tight);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+/*
+ * 当前值：空值与有值共用同一套字号、字重、行高。
+ *
+ * 只靠颜色和斜体区分「没配」，不用更小的字号 —— 否则空行比有值行矮，
+ * 就是「未配置的两行高度明显异常」的直接原因。
+ */
 .env-row .cur {
+  display: flex;
+  align-items: center;
   overflow: hidden;
+  /*
+   * padding 显式归零。
+   *
+   * 这个元素曾经因为命中全局 .empty 被加上 34px 上下内边距而撑高 83px。
+   * 归零是第二道保险：以后哪怕再有别的全局类撞上来，也不会把行撑开。
+   */
+  padding: 0;
   color: var(--muted);
   font-family: 'Cascadia Mono', Consolas, monospace;
-  font-size: 10.5px;
+  font-size: var(--fs-meta);
+  line-height: var(--lh-tight);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.env-row .cur.empty {
+/*
+ * 空值：只改颜色和斜体，绝不能用 .empty 这个类名。
+ *
+ * 全局 styles.css 里有个 .empty（空列表占位），带 padding: 34px 0。
+ * 这里曾用 :class="{ empty: ... }" 表示「没配置」，于是空值行同时命中
+ * 全局 .empty，被撑成 83px 高，把网格轨道顶到 68px —— 而 align-items: center
+ * 是在那条超高的轨道里居中，表现就是「文字整体下沉、不居中」。
+ * 换一个专属类名 unset，和全局语义类彻底分开。
+ */
+.env-row .cur.unset {
   color: #3d4658;
   font-style: italic;
 }
@@ -672,6 +797,7 @@ onMounted(() => {
   gap: 4px;
   color: var(--dim);
   font-size: var(--fs-caption);
+  line-height: var(--lh-tight);
   text-align: right;
   opacity: 0;
   transition: opacity 0.15s;
@@ -679,6 +805,7 @@ onMounted(() => {
 
 /* 编辑态的保存/取消：鼠标也能完成，不依赖键盘 */
 .env-save {
+  flex: none;
   height: 22px;
   padding: 0 8px;
   border: 0;
@@ -694,6 +821,7 @@ onMounted(() => {
 }
 
 .env-cancel {
+  flex: none;
   height: 22px;
   padding: 0 6px;
   border-radius: 5px;
@@ -706,21 +834,72 @@ onMounted(() => {
   color: var(--ink);
 }
 
-.env-row:hover .hintcol,
-.env-row.editing .hintcol {
-  opacity: 1;
+/*
+ * hosts 是多行内容，编辑时这一行要能长高。
+ *
+ * 其余四行钉死 42px（见上面的 grid-template-rows: 100%），
+ * 只有 .multiline 把固定高度让给内容 —— 这是唯一的例外，
+ * 因为一个能装下 5 行映射的编辑框不可能塞进 42px。
+ */
+.env-row.multiline {
+  height: auto;
+  min-height: var(--env-row-h);
+  padding: 8px 14px;
+  align-items: start;
 }
 
-.env-input {
+/* hosts 编辑框：多行、等宽、和行内其他文字同字号 */
+.env-textarea {
   width: 100%;
-  height: 26px;
-  padding: 0 9px;
+  min-height: 86px;
+  padding: 5px var(--ctl-pad-x-sm);
   border: 1px solid rgba(34, 211, 238, 0.5);
   border-radius: 6px;
   background: rgba(0, 0, 0, 0.3);
   color: var(--ink);
   font-family: 'Cascadia Mono', Consolas, monospace;
-  font-size: 10.5px;
+  font-size: var(--fs-meta);
+  line-height: var(--lh-body);
+  resize: vertical;
+  outline: none;
+}
+
+.env-textarea:focus {
+  box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.12);
+}
+
+.env-textarea::placeholder {
+  color: var(--faint);
+}
+
+/* 位置那列的 hosts 路径很长，允许换行显示全 */
+.env-row.multiline .where {
+  white-space: normal;
+  word-break: break-all;
+}
+
+.env-row:hover .hintcol,
+.env-row.editing .hintcol {
+  opacity: 1;
+}
+
+/*
+ * 输入框和全局控件同高（--ctl-h = 24px）。
+ *
+ * 原来是 26px，比行里其他东西高一档，编辑时整行被顶高 ——
+ * 双击前后高度不一样，看着像「页面在跳」。
+ */
+.env-input {
+  width: 100%;
+  height: var(--ctl-h);
+  padding: 0 var(--ctl-pad-x-sm);
+  border: 1px solid rgba(34, 211, 238, 0.5);
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.3);
+  color: var(--ink);
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-size: var(--fs-meta);
+  line-height: var(--lh-tight);
   outline: none;
 }
 
@@ -738,22 +917,40 @@ onMounted(() => {
   background: rgba(34, 211, 238, 0.14);
   color: var(--accent);
   font-family: 'Segoe UI', sans-serif;
-  font-size: 9px;
+  font-size: var(--fs-caption);
   font-weight: 700;
 }
 
-/* npm 源的候选 */
+/*
+ * npm 源的候选：一排横向排开，不换行。
+ *
+ * 换行的话候选多时这一行会变成两排，把行高顶起来 ——
+ * 而它是同一张表里的一行，高度必须和其他三行一样。
+ * 放不下就横向滚，代价比「整行突然变高」小得多。
+ *
+ * 滚动条要藏掉：行高是固定的 42px，露出 5px 的横条会把按钮挤掉一截。
+ */
 .env-opts {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  align-items: center;
   gap: 5px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  height: 100%;
+  scrollbar-width: none;
+}
+
+.env-opts::-webkit-scrollbar {
+  height: 0;
 }
 
 .env-opt {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 5px;
-  height: 24px;
+  height: var(--ctl-h);
   padding: 0 9px;
   border: 1px solid var(--line);
   border-radius: 6px;
@@ -761,6 +958,8 @@ onMounted(() => {
   color: var(--muted);
   font-size: var(--fs-ctl);
   font-weight: 600;
+  line-height: var(--lh-tight);
+  white-space: nowrap;
 }
 
 .env-opt:hover {
@@ -777,7 +976,7 @@ onMounted(() => {
 .env-opt .sp {
   color: var(--dim);
   font-family: 'Cascadia Mono', Consolas, monospace;
-  font-size: 9px;
+  font-size: var(--fs-caption);
   font-weight: 500;
 }
 
@@ -826,7 +1025,7 @@ onMounted(() => {
   padding: 6px 0;
   border-bottom: 1px solid rgba(255, 255, 255, 0.04);
   font-family: 'Cascadia Mono', Consolas, monospace;
-  font-size: 10.5px;
+  font-size: var(--fs-meta);
 }
 
 .env-change:last-child {

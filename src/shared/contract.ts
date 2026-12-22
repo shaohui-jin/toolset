@@ -325,16 +325,16 @@ export interface ImageSaveResult {
 
 /* ---------- hosts ---------- */
 
-export interface HostsProfile {
-  id: string
-  name: string
-  /** 每行形如 `127.0.0.1 api.example.com`，一个 IP 可跟多个域名。 */
-  entries: string[]
-}
-
-export interface HostsSnapshot {
+/**
+ * hosts 托管块的当前状态。
+ *
+ * 没有「方案」这一层：hosts 和代理一样，只有一份当前状态 ——
+ * 托管块里现在是什么就是什么，改完直接写回，不需要先起名字再应用。
+ */
+export interface HostsState {
   /** hosts 文件路径。 */
   file: string
+  /** 读得到才能写。读不到时界面不允许编辑（否则会覆盖用户原有内容）。 */
   readable: boolean
   /** 当前托管块里的行（不含标记行）。 */
   managed: string[]
@@ -347,11 +347,21 @@ export interface HostsSnapshot {
    * 是拼不回去的。-1 表示文件里还没有托管块。
    */
   managedAt: number
-  /** 上次应用过的方案 id，用于界面上高亮。 */
-  appliedProfileId: string | null
-  profiles: HostsProfile[]
   /** 备份文件是否存在。 */
   hasBackup: boolean
+}
+
+/**
+ * 旧「hosts 方案」。
+ *
+ * 界面已经不用了（hosts 改成和代理一样的单项编辑），保留类型只为兼容
+ * 用户机器上存着的 hosts-profiles.json —— 那个文件不再被读取。
+ */
+export interface HostsProfile {
+  id: string
+  name: string
+  /** 每行形如 `127.0.0.1 api.example.com`，一个 IP 可跟多个域名。 */
+  entries: string[]
 }
 
 export interface HostsApplyResult {
@@ -508,7 +518,12 @@ export interface RepoCheck {
 
 /* ---------- 代理 ---------- */
 
-/** 代理要写到哪几个地方。三处各自独立勾选，不勾的不动。 */
+/**
+ * 旧「方案」里要写到哪几个地方。
+ *
+ * 界面现在按单项改（见 ProxyEditInput），这个类型只服务旧的 ProxyProfile ——
+ * 用户机器上可能还存着旧方案，读出来应用时按它逐项走。
+ */
 export interface ProxyTargets {
   system: boolean
   git: boolean
@@ -547,6 +562,13 @@ export interface ProxyActual {
   npm: string
   /** 当前 npm 源。四项里唯一的「选择型」配置。 */
   registry: string
+  /**
+   * hosts 托管块的当前内容，多行用 \n 连接。
+   *
+   * 和上面四项并列而不是单独一页：它同样是「改一处用户环境里的配置」，
+   * 同样有备份可还原。区别只有「写盘要提权」和「值是整块文本」。
+   */
+  hosts: string
 }
 
 /**
@@ -562,10 +584,13 @@ export interface SystemProxyRaw {
   override: string
 }
 
+/** 代理页的五个可改项。各处独立，一次只改一项。 */
+export type ProxyTarget = 'system' | 'git' | 'npm' | 'registry' | 'hosts'
+
 /** 一处将要发生的改动。from 为空串表示原来是空的。 */
 export interface ProxyChange {
   /** registry 是第四项：npm 源，写的是 ~/.npmrc 的 registry 行。 */
-  target: 'system' | 'git' | 'npm' | 'registry'
+  target: ProxyTarget
   from: string
   to: string
   /** 写到哪，例如「HKCU\...\Internet Settings」「~/.gitconfig」「~/.npmrc」。 */
@@ -607,27 +632,39 @@ export interface ProxyState {
   sources: RegistrySource[]
   /** 上次测速结果。没测过时为空数组。 */
   speeds: RegistrySpeed[]
+  /**
+   * hosts 托管块的当前状态。
+   *
+   * 和上面四项一起给：页面是一张表，打开时一次拿全，不用为了一行再请求一次。
+   */
+  hosts: HostsState
 }
 
 /**
- * 直接改一份配置的入参。
+ * 直接改一项配置的入参。
  *
- * 和 ProxyProfile 的区别：没有 id、没有 name。代理只有一份，
- * 不需要标识和命名 —— 给什么值就写什么值，空串表示清空。
+ * 一次只改一项，而不是「一份含几项的配置」：
+ * 系统代理、git 代理、npm 代理、npm 源、hosts 各自独立 ——
+ * 改哪一行就只写哪一行，改系统代理不该把 git 的地址一起换掉。
+ *
+ * 所以没有 targets（写哪几处）这一层：target 本身就是那一处。
  */
 export interface ProxyEditInput {
-  http: string
-  https: string
-  noProxy: string
-  /** npm 源。空串表示这一项不参与。 */
-  registry: string
-  /** 要写哪几处。不勾的一个字都不动。 */
-  targets: ProxyTargets
+  target: ProxyTarget
+  /**
+   * 这一项要写成的值。空串表示清空（直连 / 删掉那一行 / 清空托管块），
+   * 不需要先打空格。
+   *
+   * hosts 是多行文本，行之间用 \n 分隔。
+   */
+  value: string
+  /** 不走代理的地址列表，逗号分隔。只有 system / npm 用得上，不传表示不动。 */
+  noProxy?: string
 }
 
 export interface ProxyApplyResult {
   /** 逐处的执行结果。某处失败不影响其他处继续尝试。 */
-  applied: { target: 'system' | 'git' | 'npm' | 'registry'; ok: boolean; error: string | null }[]
+  applied: { target: ProxyTarget; ok: boolean; error: string | null }[]
   actual: ProxyActual
 }
 
@@ -1001,11 +1038,8 @@ export interface ToolsetApi {
   /** 每算出一条推荐就推送，界面边扫边显示。 */
   onSuggestionFound: (listener: (item: Suggestion) => void) => () => void
 
-  /* hosts */
-  hostsSnapshot: () => Promise<Result<HostsSnapshot>>
-  hostsSaveProfile: (profile: HostsProfile) => Promise<Result<HostsSnapshot>>
-  hostsDeleteProfile: (id: string) => Promise<Result<HostsSnapshot>>
-  hostsApply: (profileId: string) => Promise<Result<HostsApplyResult>>
+  /* hosts：已并入代理页，这里只留还原入口（页头单独一个按钮） */
+  /** 还原 hosts 到首次改动之前的备份。会弹 UAC。 */
   hostsRestore: () => Promise<Result<HostsApplyResult>>
 
   /* 项目 */
@@ -1166,10 +1200,6 @@ export const IPC = {
   updateChanged: 'update:changed',
   imagePick: 'image:pick',
   imageSave: 'image:save',
-  hostsSnapshot: 'hosts:snapshot',
-  hostsSaveProfile: 'hosts:save-profile',
-  hostsDeleteProfile: 'hosts:delete-profile',
-  hostsApply: 'hosts:apply',
   hostsRestore: 'hosts:restore',
   registryState: 'registry:state',
   registryTest: 'registry:test',

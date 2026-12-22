@@ -76,14 +76,6 @@ export const tools: ToolDef[] = [
     load: () => import('../pages/LocalPage.vue')
   },
   {
-    id: 'hosts',
-    name: 'hosts',
-    hint: '常用域名映射一键切换',
-    group: '本机',
-    icon: 'hosts',
-    load: () => import('../pages/HostsPage.vue')
-  },
-  {
     id: 'node',
     name: 'Node 版本',
     hint: '列出、切换、安装、卸载',
@@ -93,8 +85,8 @@ export const tools: ToolDef[] = [
   },
   {
     id: 'env',
-    name: '代理与 npm 源',
-    hint: '系统、git、npm 代理与 npm 源，四项配置一起管',
+    name: '代理',
+    hint: '系统 / git / npm 代理、npm 源、hosts，五项各自独立',
     group: '环境',
     icon: 'proxy',
     load: () => import('../pages/EnvPage.vue')

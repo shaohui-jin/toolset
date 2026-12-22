@@ -431,11 +431,7 @@ function registerIpc(): void {
   })
   handle(IPC.imageSave, async (payload) => image.save(payload as ImageSaveInput))
 
-  /* ---- hosts ---- */
-  handle(IPC.hostsSnapshot, async () => hosts.snapshot())
-  handle(IPC.hostsSaveProfile, async (payload) => hosts.saveProfile(payload))
-  handle(IPC.hostsDeleteProfile, async (payload) => hosts.deleteProfile(payload))
-  handle(IPC.hostsApply, async (payload) => hosts.apply(payload))
+  /* ---- hosts：已并入代理页，只剩还原入口 ---- */
   handle(IPC.hostsRestore, async () => hosts.restore())
 
   /* ---- npm 源：测速后用 ~/.npmrc 切换，只改 registry 一行 ---- */

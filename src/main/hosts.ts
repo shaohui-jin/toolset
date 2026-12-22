@@ -1,15 +1,15 @@
 import { app } from 'electron'
 import { execFile } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync } from 'node:fs'
 import { readFile, stat, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { promisify } from 'node:util'
-import type { HostsApplyResult, HostsProfile, HostsSnapshot } from '../shared/contract'
+import type { HostsApplyResult, HostsState } from '../shared/contract'
 import { compose, split, validateEntries } from './hosts-format'
 
 /**
- * hosts 速查与切换。
+ * hosts 托管块的读写。
  *
  * 只动自己那一段托管块，块外内容一个字都不碰。这是硬约束：
  * hosts 是系统级文件，用户可能在里面写过公司内网映射、别的工具的屏蔽规则，
@@ -18,6 +18,10 @@ import { compose, split, validateEntries } from './hosts-format'
  * 写入需要管理员权限（hosts 在 System32 下），所以走 UAC：
  * 先把要写的完整内容落到临时文件，再用一个内容固定的 PowerShell 脚本复制过去。
  * 脚本里不拼任何用户输入，用户输入只会成为临时文件的数据。
+ *
+ * 这里没有「方案」这一层：hosts 和代理一样只有一份当前状态。
+ * 原来有 profiles / appliedProfileId / saveProfile / deleteProfile，
+ * 现在已经并入代理页的单项编辑（见 proxy.ts 的 writeChanges）。
  */
 
 const HOSTS_FILE = 'C:\\Windows\\System32\\drivers\\etc\\hosts'
@@ -30,57 +34,8 @@ function userDataDir(): string {
   return dir
 }
 
-function profilesFile(): string {
-  return join(userDataDir(), 'hosts-profiles.json')
-}
-
 function backupFile(): string {
   return join(userDataDir(), 'hosts.backup')
-}
-
-function appliedFile(): string {
-  return join(userDataDir(), 'hosts-applied.json')
-}
-
-function readProfiles(): HostsProfile[] {
-  const file = profilesFile()
-  if (!existsSync(file)) return []
-  try {
-    const parsed = JSON.parse(readFileSync(file, 'utf8')) as unknown
-    if (!Array.isArray(parsed)) return []
-    return parsed
-      .map((item) => {
-        const value = item as Record<string, unknown>
-        const id = typeof value.id === 'string' ? value.id : ''
-        const name = typeof value.name === 'string' ? value.name : ''
-        const entries = Array.isArray(value.entries)
-          ? value.entries.filter((entry): entry is string => typeof entry === 'string')
-          : []
-        return id && name ? { id, name, entries } : null
-      })
-      .filter((item): item is HostsProfile => item !== null)
-  } catch {
-    return []
-  }
-}
-
-function writeProfiles(profiles: HostsProfile[]): void {
-  writeFileSync(profilesFile(), JSON.stringify(profiles, null, 2), 'utf8')
-}
-
-function readApplied(): string | null {
-  const file = appliedFile()
-  if (!existsSync(file)) return null
-  try {
-    const parsed = JSON.parse(readFileSync(file, 'utf8')) as { profileId?: unknown }
-    return typeof parsed.profileId === 'string' ? parsed.profileId : null
-  } catch {
-    return null
-  }
-}
-
-function writeApplied(profileId: string | null): void {
-  writeFileSync(appliedFile(), JSON.stringify({ profileId }), 'utf8')
 }
 
 async function readHostsFile(): Promise<{ raw: string; readable: boolean }> {
@@ -97,7 +52,7 @@ async function readHostsFile(): Promise<{ raw: string; readable: boolean }> {
   }
 }
 
-export async function snapshot(): Promise<HostsSnapshot> {
+export async function snapshot(): Promise<HostsState> {
   const { raw, readable } = await readHostsFile()
   const { managed, others, before } = split(raw)
   return {
@@ -110,33 +65,8 @@ export async function snapshot(): Promise<HostsSnapshot> {
      * 没有块时给 -1，界面把块追加到末尾（和 compose 的落盘行为一致）。
      */
     managedAt: before,
-    appliedProfileId: readApplied(),
-    profiles: readProfiles(),
     hasBackup: existsSync(backupFile())
   }
-}
-
-export async function saveProfile(input: unknown): Promise<HostsSnapshot> {
-  const value = (input ?? {}) as Record<string, unknown>
-  const name = typeof value.name === 'string' ? value.name.trim() : ''
-  if (!name) throw new Error('方案名不能为空')
-  const entries = validateEntries(value.entries)
-  const id = typeof value.id === 'string' && value.id ? value.id : randomUUID()
-
-  const profiles = readProfiles()
-  const index = profiles.findIndex((item) => item.id === id)
-  const next: HostsProfile = { id, name, entries }
-  if (index >= 0) profiles[index] = next
-  else profiles.push(next)
-  writeProfiles(profiles)
-  return snapshot()
-}
-
-export async function deleteProfile(id: unknown): Promise<HostsSnapshot> {
-  if (typeof id !== 'string' || !id) throw new Error('缺少方案 id')
-  writeProfiles(readProfiles().filter((item) => item.id !== id))
-  if (readApplied() === id) writeApplied(null)
-  return snapshot()
 }
 
 /**
@@ -308,10 +238,18 @@ async function writeElevated(content: string): Promise<void> {
   }
 }
 
-export async function apply(profileId: unknown): Promise<HostsApplyResult> {
-  if (typeof profileId !== 'string' || !profileId) throw new Error('缺少方案 id')
-  const profile = readProfiles().find((item) => item.id === profileId)
-  if (!profile) throw new Error('方案不存在')
+/**
+ * 把托管块写成给定的条目。
+ *
+ * 这是 hosts 唯一的写入入口：不再有「应用某个方案」，只有「现在托管块是什么」。
+ * 块外内容由 compose 逐字保留，用户自己的映射不会被碰。
+ *
+ * 写盘要提权，所以这个函数会弹 UAC —— 调用方（proxy.writeChanges）负责
+ * 在界面上提示「正在请求管理员权限」。
+ */
+export async function writeManaged(entries: unknown): Promise<HostsApplyResult> {
+  // 校验放在写之前：不合法的行进了 hosts 会让整份文件解析异常，很难查。
+  const list = validateEntries(entries)
 
   const { raw, readable } = await readHostsFile()
   // 读不到就不能写：compose('') 只产出托管块，整体覆盖会抹掉用户原有内容。
@@ -319,16 +257,16 @@ export async function apply(profileId: unknown): Promise<HostsApplyResult> {
     throw new Error('读不到 hosts 文件，为了不覆盖你已有的配置，已中止')
   }
 
-  const next = compose(raw, profile.entries)
+  const next = compose(raw, list)
   await writeElevated(next)
 
-  // Start-Process -Wait 只等进程结束，不传递退出码。写入是否真的生效，
-  // 只能靠重新读一遍确认 —— 否则提权里 Copy-Item 失败也会显示「已应用」。
+  /*
+   * Start-Process -Wait 只等进程结束，不传递退出码。写入是否真的生效，
+   * 只能靠重新读一遍确认 —— 否则提权里 Copy-Item 失败也会显示「已写入」。
+   */
   const after = await readHostsFile()
   const applied = split(after.raw).managed
-  const expected = profile.entries.filter(Boolean)
-  const same =
-    applied.length === expected.length && applied.every((line, index) => line === expected[index])
+  const same = applied.length === list.length && applied.every((line, i) => line === list[i])
   if (!after.readable || !same) {
     throw new Error(
       [
@@ -339,15 +277,13 @@ export async function apply(profileId: unknown): Promise<HostsApplyResult> {
     )
   }
 
-  writeApplied(profile.id)
   return { applied: true, managed: applied }
 }
 
 export async function restore(): Promise<HostsApplyResult> {
-  if (!existsSync(backupFile())) throw new Error('还没有备份，先应用一次方案才会生成备份')
+  if (!existsSync(backupFile())) throw new Error('还没有备份，先改动一次 hosts 才会生成备份')
   const backup = await readFile(backupFile(), 'utf8')
   await writeElevated(backup)
-  writeApplied(null)
   const after = await readHostsFile()
   return { applied: true, managed: split(after.raw).managed }
 }

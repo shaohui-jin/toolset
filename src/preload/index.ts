@@ -17,8 +17,6 @@ import {
   type Suggestion,
   type FileHolder,
   type HostsApplyResult,
-  type HostsProfile,
-  type HostsSnapshot,
   type ImageSaveInput,
   type ImageSaveResult,
   type JenkinsBuildEvent,
@@ -100,14 +98,7 @@ const toolset: ToolsetApi = {
   imageSave: (input: ImageSaveInput): Promise<Result<ImageSaveResult>> =>
     ipcRenderer.invoke(IPC.imageSave, input),
 
-  /* hosts */
-  hostsSnapshot: (): Promise<Result<HostsSnapshot>> => ipcRenderer.invoke(IPC.hostsSnapshot),
-  hostsSaveProfile: (profile: HostsProfile): Promise<Result<HostsSnapshot>> =>
-    ipcRenderer.invoke(IPC.hostsSaveProfile, profile),
-  hostsDeleteProfile: (id: string): Promise<Result<HostsSnapshot>> =>
-    ipcRenderer.invoke(IPC.hostsDeleteProfile, id),
-  hostsApply: (profileId: string): Promise<Result<HostsApplyResult>> =>
-    ipcRenderer.invoke(IPC.hostsApply, profileId),
+  /* hosts：已并入代理页，只剩还原入口 */
   hostsRestore: (): Promise<Result<HostsApplyResult>> => ipcRenderer.invoke(IPC.hostsRestore),
 
   /* npm 源 */
