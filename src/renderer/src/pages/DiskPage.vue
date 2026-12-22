@@ -734,380 +734,529 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <section class="page">
+  <section class="page disk-page">
     <PageHead
       icon="disk"
       title="磁盘"
-      sub="先看推荐清理，不知道删什么时从这儿下手；下面可以逐层浏览任意目录。"
+      sub="左边是推荐清理，右边是磁盘浏览。两件事并行，不用来回滚。"
     />
 
     <p v-if="notice" class="notice">{{ notice }}</p>
     <p v-if="error" class="notice danger">{{ error }}</p>
 
-    <!-- 推荐清理：按规则表点名已知安全的位置 -->
-    <h2 class="sect">
-      推荐清理
-      <span v-if="suggesting" class="meta"
-        >扫描中 {{ suggestProgress?.done ?? 0 }}/{{ suggestProgress?.total ?? 0 }}</span
-      >
-      <span v-else-if="suggestScanned" class="meta">可回收 {{ human(suggestTotal) }}</span>
-    </h2>
+    <div class="disk-split">
+      <!-- 左栏：推荐清理（窄、可独立滚动） -->
+      <aside class="disk-col disk-col-sug">
+        <div class="col-head">
+          <b>推荐清理</b>
+          <span v-if="suggesting" class="meta"
+            >扫描中 {{ suggestProgress?.done ?? 0 }}/{{ suggestProgress?.total ?? 0 }}</span
+          >
+          <span v-else-if="suggestScanned" class="meta">可回收 {{ human(suggestTotal) }}</span>
+        </div>
 
-    <div class="toolbar">
-      <button
-        class="ghost"
-        type="button"
-        :disabled="suggesting || suggestBusy"
-        @click="scanSuggestions"
-      >
-        {{ suggesting ? '扫描中' : '重新检查' }}
-      </button>
-      <button
-        class="ghost danger"
-        type="button"
-        :disabled="suggestSelectedItems.length === 0 || suggestBusy || suggesting"
-        @click="deleteSuggestions"
-      >
-        {{ suggestBusy ? '清理中' : `删除选中（${human(suggestSelectedSize)}）` }}
-      </button>
-      <span v-if="suggestSelectedItems.length > 0" class="meta">
-        已选 {{ suggestSelectedItems.length }} 项
-      </span>
-    </div>
+        <div class="col-body">
+          <div class="toolbar col-toolbar">
+            <button
+              class="ghost"
+              type="button"
+              :disabled="suggesting || suggestBusy"
+              @click="scanSuggestions"
+            >
+              {{ suggesting ? '扫描中' : '重新检查' }}
+            </button>
+            <button
+              class="ghost danger"
+              type="button"
+              :disabled="suggestSelectedItems.length === 0 || suggestBusy || suggesting"
+              @click="deleteSuggestions"
+            >
+              {{ suggestBusy ? '清理中' : `删除（${human(suggestSelectedSize)}）` }}
+            </button>
+          </div>
+          <p v-if="suggestSelectedItems.length > 0" class="col-meta">
+            已选 {{ suggestSelectedItems.length }} 项
+          </p>
 
-    <p v-if="suggesting && suggestions.length === 0" class="empty">正在检查已知缓存位置…</p>
-    <p v-else-if="suggestScanned && suggestions.length === 0" class="empty">
-      没有找到可回收的缓存。可能已经清理过了，或本机没装这些工具链。
-    </p>
+          <p v-if="suggesting && suggestions.length === 0" class="empty">正在检查已知缓存位置…</p>
+          <p v-else-if="suggestScanned && suggestions.length === 0" class="empty">
+            没有找到可回收的缓存。可能已经清理过了，或本机没装这些工具链。
+          </p>
 
-    <div
-      v-for="item in suggestions"
-      :key="item.id"
-      class="sug-row"
-      :class="{ 'sug-careful': item.risk === 'careful', 'row-busy': suggestDeleting.has(item.id) }"
-    >
-      <label class="checkline">
-        <input
-          type="checkbox"
-          :checked="isSuggestSelected(item.id)"
-          :disabled="!item.deletable || suggestDeleting.has(item.id)"
-          @change="toggleSuggest(item.id)"
-        />
-      </label>
-      <span class="sug-size">{{ human(item.size) }}</span>
-      <span class="rowtext" :title="item.reason">
-        <b>{{ item.name }}</b>
-        <span class="badge muted">{{ item.category }}</span>
-        <span v-if="item.risk === 'careful'" class="badge warn">需留意</span>
-        <span v-if="!item.deletable" class="badge muted">仅提示</span>
-        <span v-if="suggestDeleting.has(item.id)" class="badge row-progress">
-          <span class="spinner" aria-hidden="true" />
-          清理中 {{ suggestDeleting.get(item.id)?.done }}/{{ suggestDeleting.get(item.id)?.total }}
-        </span>
-        <span class="rowmeta">{{ item.impact }}</span>
-        <span class="rowmeta">{{ item.reason }}</span>
-      </span>
-    </div>
+          <div
+            v-for="item in suggestions"
+            :key="item.id"
+            class="sug-row"
+            :class="{
+              'sug-careful': item.risk === 'careful',
+              'row-busy': suggestDeleting.has(item.id)
+            }"
+          >
+            <label class="checkline">
+              <input
+                type="checkbox"
+                :checked="isSuggestSelected(item.id)"
+                :disabled="!item.deletable || suggestDeleting.has(item.id)"
+                @change="toggleSuggest(item.id)"
+              />
+            </label>
+            <span class="sug-size">{{ human(item.size) }}</span>
+            <span class="rowtext" :title="item.reason">
+              <b>{{ item.name }}</b>
+              <span class="badge muted">{{ item.category }}</span>
+              <span v-if="item.risk === 'careful'" class="badge warn">需留意</span>
+              <span v-if="!item.deletable" class="badge muted">仅提示</span>
+              <span v-if="suggestDeleting.has(item.id)" class="badge row-progress">
+                <span class="spinner" aria-hidden="true" />
+                清理中 {{ suggestDeleting.get(item.id)?.done }}/{{
+                  suggestDeleting.get(item.id)?.total
+                }}
+              </span>
+              <span class="rowmeta">{{ item.impact }}</span>
+              <span class="rowmeta">{{ item.reason }}</span>
+            </span>
+          </div>
+        </div>
+      </aside>
 
-    <h2 class="sect">
-      磁盘
-      <button
-        class="texty"
-        type="button"
-        :disabled="volumesRefreshing"
-        title="重新探测有哪些盘（插拔 U 盘后点这里）"
-        @click="refreshVolumes"
-      >
-        {{ volumesRefreshing ? '刷新中' : '刷新' }}
-      </button>
-    </h2>
-    <div class="vol-row">
-      <button
-        v-for="volume in volumes"
-        :key="volume.letter"
-        class="vol-card"
-        :class="{ active: activeVolume === `${volume.letter}\\` }"
-        type="button"
-        :disabled="loading"
-        @click="openVolume(volume)"
-      >
-        <span class="vol-name">{{ volume.letter }}</span>
-        <span class="vol-free">{{ human(volume.freeBytes) }} 可用</span>
-        <span class="bar">
-          <span
-            class="bar-fill vol-fill"
-            :style="{ width: `${100 - percent(volume.freeBytes, volume.totalBytes)}%` }"
-          />
-        </span>
-      </button>
-      <button class="vol-card vol-pick" type="button" :disabled="loading" @click="pickDir">
-        选目录
-      </button>
-    </div>
+      <!-- 右栏：磁盘浏览 -->
+      <section class="disk-col disk-col-browse">
+        <div class="col-head">
+          <b>磁盘</b>
+          <button
+            class="texty"
+            type="button"
+            :disabled="volumesRefreshing"
+            title="重新探测有哪些盘（插拔 U 盘后点这里）"
+            @click="refreshVolumes"
+          >
+            {{ volumesRefreshing ? '刷新中' : '刷新' }}
+          </button>
+        </div>
 
-    <!-- 打开目录本身就很快，这一步的等待单独提示，别和体积统计混在一起 -->
-    <p v-if="loading" class="notice loading-line">
-      <span class="spinner" aria-hidden="true" />
-      正在读取目录…
-    </p>
+        <div class="col-body">
+          <div class="vol-row">
+            <button
+              v-for="volume in volumes"
+              :key="volume.letter"
+              class="vol-card"
+              :class="{ active: activeVolume === `${volume.letter}\\` }"
+              type="button"
+              :disabled="loading"
+              @click="openVolume(volume)"
+            >
+              <span class="vol-name">{{ volume.letter }}</span>
+              <span class="vol-free">{{ human(volume.freeBytes) }} 可用</span>
+              <span class="bar">
+                <span
+                  class="bar-fill vol-fill"
+                  :style="{ width: `${100 - percent(volume.freeBytes, volume.totalBytes)}%` }"
+                />
+              </span>
+            </button>
+            <button class="vol-card vol-pick" type="button" :disabled="loading" @click="pickDir">
+              选目录
+            </button>
+          </div>
 
-    <div v-if="crumbs.length > 0" class="toolbar crumb-bar">
-      <button class="texty" type="button" :disabled="crumbs.length <= 1" @click="goUp">
-        上一级
-      </button>
-      <span class="crumbs">
-        <button
-          v-for="(crumb, index) in crumbs"
-          :key="crumb.path"
-          class="crumb"
-          type="button"
-          @click="jumpCrumb(index)"
-        >
-          {{ crumb.label }}
-        </button>
-      </span>
-      <label class="checkline">
-        <input v-model="showHidden" type="checkbox" />
-        <span>显示隐藏项</span>
-      </label>
-    </div>
+          <!-- 打开目录本身就很快，这一步的等待单独提示，别和体积统计混在一起 -->
+          <p v-if="loading" class="notice loading-line">
+            <span class="spinner" aria-hidden="true" />
+            正在读取目录…
+          </p>
 
-    <template v-if="listing">
-      <div class="toolbar">
-        <button
-          class="ghost"
-          type="button"
-          :disabled="selected.size === 0 || rowDeleting.size > 0"
-          @click="askDelete"
-        >
-          删除选中（{{ human(selectedSize) }}）
-        </button>
-        <button
-          class="ghost"
-          type="button"
-          :disabled="selected.size === 0 || Boolean(busy) || rowDeleting.size > 0"
-          @click="startMigrate"
-        >
-          {{ busy === 'plan' ? '计算中' : '迁移选中' }}
-        </button>
-        <button
-          class="ghost"
-          type="button"
-          :disabled="loading || Boolean(busy) || rowDeleting.size > 0"
-          title="清空已记住的体积，下次进入重新扫盘统计"
-          @click="clearCache"
-        >
-          清除缓存
-        </button>
-        <span v-if="selected.size > 0" class="meta">已选 {{ selected.size }} 项</span>
-      </div>
+          <div v-if="crumbs.length > 0" class="toolbar crumb-bar">
+            <button class="texty" type="button" :disabled="crumbs.length <= 1" @click="goUp">
+              上一级
+            </button>
+            <span class="crumbs">
+              <button
+                v-for="(crumb, index) in crumbs"
+                :key="crumb.path"
+                class="crumb"
+                type="button"
+                @click="jumpCrumb(index)"
+              >
+                {{ crumb.label }}
+              </button>
+            </span>
+            <label class="checkline">
+              <input v-model="showHidden" type="checkbox" />
+              <span>显示隐藏项</span>
+            </label>
+          </div>
 
-      <!-- 体积来源：命中缓存时明说，避免和「刚扫完」混淆 -->
-      <p v-if="cachedCount > 0 && !measuring" class="notice cache-line">
-        这一层的体积来自缓存（{{ cachedCount }} 项），点「清除缓存」可重新统计
-      </p>
+          <template v-if="listing">
+            <div class="toolbar">
+              <button
+                class="ghost"
+                type="button"
+                :disabled="selected.size === 0 || rowDeleting.size > 0"
+                @click="askDelete"
+              >
+                删除选中（{{ human(selectedSize) }}）
+              </button>
+              <button
+                class="ghost"
+                type="button"
+                :disabled="selected.size === 0 || Boolean(busy) || rowDeleting.size > 0"
+                @click="startMigrate"
+              >
+                {{ busy === 'plan' ? '计算中' : '迁移选中' }}
+              </button>
+              <button
+                class="ghost"
+                type="button"
+                :disabled="loading || Boolean(busy) || rowDeleting.size > 0"
+                title="清空已记住的体积，下次进入重新扫盘统计"
+                @click="clearCache"
+              >
+                清除缓存
+              </button>
+              <span v-if="selected.size > 0" class="meta">已选 {{ selected.size }} 项</span>
+            </div>
 
-      <!-- 体积统计进度：目录要递归子树，大目录要几十秒，必须让人看到在动 -->
-      <p v-if="measuring" class="notice loading-line">
-        <span class="spinner" aria-hidden="true" />
-        正在统计体积，还有 {{ pendingCount }} 项<template v-if="measuringNames.length > 0">
-          （当前：{{ measuringNames.join('、') }}）</template
-        >，可以边统计边操作
-      </p>
+            <!-- 体积来源：命中缓存时明说，避免和「刚扫完」混淆 -->
+            <p v-if="cachedCount > 0 && !measuring" class="notice cache-line">
+              这一层的体积来自缓存（{{ cachedCount }} 项），点「清除缓存」可重新统计
+            </p>
 
-      <p v-if="nodes.length === 0" class="empty">这个目录是空的</p>
+            <!-- 体积统计进度：目录要递归子树，大目录要几十秒，必须让人看到在动 -->
+            <p v-if="measuring" class="notice loading-line">
+              <span class="spinner" aria-hidden="true" />
+              正在统计体积，还有 {{ pendingCount }} 项<template v-if="measuringNames.length > 0">
+                （当前：{{ measuringNames.join('、') }}）</template
+              >，可以边统计边操作
+            </p>
 
-      <div
-        v-for="node in nodes"
-        :key="node.path"
-        class="row disk-row"
-        :class="{ 'row-busy': rowDeleting.has(node.path) }"
-      >
-        <label class="checkline">
-          <input
-            type="checkbox"
-            :checked="isSelected(node.path)"
-            :disabled="node.state === 'protected' || rowDeleting.has(node.path)"
-            @change="toggle(node.path)"
-          />
-        </label>
-        <span class="disk-size">
-          <!--
+            <p v-if="nodes.length === 0" class="empty">这个目录是空的</p>
+
+            <div
+              v-for="node in nodes"
+              :key="node.path"
+              class="row disk-row"
+              :class="{ 'row-busy': rowDeleting.has(node.path) }"
+            >
+              <label class="checkline">
+                <input
+                  type="checkbox"
+                  :checked="isSelected(node.path)"
+                  :disabled="node.state === 'protected' || rowDeleting.has(node.path)"
+                  @change="toggle(node.path)"
+                />
+              </label>
+              <span class="disk-size">
+                <!--
             三种情况要分开：
               size 有值        → 显示体积
               普通目录、还没算 → 转圈
               受保护/链接目录  → 不统计，显示「—」
             第三类如果也转圈，会永远转下去（它们不进统计队列）。
           -->
-          <template v-if="node.size !== null">{{ human(node.size) }}</template>
-          <template v-else-if="node.kind === 'dir' && node.state === 'normal'">
-            <span class="spinner" aria-hidden="true" />
+                <template v-if="node.size !== null">{{ human(node.size) }}</template>
+                <template v-else-if="node.kind === 'dir' && node.state === 'normal'">
+                  <span class="spinner" aria-hidden="true" />
+                </template>
+                <template v-else>—</template>
+              </span>
+              <span class="rowtext" :title="node.path">
+                <b>
+                  <button
+                    v-if="node.expandable"
+                    class="disk-name link-name"
+                    type="button"
+                    :disabled="rowDeleting.has(node.path)"
+                    @click="openDir(node.path, node.name)"
+                  >
+                    {{ node.name }}/
+                  </button>
+                  <span v-else>{{ node.name }}</span>
+                </b>
+                <span v-if="stateLabel(node)" class="badge muted">{{ stateLabel(node) }}</span>
+                <!-- 这一行正在删：只锁这一行，其他行和页面其他操作照常 -->
+                <span v-if="rowDeleting.has(node.path)" class="badge row-progress">
+                  <span class="spinner" aria-hidden="true" />
+                  {{
+                    (rowDeleting.get(node.path)?.total ?? 1) > 1
+                      ? `删除中 ${rowDeleting.get(node.path)?.done}/${rowDeleting.get(node.path)?.total}`
+                      : '删除中'
+                  }}
+                </span>
+                <span class="rowmeta">
+                  <template v-if="node.files !== null">{{ node.files }} 个文件</template>
+                  <template v-else-if="node.kind === 'dir' && node.state === 'normal'"
+                    >统计中</template
+                  >
+                  <template v-else>不统计</template>
+                  <template v-if="node.note"> · {{ node.note }}</template>
+                </span>
+              </span>
+            </div>
           </template>
-          <template v-else>—</template>
-        </span>
-        <span class="rowtext" :title="node.path">
-          <b>
-            <button
-              v-if="node.expandable"
-              class="disk-name link-name"
-              type="button"
-              :disabled="rowDeleting.has(node.path)"
-              @click="openDir(node.path, node.name)"
-            >
-              {{ node.name }}/
-            </button>
-            <span v-else>{{ node.name }}</span>
-          </b>
-          <span v-if="stateLabel(node)" class="badge muted">{{ stateLabel(node) }}</span>
-          <!-- 这一行正在删：只锁这一行，其他行和页面其他操作照常 -->
-          <span v-if="rowDeleting.has(node.path)" class="badge row-progress">
-            <span class="spinner" aria-hidden="true" />
-            {{
-              (rowDeleting.get(node.path)?.total ?? 1) > 1
-                ? `删除中 ${rowDeleting.get(node.path)?.done}/${rowDeleting.get(node.path)?.total}`
-                : '删除中'
-            }}
-          </span>
-          <span class="rowmeta">
-            <template v-if="node.files !== null">{{ node.files }} 个文件</template>
-            <template v-else-if="node.kind === 'dir' && node.state === 'normal'">统计中</template>
-            <template v-else>不统计</template>
-            <template v-if="node.note"> · {{ node.note }}</template>
-          </span>
-        </span>
-      </div>
-    </template>
 
-    <p v-else class="empty">选一个磁盘或目录开始浏览</p>
+          <p v-else class="empty">选一个磁盘或目录开始浏览</p>
 
-    <!-- 删除确认：列清将要删掉什么，尤其是文件多的时候给个耗时预期 -->
-    <div v-if="pendingDelete" class="confirm">
-      <p>
-        <b>确认删除 {{ pendingDelete.length }} 项？</b>
-      </p>
-      <p class="meta">合计 {{ human(pendingDeleteSize) }} · {{ pendingDeleteFiles }} 个文件</p>
-      <div class="target-list">
-        <div v-for="item in pendingDelete" :key="item.path" class="target-row">
-          <span class="target-name">{{ item.name }}</span>
-          <span class="target-ports">{{ human(item.size) }}</span>
-        </div>
-      </div>
-      <p v-if="pendingDeleteFiles > 1000" class="meta">
-        文件较多，删除会比较久。每一行会显示自己的进度，期间可以继续操作页面。
-      </p>
-      <p class="meta danger-text">删除不可恢复，不进回收站。</p>
-      <div class="toolbar">
-        <button class="ghost danger" type="button" @click="confirmDelete">确认删除</button>
-        <button class="texty" type="button" @click="cancelDelete">取消</button>
-      </div>
-    </div>
+          <!-- 删除确认：列清将要删掉什么，尤其是文件多的时候给个耗时预期 -->
+          <div v-if="pendingDelete" class="confirm">
+            <p>
+              <b>确认删除 {{ pendingDelete.length }} 项？</b>
+            </p>
+            <p class="meta">
+              合计 {{ human(pendingDeleteSize) }} · {{ pendingDeleteFiles }} 个文件
+            </p>
+            <div class="target-list">
+              <div v-for="item in pendingDelete" :key="item.path" class="target-row">
+                <span class="target-name">{{ item.name }}</span>
+                <span class="target-ports">{{ human(item.size) }}</span>
+              </div>
+            </div>
+            <p v-if="pendingDeleteFiles > 1000" class="meta">
+              文件较多，删除会比较久。每一行会显示自己的进度，期间可以继续操作页面。
+            </p>
+            <p class="meta danger-text">删除不可恢复，不进回收站。</p>
+            <div class="toolbar">
+              <button class="ghost danger" type="button" @click="confirmDelete">确认删除</button>
+              <button class="texty" type="button" @click="cancelDelete">取消</button>
+            </div>
+          </div>
 
-    <!-- 迁移计划：先看清用哪种策略、目标在哪、有没有阻塞 -->
-    <div v-if="plan" class="confirm migrate-plan">
-      <p>
-        <b>迁移计划</b>
-      </p>
-      <p class="meta">
-        源：{{ plan.source }}<br />
-        目标：{{ plan.dest }}<br />
-        大小：{{ human(plan.bytes) }} · 策略：{{
-          plan.strategy === 'config'
-            ? '改配置（不留链接）'
-            : plan.strategy === 'move'
-              ? '直接移动（不留链接）'
-              : '移动 + 建 junction'
-        }}
-      </p>
-      <p v-if="plan.configHint" class="meta">
-        将写入 {{ plan.configHint.file }}：<code
-          >{{ plan.configHint.key }}={{ plan.configHint.value }}</code
-        >
-      </p>
-      <p v-for="item in plan.warnings" :key="item" class="meta">{{ item }}</p>
-      <p v-for="item in plan.blockers" :key="item" class="meta danger-text">{{ item }}</p>
-      <div class="toolbar">
-        <button
-          class="ghost danger"
-          type="button"
-          :disabled="plan.blockers.length > 0 || Boolean(busy)"
-          @click="confirmMigrate"
-        >
-          {{ busy === 'migrate' ? `迁移中 ${progress?.done ?? 0}%` : '确认迁移' }}
-        </button>
-        <button class="texty" type="button" @click="cancelMigrate">取消</button>
-      </div>
-    </div>
+          <!-- 迁移计划：先看清用哪种策略、目标在哪、有没有阻塞 -->
+          <div v-if="plan" class="confirm migrate-plan">
+            <p>
+              <b>迁移计划</b>
+            </p>
+            <p class="meta">
+              源：{{ plan.source }}<br />
+              目标：{{ plan.dest }}<br />
+              大小：{{ human(plan.bytes) }} · 策略：{{
+                plan.strategy === 'config'
+                  ? '改配置（不留链接）'
+                  : plan.strategy === 'move'
+                    ? '直接移动（不留链接）'
+                    : '移动 + 建 junction'
+              }}
+            </p>
+            <p v-if="plan.configHint" class="meta">
+              将写入 {{ plan.configHint.file }}：<code
+                >{{ plan.configHint.key }}={{ plan.configHint.value }}</code
+              >
+            </p>
+            <p v-for="item in plan.warnings" :key="item" class="meta">{{ item }}</p>
+            <p v-for="item in plan.blockers" :key="item" class="meta danger-text">{{ item }}</p>
+            <div class="toolbar">
+              <button
+                class="ghost danger"
+                type="button"
+                :disabled="plan.blockers.length > 0 || Boolean(busy)"
+                @click="confirmMigrate"
+              >
+                {{ busy === 'migrate' ? `迁移中 ${progress?.done ?? 0}%` : '确认迁移' }}
+              </button>
+              <button class="texty" type="button" @click="cancelMigrate">取消</button>
+            </div>
+          </div>
 
-    <!-- 删除失败才有这块：点名占用者，给「结束进程再重试」的入口。删成功不列，避免和上面的提示重复 -->
-    <template v-if="deleteResults.length > 0">
-      <h2 class="sect">没删掉的<span class="meta">被占用，结束占用进程后可自动重试</span></h2>
-      <div v-for="item in deleteResults" :key="item.path" class="row">
-        <span class="rowtext" :title="item.path">
-          <b>{{ item.path }}</b>
-          <span class="rowmeta danger-text">{{ item.firstError }}</span>
-          <span v-if="item.holders && item.holders.length > 0" class="rowmeta">
-            占用者：{{
-              item.holders
-                .map((h) =>
-                  h.chain.length > 1
-                    ? `${h.name}（PID ${h.pid}）· ${h.chain.join(' → ')}`
-                    : `${h.name}（PID ${h.pid}）`
-                )
-                .join('、')
-            }}
-          </span>
-          <span v-if="item.holders && item.holders.length > 0" class="holder-actions">
-            <button
-              v-for="h in item.holders"
-              :key="h.pid"
-              class="texty danger"
-              type="button"
-              :disabled="Boolean(killingPid)"
-              :title="h.subtree > 1 ? `这条链路一共 ${h.subtree} 个进程` : undefined"
-              @click="killHolder(h, item)"
-            >
-              {{ killingPid === h.pid ? '结束中' : `结束 ${h.name}` }}
-            </button>
-            <!--
+          <!-- 删除失败才有这块：点名占用者，给「结束进程再重试」的入口。删成功不列，避免和上面的提示重复 -->
+          <template v-if="deleteResults.length > 0">
+            <h2 class="sect">没删掉的<span class="meta">被占用，结束占用进程后可自动重试</span></h2>
+            <div v-for="item in deleteResults" :key="item.path" class="row">
+              <span class="rowtext" :title="item.path">
+                <b>{{ item.path }}</b>
+                <span class="rowmeta danger-text">{{ item.firstError }}</span>
+                <span v-if="item.holders && item.holders.length > 0" class="rowmeta">
+                  占用者：{{
+                    item.holders
+                      .map((h) =>
+                        h.chain.length > 1
+                          ? `${h.name}（PID ${h.pid}）· ${h.chain.join(' → ')}`
+                          : `${h.name}（PID ${h.pid}）`
+                      )
+                      .join('、')
+                  }}
+                </span>
+                <span v-if="item.holders && item.holders.length > 0" class="holder-actions">
+                  <button
+                    v-for="h in item.holders"
+                    :key="h.pid"
+                    class="texty danger"
+                    type="button"
+                    :disabled="Boolean(killingPid)"
+                    :title="h.subtree > 1 ? `这条链路一共 ${h.subtree} 个进程` : undefined"
+                    @click="killHolder(h, item)"
+                  >
+                    {{ killingPid === h.pid ? '结束中' : `结束 ${h.name}` }}
+                  </button>
+                  <!--
               只结束单个进程时，父进程会立刻再拉一个起来。
               有子树时才给这个按钮：没有子进程的话它和上面那个没区别。
             -->
-            <button
-              v-for="h in item.holders.filter((x) => x.subtree > 1)"
-              :key="`tree-${h.pid}`"
-              class="texty danger"
-              type="button"
-              :disabled="Boolean(killingPid)"
-              @click="killHolderTree(h, item)"
-            >
-              结束整条链路（{{ h.subtree }} 个）
-            </button>
-          </span>
-        </span>
-      </div>
-    </template>
+                  <button
+                    v-for="h in item.holders.filter((x) => x.subtree > 1)"
+                    :key="`tree-${h.pid}`"
+                    class="texty danger"
+                    type="button"
+                    :disabled="Boolean(killingPid)"
+                    @click="killHolderTree(h, item)"
+                  >
+                    结束整条链路（{{ h.subtree }} 个）
+                  </button>
+                </span>
+              </span>
+            </div>
+          </template>
 
-    <template v-if="logs.length > 0">
-      <h2 class="sect">迁移记录</h2>
-      <div v-for="entry in logs" :key="`${entry.at}-${entry.source}`" class="row">
-        <span class="rowtext" :title="entry.source">
-          <b>{{ entry.source }}</b>
-          <span class="rowmeta">
-            → {{ entry.dest }} · {{ human(entry.movedBytes) }} ·
-            {{ entry.strategy === 'config' ? '改配置' : 'junction' }}
-          </span>
-        </span>
-        <button
-          v-if="!entry.restored"
-          class="texty"
-          type="button"
-          :disabled="Boolean(busy)"
-          @click="doRestore(entry)"
-        >
-          还原
-        </button>
-        <span v-else class="badge muted">已还原</span>
-      </div>
-    </template>
+          <template v-if="logs.length > 0">
+            <h2 class="sect">迁移记录</h2>
+            <div v-for="entry in logs" :key="`${entry.at}-${entry.source}`" class="row">
+              <span class="rowtext" :title="entry.source">
+                <b>{{ entry.source }}</b>
+                <span class="rowmeta">
+                  → {{ entry.dest }} · {{ human(entry.movedBytes) }} ·
+                  {{ entry.strategy === 'config' ? '改配置' : 'junction' }}
+                </span>
+              </span>
+              <button
+                v-if="!entry.restored"
+                class="texty"
+                type="button"
+                :disabled="Boolean(busy)"
+                @click="doRestore(entry)"
+              >
+                还原
+              </button>
+              <span v-else class="badge muted">已还原</span>
+            </div>
+          </template>
+        </div>
+      </section>
+    </div>
   </section>
 </template>
+
+<style scoped>
+/* ============================================================
+   磁盘页：左右分栏
+   ------------------------------------------------------------
+   左边推荐清理、右边磁盘浏览，两件事永远同时可见。
+   两栏各自独立滚动：左栏条目多时不会把右栏的目录列表推下去。
+   ============================================================ */
+.disk-page {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+}
+
+/* 页面铺满内容区，两栏才有确定高度可分 */
+:global(.content:has(> .disk-page)) {
+  overflow: hidden;
+}
+
+.disk-split {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  /*
+   * 左栏宽度按比例给，不用 minmax(280px, 360px) —— 那个在有空间时
+   * 会直接取上限 360，把右栏挤到只剩 280。主内容区宽度随窗口变
+   * （侧栏固定 250px），这里用 clamp 让左栏占三成、封顶 340，
+   * 剩下的都给右栏的目录列表。
+   */
+  grid-template-columns: clamp(260px, 32%, 340px) minmax(0, 1fr);
+  gap: 12px;
+  align-items: stretch;
+}
+
+.disk-col {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--panel);
+}
+
+/* 推荐清理那栏用青色描边，和右栏区分开 */
+.disk-col-sug {
+  border-color: rgba(34, 211, 238, 0.22);
+  background: linear-gradient(165deg, rgba(34, 211, 238, 0.06), rgba(255, 255, 255, 0.015));
+}
+
+.col-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  padding: 10px 13px;
+  border-bottom: 1px solid var(--line);
+}
+
+.col-head b {
+  color: #dbe2ee;
+  font-size: var(--fs-title);
+  font-weight: 700;
+  line-height: var(--lh-tight);
+}
+
+.col-head .meta {
+  margin: 0;
+  color: var(--faint);
+  font-size: var(--fs-caption);
+  font-weight: 500;
+}
+
+.col-head .texty {
+  margin-left: auto;
+}
+
+.col-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px 8px 10px;
+}
+
+.col-toolbar {
+  margin: 4px 0 2px;
+}
+
+.col-meta {
+  margin: 0 0 4px;
+  color: var(--faint);
+  font-size: var(--fs-caption);
+}
+
+/* 右栏的目录列表和统计提示不需要额外上边距 */
+.disk-col-browse .col-body {
+  padding: 10px 12px 12px;
+}
+
+.disk-col-browse .col-body > .toolbar:first-child {
+  margin-top: 0;
+}
+
+/* 左栏里的推荐行压紧一点：340px 宽放不下原来那么松的间距 */
+.disk-col-sug .sug-row {
+  gap: 8px;
+  padding: var(--row-pad-y) 4px;
+}
+
+.disk-col-sug .sug-size {
+  width: 62px;
+}
+
+/*
+ * 窄窗口：两栏改上下，避免各自被压得没法读。
+ *
+ * 阈值按「主内容区」的宽度算，不是窗口宽度：侧栏占 250px，
+ * 窗口 1280 时主区只剩约 1030，左栏 340 + 右栏 690 刚好够。
+ * 所以阈值定在 940 —— 再窄才真的放不下两栏。
+ */
+@media (max-width: 940px) {
+  .disk-split {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(180px, 40%) minmax(0, 1fr);
+  }
+}
+</style>
