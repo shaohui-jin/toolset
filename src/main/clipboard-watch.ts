@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from '
 import { join } from 'node:path'
 import type { ClipItem } from '../shared/contract'
 import { looksSensitive } from './clipboard-filter'
+import { normalizeClipboardText } from './clipboard-encoding'
 
 /**
  * 剪贴板历史。
@@ -130,11 +131,35 @@ async function poll(): Promise<void> {
   // 文本那份才是用户真正复制的东西。
   if (text) {
     if (text.length > MAX_TEXT) text = text.slice(0, MAX_TEXT)
+
+    /*
+     * 敏感判定必须在编码修复之前。
+     *
+     * 顺序反过来的话，一段被误解的凭据可能先被「修复」成可读文本，
+     * 就绕过了下面的过滤 —— 那是把密码记进历史，比乱码严重得多。
+     */
+    if (looksSensitive(text)) return
+
+    /*
+     * 修 GBK 被当成 UTF-16 读的乱码。
+     *
+     * 返回 null 表示「确实是乱码，但还原不出来」—— 这种读不懂的字节
+     * 记进历史只会让人以为工具坏了，直接丢。
+     */
+    const normalized = normalizeClipboardText(text)
+    if (normalized === null) return
+    text = normalized
+
+    /*
+     * 指纹用修复后的文本算。
+     *
+     * 用原始文本的话，同一段内容每次被误解都会算出一个新指纹，
+     * 于是历史里反复出现同一条 —— 这正是之前看到「拖图片到这里追加」
+     * 和乱码交替出现的原因。
+     */
     const fp = fingerprint(text, '')
     if (fp === lastFingerprint) return
     lastFingerprint = fp
-
-    if (looksSensitive(text)) return
 
     const next = [
       { id: randomUUID(), kind: 'text' as const, text, thumb: '', at: Date.now(), pinned: false },
