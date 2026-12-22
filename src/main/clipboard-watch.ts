@@ -5,6 +5,8 @@ import { join } from 'node:path'
 import type { ClipItem } from '../shared/contract'
 import { looksSensitive } from './clipboard-filter'
 import { normalizeClipboardText } from './clipboard-encoding'
+import { looksUnreadable, shouldIgnoreOwner } from './clipboard-owner'
+import { readClipboardOwner } from './clipboard-owner-io'
 
 /**
  * 剪贴板历史。
@@ -35,7 +37,30 @@ let store: ClipStore | null = null
 let items: ClipItem[] = []
 let paused = false
 let timer: NodeJS.Timeout | null = null
-/** 上一次看到的剪贴板内容指纹，用来判断是否变化。 */
+/**
+ * 是否有一轮 poll 正在跑。
+ *
+ * 防重入用。poll 里有 await（查所有者要 200–400ms），
+ * 而 setInterval 每 500ms 就起一次新的 —— 不加这个的话，
+ * 上一次还挂在 await 上，下一次已经从头跑起来，多个 poll 并发地
+ * 走到「记指纹」之前，同一段内容就会被记好几遍。
+ */
+let polling = false
+/**
+ * 调度链的代号。start() 每次自增，旧链看到代号变了就停。
+ * 热重载或测试里重复调用 start() 时，靠它断掉上一轮的循环。
+ */
+let generation = 0
+/**
+ * 上一次记过的内容指纹。
+ *
+ * 这里存的是**修复编码之后**的文本指纹，不是剪贴板里的原始字节。
+ *
+ * 为什么不用原始字节：同一段内容可能以两种形态出现在剪贴板里 ——
+ * 「拖图片到这里追加」和它的 GBK 误解形态。用原始字节算指纹的话，
+ * 两者交替写入时每次都算「内容变了」，同一句话会被记几十遍。
+ * 用修复后的文本算，两种形态归一，去重才真正生效。
+ */
 let lastFingerprint = ''
 let onChanged: (() => void) | null = null
 
@@ -96,6 +121,11 @@ function fingerprint(text: string, imageHash: string): string {
     .digest('hex')
 }
 
+/** 记下「这个内容已经见过了」。传的是修复编码之后的文本。 */
+function markSeen(text: string, imageHash = ''): void {
+  lastFingerprint = fingerprint(text, imageHash)
+}
+
 /**
  * 启动时把当前剪贴板内容当成「已经见过」。
  *
@@ -106,19 +136,47 @@ async function seedFingerprint(): Promise<void> {
   try {
     const text = await clipboard.readText()
     if (text) {
-      lastFingerprint = fingerprint(text.slice(0, MAX_TEXT), '')
+      markSeen(text.slice(0, MAX_TEXT))
       return
     }
     const image = await readImageFromClipboard()
-    if (image) lastFingerprint = fingerprint('', image.hash)
+    if (image) markSeen('', image.hash)
   } catch {
     // 读不到就让它记第一条，不影响功能。
   }
 }
 
+/**
+ * 轮询一次剪贴板。
+ *
+ * 整条管线按固定顺序走，每一步只有一个职责：
+ *
+ *   1. 防重入        —— 上一次没跑完就跳过这一轮
+ *   2. 读内容        —— 文本优先，没有文本才看图片
+ *   3. 敏感判定      —— 必须在编码修复之前（见下方注释）
+ *   4. 编码修复      —— GBK 误解的乱码还原成正确文本
+ *   5. 去重          —— 用**修复后**的内容判，两种形态归一
+ *   6. 来源判定      —— 命令行工具写的、读不懂的，丢掉
+ *   7. 落盘          —— 记指纹 + 入库
+ *
+ * 第 1 步是关键。之前没有它：`poll` 里查所有者要 200–400ms，
+ * 而 `setInterval` 每 500ms 就起一次新的 —— 上一次还挂在 await 上，
+ * 下一次已经从头跑起来。多个 poll 并发地走到「记指纹」之前，
+ * 于是同一段内容被记好几遍。历史里那些重复就是这么来的。
+ */
 async function poll(): Promise<void> {
   if (paused) return
+  // 上一次还没跑完就跳过。宁可晚 500ms 看到内容，也不要并发重复记录。
+  if (polling) return
+  polling = true
+  try {
+    await pollOnce()
+  } finally {
+    polling = false
+  }
+}
 
+async function pollOnce(): Promise<void> {
   let text = ''
   try {
     text = await clipboard.readText()
@@ -130,54 +188,83 @@ async function poll(): Promise<void> {
   // 有文本时优先按文本处理：很多程序同时写 text 和 image，
   // 文本那份才是用户真正复制的东西。
   if (text) {
-    if (text.length > MAX_TEXT) text = text.slice(0, MAX_TEXT)
-
-    /*
-     * 敏感判定必须在编码修复之前。
-     *
-     * 顺序反过来的话，一段被误解的凭据可能先被「修复」成可读文本，
-     * 就绕过了下面的过滤 —— 那是把密码记进历史，比乱码严重得多。
-     */
-    if (looksSensitive(text)) return
-
-    /*
-     * 修 GBK 被当成 UTF-16 读的乱码。
-     *
-     * 返回 null 表示「确实是乱码，但还原不出来」—— 这种读不懂的字节
-     * 记进历史只会让人以为工具坏了，直接丢。
-     */
-    const normalized = normalizeClipboardText(text)
-    if (normalized === null) return
-    text = normalized
-
-    /*
-     * 指纹用修复后的文本算。
-     *
-     * 用原始文本的话，同一段内容每次被误解都会算出一个新指纹，
-     * 于是历史里反复出现同一条 —— 这正是之前看到「拖图片到这里追加」
-     * 和乱码交替出现的原因。
-     */
-    const fp = fingerprint(text, '')
-    if (fp === lastFingerprint) return
-    lastFingerprint = fp
-
-    const next = [
-      { id: randomUUID(), kind: 'text' as const, text, thumb: '', at: Date.now(), pinned: false },
-      ...items
-    ]
-    await trim(next)
-    onChanged?.()
+    await handleText(text.slice(0, MAX_TEXT))
     return
   }
 
-  // 没有文本时看图片。
+  await handleImage()
+}
+
+async function handleText(raw: string): Promise<void> {
+  /*
+   * 敏感判定必须在编码修复之前。
+   *
+   * 顺序反过来的话，一段被误解的凭据可能先被「修复」成可读文本，
+   * 就绕过了过滤 —— 那是把密码记进历史，比乱码严重得多。
+   */
+  if (looksSensitive(raw)) return
+
+  /*
+   * 编码修复：GBK 字节被当成 UTF-16 读的乱码还原回正确文本。
+   * 返回 null 表示「确实是乱码但还原不出来」，这种不记。
+   */
+  const normalized = normalizeClipboardText(raw)
+  if (normalized === null) {
+    markSeen(raw)
+    return
+  }
+
+  /*
+   * 去重用修复后的文本。
+   *
+   * 同一段内容可能以两种形态出现在剪贴板里（正常 UTF-8 和它的 GBK
+   * 误解形态）。指纹算修复后的文本，两者归一，交替写入也只记一条。
+   * 算原始字节的话每次交替都算「变了」，同一句话会被记几十遍。
+   */
+  const fp = fingerprint(normalized, '')
+  if (fp === lastFingerprint) return
+
+  /*
+   * 来源判定：只在内容可疑时才查。
+   *
+   * 这里踩过一个坑：如果对所有文本都查所有者，就会形成死循环 ——
+   * 查所有者要起 PowerShell，而 PowerShell 启动会短暂改动剪贴板，
+   * 于是下一轮又看到「内容变了」，又记一条，又查一次……
+   * 实测一次测试能滚出近 200 条。
+   *
+   * 所以只在内容本身就可疑（读不懂）时才查一次。正常内容直接放行，
+   * 不为它起进程。`clip.exe` 那种拿不到所有者的场景由内容判据兜底。
+   */
+  const suspicious = looksUnreadable(normalized)
+  const rejected = suspicious && shouldIgnoreOwner(await readClipboardOwner())
+
+  // 指纹在这里就记下，被拒的也记：不然下一轮又判成「内容变了」，
+  // 会为了同一条内容反复查所有者。
+  markSeen(normalized)
+  if (rejected) return
+
+  const next = [
+    {
+      id: randomUUID(),
+      kind: 'text' as const,
+      text: normalized,
+      thumb: '',
+      at: Date.now(),
+      pinned: false
+    },
+    ...items
+  ]
+  await trim(next)
+  onChanged?.()
+}
+
+async function handleImage(): Promise<void> {
   const image = await readImageFromClipboard()
   if (!image) return
 
   const { hash, png } = image
-  const fp = fingerprint('', hash)
-  if (fp === lastFingerprint) return
-  lastFingerprint = fp
+  if (fingerprint('', hash) === lastFingerprint) return
+  markSeen('', hash)
 
   const dir = imageDir()
   try {
@@ -313,14 +400,33 @@ export async function start(onChange: () => void): Promise<void> {
 
   await seedFingerprint()
 
-  if (timer) clearInterval(timer)
-  timer = setInterval(() => {
-    void poll()
-  }, POLL_MS)
+  if (timer) clearTimeout(timer)
+
+  /*
+   * 自调度而不是 setInterval。
+   *
+   * poll 里有 await，setInterval 会按固定间隔硬起新的一轮，导致并发重入。
+   * 改成「跑完这一轮，再排下一轮」：间隔永远是「上一轮结束 + POLL_MS」，
+   * 既不会并发，也不会漏检。
+   *
+   * generation 用来断掉旧链：start() 被调用多次时（热重载、测试），
+   * 上一轮的闭包还在，光清 timer 挡不住它继续 schedule。
+   */
+  const myGeneration = ++generation
+  const schedule = (): void => {
+    if (myGeneration !== generation) return
+    timer = setTimeout(() => {
+      if (myGeneration !== generation) return
+      void poll().finally(() => {
+        if (myGeneration === generation) schedule()
+      })
+    }, POLL_MS)
+  }
+  schedule()
 }
 
 export function stop(): void {
-  if (timer) clearInterval(timer)
+  if (timer) clearTimeout(timer)
   timer = null
 }
 
@@ -370,12 +476,12 @@ export async function copyToClipboard(id: string): Promise<void> {
     const blob = new Blob([readFileSync(file)], { type: 'image/png' })
     const entry = new ClipboardItem({ 'image/png': blob })
     await clipboard.write([entry])
-    lastFingerprint = fingerprint('', item.thumb)
+    markSeen('', item.thumb)
     return
   }
 
   await clipboard.writeText(item.text)
-  lastFingerprint = fingerprint(item.text, '')
+  markSeen(item.text)
 }
 
 /** 从磁盘读图片。读不出来返回 null，由调用方决定怎么提示。 */
