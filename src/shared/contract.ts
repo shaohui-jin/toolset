@@ -668,6 +668,174 @@ export interface ProxyApplyResult {
   actual: ProxyActual
 }
 
+/* ---------- 数据库 ---------- */
+
+/**
+ * 支持哪些库。
+ *
+ * SQL 系（postgres / mysql / mariadb / mssql / sqlite）共用一套表格 UI；
+ * mongodb 是文档库，查询语言与结果形状都不同，单独一套。
+ */
+export type DbKind = 'postgres' | 'mysql' | 'mariadb' | 'mssql' | 'sqlite' | 'mongodb'
+
+/**
+ * 一个已保存的数据库连接。
+ *
+ * 密码永远不出主进程：这里只有 `hasPassword`，页面拿不到明文。
+ * 编辑时 password 传空串表示「沿用已保存的那个」。
+ */
+export interface DbInstance {
+  id: string
+  name: string
+  kind: DbKind
+  /** 主机。sqlite 为空串（走文件）。 */
+  host: string
+  port: number
+  /** 默认数据库名。sqlite 存文件路径。 */
+  database: string
+  username: string
+  hasPassword: boolean
+  /** 是否用 SSL 连接。sqlite 忽略。 */
+  ssl: boolean
+}
+
+export interface DbInstanceInput {
+  /** 空串表示新建。 */
+  id: string
+  name: string
+  kind: DbKind
+  host: string
+  port: number
+  database: string
+  username: string
+  /** 空串表示沿用原密码。 */
+  password: string
+  ssl: boolean
+}
+
+/** 一张表或视图。 */
+export interface DbTable {
+  /** 表名。可能带 schema 前缀（如 public.users）。 */
+  name: string
+  /** 显示用的短名。 */
+  label: string
+  kind: 'table' | 'view'
+  /** 归属的 schema / 库。sqlite 为 main。 */
+  schema: string
+}
+
+export interface DbColumn {
+  name: string
+  /** 原始类型，例如 varchar(64)。 */
+  rawType: string
+  /** 归一后的类型，用于界面配色与对齐。 */
+  type: string
+  nullable: boolean
+  /** 是否主键。 */
+  primary: boolean
+  defaultValue: string | null
+}
+
+/**
+ * 一列的筛选条件。
+ *
+ * 只支持这几种操作符，够覆盖日常查数据：
+ *   contains  LIKE %值%
+ *   eq        = 值
+ *   gt / lt   > / <
+ *   notnull   非空
+ *   null      为空
+ *
+ * 不提供自由输入操作符 —— 那等于让界面拼任意 SQL 片段，
+ * 又回到「解析用户输入」的老问题。
+ */
+export type DbFilterOp = 'contains' | 'eq' | 'gt' | 'lt' | 'notnull' | 'null'
+
+export interface DbFilter {
+  column: string
+  op: DbFilterOp
+  /** 值。notnull / null 时忽略。 */
+  value: string
+}
+
+/**
+ * 一组筛选条件。
+ *
+ * 为什么要分组：
+ *   `AND` 和 `OR` 混用时 SQL 有优先级（`AND` 高于 `OR`），扁平列表里
+ *   加一个 OR 开关会让结果和用户以为的不一样 —— `A AND B OR C` 实际是
+ *   `(A AND B) OR C`，多数人读成 `A AND (B OR C)`。
+ *
+ * 所以结构上就限制成两层，语义无歧义：
+ *   - **组内**条件一律 AND
+ *   - **组间**一律 OR
+ *   生成 `(A AND B) OR (C AND D)`
+ *
+ * 这覆盖了绝大多数真实需求（「这批 或者 那批」），也不需要用户理解优先级。
+ */
+export interface DbFilterGroup {
+  /** 组唯一键，界面渲染用（重排/删除时不能靠下标）。 */
+  id: string
+  /** 组内的条件，彼此 AND。 */
+  filters: DbFilter[]
+}
+
+/** 文档库（MongoDB）的一条记录。 */
+export interface DbDocument {
+  /** 原始 JSON 文本，界面自己格式化展示。 */
+  json: string
+}
+
+/** 一次查询的结果。 */
+export interface DbQueryResult {
+  columns: { name: string; type: string }[]
+  rows: unknown[][]
+  rowCount: number
+  durationMs: number
+  /** 实际执行的 SQL / 查询，界面要显示它。 */
+  sql: string
+  /**
+   * 这条语句绑定的参数。
+   *
+   * `sql` 里是占位符（`?` / `$1` / `@p1`），值在这里。
+   * 界面为了让人看懂「真正在跑什么」，会用 inlineParams 把值填回去显示 ——
+   * 但执行始终走参数化，不拼字符串。
+   */
+  params?: unknown[]
+  /**
+   * 文档库的结果。SQL 系为 undefined。
+   *
+   * MongoDB 的文档字段不固定、可嵌套，塞进表格会丢结构 ——
+   * 所以单独给一份原始 JSON，界面用可折叠的树展示。
+   */
+  documents?: string[]
+}
+
+/** 连接成功后能看到的库与表。 */
+export interface DbCatalog {
+  /** 有哪些库（sqlite 只有一个）。 */
+  databases: string[]
+  /** 当前选中的库。 */
+  current: string
+  tables: DbTable[]
+  /**
+   * 这个连接是文档库。
+   *
+   * 界面据此切到另一套 UI：集合列表 + JSON 查询 + 文档树，
+   * 而不是表格。不靠 DbKind 判断是为了让页面只关心「是不是文档库」。
+   */
+  document?: boolean
+}
+
+export interface DbTestResult {
+  /** 连上了没有。 */
+  ok: boolean
+  /** 服务端版本，连上时给。 */
+  version: string
+  /** 表数量，用来确认权限够不够。 */
+  tableCount: number
+}
+
 /* ---------- 剪贴板 ---------- */
 
 /**
@@ -1042,6 +1210,39 @@ export interface ToolsetApi {
   /** 还原 hosts 到首次改动之前的备份。会弹 UAC。 */
   hostsRestore: () => Promise<Result<HostsApplyResult>>
 
+  /* 数据库 */
+  dbInstances: () => Promise<Result<DbInstance[]>>
+  dbSaveInstance: (input: DbInstanceInput) => Promise<Result<DbInstance[]>>
+  dbRemoveInstance: (id: string) => Promise<Result<DbInstance[]>>
+  /** 只测连通性，不改任何东西。 */
+  dbTest: (id: string) => Promise<Result<DbTestResult>>
+  /** 连上并读出库与表。 */
+  dbCatalog: (id: string, database?: string) => Promise<Result<DbCatalog>>
+  /** 读某张表的列定义。schema 与表名分开传，表名里的点号不会被误拆。 */
+  dbColumns: (id: string, schema: string, table: string) => Promise<Result<DbColumn[]>>
+  /**
+   * 执行查询。
+   *
+   * SQL 系收 SQL 文本；文档库（MongoDB）收 JSON 过滤器，
+   * 并通过 database / collection 指定目标集合。
+   * params 用于筛选条件的占位符，不拼进 SQL。
+   */
+  dbQuery: (
+    id: string,
+    sql: string,
+    options?: {
+      limit?: number
+      offset?: number
+      database?: string
+      collection?: string
+      params?: unknown[]
+    }
+  ) => Promise<Result<DbQueryResult>>
+  /** 断开连接，释放连接池。 */
+  dbDisconnect: (id: string) => Promise<Result<null>>
+  /** 选一个 SQLite 文件。 */
+  dbPickFile: () => Promise<Result<string | null>>
+
   /* 项目 */
   /** 读清单并读出每个项目的当前状态。打开页面用，不改扫描时间。 */
   projectsScan: (roots?: string[]) => Promise<Result<ProjectScan>>
@@ -1201,6 +1402,15 @@ export const IPC = {
   imagePick: 'image:pick',
   imageSave: 'image:save',
   hostsRestore: 'hosts:restore',
+  dbInstances: 'db:instances',
+  dbSaveInstance: 'db:save-instance',
+  dbRemoveInstance: 'db:remove-instance',
+  dbTest: 'db:test',
+  dbCatalog: 'db:catalog',
+  dbColumns: 'db:columns',
+  dbQuery: 'db:query',
+  dbDisconnect: 'db:disconnect',
+  dbPickFile: 'db:pick-file',
   registryState: 'registry:state',
   registryTest: 'registry:test',
   registrySet: 'registry:set',

@@ -9,6 +9,8 @@ import type {
   JenkinsParam
 } from '../../../shared/contract'
 import PageHead from '../components/PageHead.vue'
+import SearchSelect from '../components/SearchSelect.vue'
+import JenkinsForm from '../components/JenkinsForm.vue'
 
 /**
  * Jenkins：不开网页也能打包。
@@ -35,6 +37,11 @@ import PageHead from '../components/PageHead.vue'
 const instances = ref<JenkinsInstance[]>([])
 const activeId = ref('')
 const active = computed(() => instances.value.find((item) => item.id === activeId.value) ?? null)
+
+/** 实例下拉的选项。 */
+const instanceOptions = computed(() =>
+  instances.value.map((item) => ({ value: item.id, label: item.name }))
+)
 
 /** 设置面板：平时收起来，只在改配置时展开。 */
 const settingsOpen = ref(false)
@@ -233,7 +240,21 @@ const shownDuration = computed(() => {
 
 /* ---------- 实例管理 ---------- */
 
+/**
+ * 打开/收起某个实例的行内表单。
+ *
+ * 传 instance = 编辑它（再点一次同一行则收起）；不传 = 新增。
+ * 「收起」这个行为很重要：同一行反复点不该反复重填。
+ */
 function openForm(instance?: JenkinsInstance): void {
+  settingsOpen.value = true
+
+  // 点的是正在编辑的那一行 → 收起
+  if (instance && formOpen.value && editingId.value === instance.id) {
+    closeForm()
+    return
+  }
+
   editingId.value = instance?.id ?? ''
   form.value = {
     name: instance?.name ?? '',
@@ -245,11 +266,11 @@ function openForm(instance?: JenkinsInstance): void {
   }
   formError.value = null
   formOpen.value = true
-  settingsOpen.value = true
 }
 
 function closeForm(): void {
   formOpen.value = false
+  editingId.value = ''
   formError.value = null
 }
 
@@ -285,9 +306,10 @@ async function saveInstance(): Promise<void> {
   }
   instances.value = result.data
   activeId.value = editingId.value || (result.data.at(-1)?.id ?? '')
-  formOpen.value = false
-  settingsOpen.value = false
-  notice.value = `已保存「${form.value.name}」`
+  const savedName = form.value.name.trim()
+  // 只收起表单，设置面板留着 —— 刚保存完通常还要看一眼列表或接着改
+  closeForm()
+  notice.value = `已保存「${savedName}」`
 }
 
 async function removeInstance(instance: JenkinsInstance): Promise<void> {
@@ -617,6 +639,11 @@ function isChecked(name: string): boolean {
   return values.value[name] === 'true'
 }
 
+/** choice 类参数的候选。 */
+function choicesOf(param: JenkinsParam): { value: string; label: string }[] {
+  return param.choices.map((choice) => ({ value: choice, label: choice }))
+}
+
 function toggle(name: string, checked: boolean): void {
   values.value[name] = checked ? 'true' : 'false'
 }
@@ -902,14 +929,14 @@ onUnmounted(() => {
     <!-- 顶栏：页头统一样式，右侧放实例切换与设置 -->
     <PageHead icon="jenkins" title="Jenkins" :sub="active?.url ?? '还没有配置实例'">
       <template #actions>
-        <select
+        <SearchSelect
           v-if="instances.length > 0"
-          class="jselect ctl-sm"
-          :value="activeId"
-          @change="switchInstance(($event.target as HTMLSelectElement).value)"
-        >
-          <option v-for="item in instances" :key="item.id" :value="item.id">{{ item.name }}</option>
-        </select>
+          :model-value="activeId"
+          :options="instanceOptions"
+          :min-width="150"
+          class="jselect"
+          @update:model-value="switchInstance"
+        />
         <button
           v-if="active"
           class="texty"
@@ -925,20 +952,11 @@ onUnmounted(() => {
       </template>
     </PageHead>
 
-    <!-- 设置：平时收起，展开才占地方 -->
+    <!-- 设置：实例列表，编辑就地展开在该行下方 -->
     <div v-if="settingsOpen" class="jpanel">
       <div class="toolbar jtoolbar">
-        <button class="ghost" type="button" @click="openForm(active ?? undefined)">编辑</button>
-        <button class="ghost" type="button" @click="openForm()">新增</button>
-        <button
-          v-if="active"
-          class="texty danger"
-          type="button"
-          :disabled="formBusy"
-          @click="removeInstance(active)"
-        >
-          删除
-        </button>
+        <button class="ghost primary" type="button" @click="openForm()">新增实例</button>
+        <span v-if="instances.length > 0" class="meta">共 {{ instances.length }} 个</span>
         <button
           class="texty"
           type="button"
@@ -949,55 +967,59 @@ onUnmounted(() => {
         </button>
       </div>
 
-      <div v-if="formOpen" class="jform">
-        <div class="inline-fields">
-          <label class="field">
-            <span>名称</span>
-            <input
-              v-model="form.name"
-              type="text"
-              placeholder="例如：公司 CI"
+      <!--
+        行内就地编辑：每个实例一行，点「编辑」在**该行下方**展开表单。
+        新增时没有现成行，所以在列表末尾追加草稿行 —— 与数据库页同一套交互。
+      -->
+      <div v-if="instances.length > 0 || formOpen" class="jinst-list">
+        <div v-for="item in instances" :key="item.id" class="jinst-block">
+          <div class="jinst" :class="{ editing: editingId === item.id }">
+            <span class="jinst-name">{{ item.name }}</span>
+            <span v-if="item.id === activeId" class="jinst-badge">当前</span>
+            <span class="jinst-url">{{ item.url }}</span>
+            <span v-if="item.username" class="jinst-meta">{{ item.username }}</span>
+            <span v-if="!item.hasToken" class="jinst-meta warn">未存 Token</span>
+            <button class="texty" type="button" :disabled="formBusy" @click="openForm(item)">
+              {{ editingId === item.id ? '收起' : '编辑' }}
+            </button>
+            <button
+              class="texty danger"
+              type="button"
               :disabled="formBusy"
-            />
-          </label>
-          <label class="field wide">
-            <span>地址</span>
-            <input
-              v-model="form.url"
-              type="text"
-              placeholder="https://jenkins.example.com"
-              :disabled="formBusy"
-            />
-          </label>
-          <label class="field">
-            <span>用户名</span>
-            <input v-model="form.username" type="text" :disabled="formBusy" />
-          </label>
-          <label class="field wide">
-            <span>API Token</span>
-            <input
-              v-model="form.token"
-              type="password"
-              :placeholder="editingId ? '留空表示沿用已保存的' : '在个人设置里生成'"
-              :disabled="formBusy"
-            />
-          </label>
-        </div>
-        <label class="checkline jform-check">
-          <input
-            type="checkbox"
-            :checked="form.allowInsecureTls"
-            :disabled="formBusy"
-            @change="form.allowInsecureTls = ($event.target as HTMLInputElement).checked"
+              @click="removeInstance(item)"
+            >
+              删除
+            </button>
+          </div>
+
+          <JenkinsForm
+            v-if="editingId === item.id && formOpen"
+            :model-value="form"
+            editing
+            :busy="formBusy"
+            :error="formError"
+            @update:model-value="(value) => (form = value)"
+            @save="saveInstance"
+            @cancel="closeForm"
           />
-          允许这个主机的自签证书
-        </label>
-        <p v-if="formError" class="notice danger">{{ formError }}</p>
-        <div class="toolbar jtoolbar">
-          <button class="ghost primary" type="button" :disabled="formBusy" @click="saveInstance">
-            {{ formBusy ? '保存中' : '保存' }}
-          </button>
-          <button class="texty" type="button" :disabled="formBusy" @click="closeForm">取消</button>
+        </div>
+
+        <!-- 新增：列表末尾的草稿行 -->
+        <div v-if="formOpen && !editingId" class="jinst-block">
+          <div class="jinst draft">
+            <span class="jinst-name">{{ form.name.trim() || '新实例' }}</span>
+            <span class="jinst-url">{{ form.url || '（还没填地址）' }}</span>
+            <span class="meta">未保存</span>
+          </div>
+          <JenkinsForm
+            :model-value="form"
+            :editing="false"
+            :busy="formBusy"
+            :error="formError"
+            @update:model-value="(value) => (form = value)"
+            @save="saveInstance"
+            @cancel="closeForm"
+          />
         </div>
       </div>
 
@@ -1124,15 +1146,14 @@ onUnmounted(() => {
               :class="{ wide: param.kind === 'text' }"
             >
               <span :title="param.type">{{ param.name }}</span>
-              <select
+              <SearchSelect
                 v-if="param.kind === 'choice'"
-                v-model="values[param.name]"
+                :model-value="values[param.name] ?? ''"
+                :options="choicesOf(param)"
+                :min-width="140"
                 :disabled="running"
-              >
-                <option v-for="choice in param.choices" :key="choice" :value="choice">
-                  {{ choice }}
-                </option>
-              </select>
+                @update:model-value="(value: string) => (values[param.name] = value)"
+              />
               <label v-else-if="param.kind === 'boolean'" class="checkline">
                 <input
                   type="checkbox"
@@ -1327,21 +1348,90 @@ onUnmounted(() => {
   margin: 0;
 }
 
-.jform {
-  margin: 0 0 10px;
-  padding: 12px 14px;
+/* 实例列表：每行可展开编辑 */
+.jinst-list {
+  display: flex;
+  flex-direction: column;
   border: 1px solid var(--line);
   border-radius: var(--radius-card);
   background: var(--panel);
+  overflow: hidden;
 }
 
-.jform .inline-fields {
-  margin: 0 0 10px;
+/* 一个实例：行 + 它下面可能展开的表单 */
+.jinst-block {
+  display: flex;
+  flex-direction: column;
 }
 
-/* 复选框一行，和上面的输入行、下面的按钮各留 10px，别一处贴一处松 */
-.jform-check {
-  margin: 0 0 10px;
+.jinst-block + .jinst-block {
+  border-top: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.jinst {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: var(--row-pad-y) 12px;
+  font-size: var(--fs-meta);
+  line-height: var(--lh-tight);
+  transition: background 0.12s;
+}
+
+.jinst:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+/* 正在编辑的那一行：左侧青色竖条，和展开的表单连成一块 */
+.jinst.editing {
+  background: rgba(34, 211, 238, 0.07);
+  box-shadow: inset 2px 0 0 var(--ok);
+}
+
+/* 新增时的草稿行：压暗 + 斜体，表示还没落盘 */
+.jinst.draft {
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.jinst.draft .jinst-name {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.jinst-name {
+  flex: none;
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.jinst-badge {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: rgba(34, 211, 238, 0.16);
+  color: var(--accent);
+  font-size: var(--fs-caption);
+  font-weight: 700;
+}
+
+.jinst-url {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--faint);
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jinst-meta {
+  flex: none;
+  color: var(--faint);
+  font-size: var(--fs-caption);
+}
+
+.jinst-meta.warn {
+  color: var(--warn);
 }
 
 .jnotice {

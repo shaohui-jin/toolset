@@ -19,6 +19,12 @@ import {
   type HostsApplyResult,
   type ImageSaveInput,
   type ImageSaveResult,
+  type DbCatalog,
+  type DbColumn,
+  type DbInstance,
+  type DbInstanceInput,
+  type DbQueryResult,
+  type DbTestResult,
   type JenkinsBuildEvent,
   type JenkinsBuildState,
   type JenkinsInstance,
@@ -100,6 +106,32 @@ const toolset: ToolsetApi = {
 
   /* hosts：已并入代理页，只剩还原入口 */
   hostsRestore: (): Promise<Result<HostsApplyResult>> => ipcRenderer.invoke(IPC.hostsRestore),
+
+  /* 数据库 */
+  dbInstances: (): Promise<Result<DbInstance[]>> => ipcRenderer.invoke(IPC.dbInstances),
+  dbSaveInstance: (input: DbInstanceInput): Promise<Result<DbInstance[]>> =>
+    ipcRenderer.invoke(IPC.dbSaveInstance, input),
+  dbRemoveInstance: (id: string): Promise<Result<DbInstance[]>> =>
+    ipcRenderer.invoke(IPC.dbRemoveInstance, id),
+  dbTest: (id: string): Promise<Result<DbTestResult>> => ipcRenderer.invoke(IPC.dbTest, id),
+  dbCatalog: (id: string, database?: string): Promise<Result<DbCatalog>> =>
+    ipcRenderer.invoke(IPC.dbCatalog, { id, database }),
+  dbColumns: (id: string, schema: string, table: string): Promise<Result<DbColumn[]>> =>
+    ipcRenderer.invoke(IPC.dbColumns, { id, schema, table }),
+  dbQuery: (
+    id: string,
+    sql: string,
+    options?: {
+      limit?: number
+      offset?: number
+      database?: string
+      collection?: string
+      params?: unknown[]
+    }
+  ): Promise<Result<DbQueryResult>> =>
+    ipcRenderer.invoke(IPC.dbQuery, { id, sql, ...(options ?? {}) }),
+  dbDisconnect: (id: string): Promise<Result<null>> => ipcRenderer.invoke(IPC.dbDisconnect, id),
+  dbPickFile: (): Promise<Result<string | null>> => ipcRenderer.invoke(IPC.dbPickFile),
 
   /* npm 源 */
   registryState: (): Promise<Result<RegistryState>> => ipcRenderer.invoke(IPC.registryState),

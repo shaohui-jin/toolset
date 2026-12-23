@@ -16,7 +16,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test:hooks": "node --test scripts/hooks/*.test.mjs",
-    "test:units": "node --test src/main/*.test.ts",
+    "test:units": "node --test \"src/main/**/*.test.ts\"",
     "verify": "npm run format:check && npm run lint && npm run typecheck && npm run test:hooks && npm run test:units && npm run build",
     "pack:win": "node scripts/pack-win.mjs",
     "pack:dir": "node scripts/pack-win.mjs --dir",
@@ -25,11 +25,16 @@
     "prepare": "husky"
   },
   "dependencies": {
-    "electron-updater": "^6.8.11"
+    "electron-updater": "^6.8.11",
+    "mongodb": "^8.0.0",
+    "mysql2": "^3.27.0",
+    "pg": "^8.23.1",
+    "tedious": "^20.6.0"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
     "@types/node": "^24.10.1",
+    "@types/pg": "^8.23.1",
     "@vitejs/plugin-vue": "6.1.1",
     "electron": "45.7.0",
     "electron-builder": "^26.18.0",

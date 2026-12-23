@@ -68,6 +68,14 @@ export const tools: ToolDef[] = [
     load: () => import('../pages/JenkinsPage.vue')
   },
   {
+    id: 'database',
+    name: '数据库',
+    hint: '连 PostgreSQL / MySQL / SQLite，浏览表、跑 SQL',
+    group: '工作',
+    icon: 'database',
+    load: () => import('../pages/DbPage.vue')
+  },
+  {
     id: 'local',
     name: '本机',
     hint: '端口、服务、启动项、计划任务、已装软件',

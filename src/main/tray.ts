@@ -22,8 +22,11 @@ import { join } from 'node:path'
  * 960 宽是内容区的下限：侧栏占 250，页面左右内边距各 28，
  * 剩下的 654 才够一行放下「端口 + 进程名 + 徽标 + 路径 + 按钮」不换行。
  * 760 时可用宽度只有 454，列表类的行会挤成一团。
+ *
+ * 数据库页有「表列表 + 筛选 + SQL + 结果表」四列结构，960 宽时结果表
+ * 只剩不到 500px，列一多就要横向滚动。加宽 200 到 1160，让表格能多看几列。
  */
-export const PANEL_WIDTH = 960
+export const PANEL_WIDTH = 1160
 export const PANEL_HEIGHT = 760
 
 /**

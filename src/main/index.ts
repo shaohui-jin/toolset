@@ -14,6 +14,7 @@ import { dirname, join } from 'node:path'
 import {
   IPC,
   type ClipItem,
+  type DbInstanceInput,
   type ImageSaveInput,
   type JenkinsBuildState,
   type JenkinsInstanceInput,
@@ -68,6 +69,7 @@ import {
   resolveKill
 } from './ports'
 import * as registry from './registry'
+import * as db from './db'
 import * as update from './update'
 
 /**
@@ -165,6 +167,37 @@ function setupJenkinsStore(): void {
         )
       } catch {
         // 文件不存在或损坏都当作空清单，不影响新建实例。
+        return []
+      }
+    },
+    write: async (items) => {
+      mkdirSync(dirname(file), { recursive: true })
+      await writeFile(file, JSON.stringify(items, null, 2), 'utf8')
+    }
+  })
+}
+
+/**
+ * 数据库连接落到 userData。
+ *
+ * 与 Jenkins 同构：密码只存 safeStorage 加密后的 base64，明文不落盘。
+ */
+function setupDbStore(): void {
+  const file = join(app.getPath('userData'), 'db-instances.json')
+  db.useDbStore({
+    read: async () => {
+      try {
+        const text = await readFile(file, 'utf8')
+        const parsed = JSON.parse(text) as unknown
+        if (!Array.isArray(parsed)) return []
+        return parsed.filter(
+          (item): item is db.StoredDbInstance =>
+            Boolean(item) &&
+            typeof item === 'object' &&
+            typeof (item as db.StoredDbInstance).id === 'string' &&
+            typeof (item as db.StoredDbInstance).kind === 'string'
+        )
+      } catch {
         return []
       }
     },
@@ -433,6 +466,58 @@ function registerIpc(): void {
 
   /* ---- hosts：已并入代理页，只剩还原入口 ---- */
   handle(IPC.hostsRestore, async () => hosts.restore())
+
+  /* ---- 数据库：连接管理 + SQL 透传 ---- */
+  handle(IPC.dbInstances, async () => db.listInstances())
+  handle(IPC.dbSaveInstance, async (payload) => db.saveInstance(payload as DbInstanceInput))
+  handle(IPC.dbRemoveInstance, async (payload) => db.removeInstance(String(payload ?? '')))
+  handle(IPC.dbTest, async (payload) => db.testConnection(String(payload ?? '')))
+  handle(IPC.dbCatalog, async (payload) => {
+    const value = (payload ?? {}) as { id?: unknown; database?: unknown }
+    const id = typeof value.id === 'string' ? value.id : ''
+    if (!id) throw new Error('缺少连接 id')
+    return db.catalog(id, typeof value.database === 'string' ? value.database : undefined)
+  })
+  handle(IPC.dbColumns, async (payload) => {
+    const value = (payload ?? {}) as { id?: unknown; schema?: unknown; table?: unknown }
+    const id = typeof value.id === 'string' ? value.id : ''
+    const table = typeof value.table === 'string' ? value.table : ''
+    if (!id || !table) throw new Error('缺少连接 id 或表名')
+    return db.columns(id, typeof value.schema === 'string' ? value.schema : '', table)
+  })
+  handle(IPC.dbQuery, async (payload) => {
+    const value = (payload ?? {}) as {
+      id?: unknown
+      sql?: unknown
+      limit?: unknown
+      offset?: unknown
+      database?: unknown
+      collection?: unknown
+      params?: unknown
+    }
+    const id = typeof value.id === 'string' ? value.id : ''
+    const sql = typeof value.sql === 'string' ? value.sql : ''
+    if (!id) throw new Error('缺少连接 id')
+    return db.query(id, sql, {
+      limit: typeof value.limit === 'number' ? value.limit : undefined,
+      offset: typeof value.offset === 'number' ? value.offset : undefined,
+      database: typeof value.database === 'string' ? value.database : undefined,
+      collection: typeof value.collection === 'string' ? value.collection : undefined,
+      params: Array.isArray(value.params) ? value.params : undefined
+    })
+  })
+  handle(IPC.dbDisconnect, async (payload) => db.disconnect(String(payload ?? '')))
+  handle(IPC.dbPickFile, async () => {
+    const result = await dialog.showOpenDialog({
+      title: '选择 SQLite 数据库文件',
+      properties: ['openFile'],
+      filters: [
+        { name: 'SQLite', extensions: ['db', 'sqlite', 'sqlite3', 'db3'] },
+        { name: '所有文件', extensions: ['*'] }
+      ]
+    })
+    return result.canceled ? null : (result.filePaths[0] ?? null)
+  })
 
   /* ---- npm 源：测速后用 ~/.npmrc 切换，只改 registry 一行 ---- */
   handle(IPC.registryState, async () => registry.state())
@@ -960,6 +1045,7 @@ app.whenReady().then(() => {
   setupMigrateLogStore()
   setupProjectStore()
   setupJenkinsStore()
+  setupDbStore()
   setupProxyStore()
   setupClipStore()
   setupIndexStore()
