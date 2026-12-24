@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import ToolIcon from './components/ToolIcon.vue'
 import UpdateButton from './components/UpdateButton.vue'
+import { installSelectAllGuard } from './select-all'
 import { DEFAULT_TOOL, entries, groupTools, type ToolEntry } from './tools'
 
 const all = entries()
@@ -25,14 +26,17 @@ function closeWindow(): void {
 
 const maximized = ref(false)
 let stopMaximized: (() => void) | undefined
+let stopSelectAll: (() => void) | undefined
 
 onMounted(() => {
+  stopSelectAll = installSelectAllGuard()
   stopMaximized = window.toolset.onWindowMaximized((value) => {
     maximized.value = value
   })
 })
 
 onUnmounted(() => {
+  stopSelectAll?.()
   stopMaximized?.()
 })
 </script>
@@ -54,6 +58,7 @@ onUnmounted(() => {
           >
             <ToolIcon :id="tool.icon" />
             <span>{{ tool.name }}</span>
+            <span v-if="tool.badge" class="nav-badge">{{ tool.badge }}</span>
           </button>
         </template>
       </nav>

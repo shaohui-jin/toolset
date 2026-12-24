@@ -444,7 +444,10 @@ onUnmounted(() => {
                   清空
                 </button>
               </div>
-              <pre class="log node-log">{{ logText || '（还没有输出）' }}</pre>
+              <pre v-if="logText" class="log node-log">{{ logText }}</pre>
+              <div v-else class="split-empty">
+                <p>还没有输出</p>
+              </div>
             </div>
           </div>
         </section>
@@ -819,7 +822,8 @@ onUnmounted(() => {
   margin-left: auto;
 }
 
-.node-log {
+.node-log,
+.node-out > .split-empty {
   flex: 1;
   min-height: 0;
   max-height: none;

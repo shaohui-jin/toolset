@@ -2,7 +2,12 @@ import { contextBridge, ipcRenderer } from 'electron'
 import {
   IPC,
   type ArchiveListing,
+  type CertItem,
+  type CertStore,
   type ClipItem,
+  type DockerContainer,
+  type DockerLogEvent,
+  type DockerStatus,
   type DiskDeleteResult,
   type DiskListing,
   type DiskNodeSize,
@@ -302,6 +307,27 @@ const toolset: ToolsetApi = {
   sysAppsUninstall: (id: string): Promise<Result<null>> =>
     ipcRenderer.invoke(IPC.sysAppsUninstall, id),
   sysPidMap: (): Promise<Result<PidMapData>> => ipcRenderer.invoke(IPC.sysPidMap),
+
+  certStores: (): Promise<Result<CertStore[]>> => ipcRenderer.invoke(IPC.certStores),
+  certList: (store: string): Promise<Result<CertItem[]>> => ipcRenderer.invoke(IPC.certList, store),
+
+  dockerStatus: (): Promise<Result<DockerStatus>> => ipcRenderer.invoke(IPC.dockerStatus),
+  dockerList: (): Promise<Result<DockerContainer[]>> => ipcRenderer.invoke(IPC.dockerList),
+  dockerStart: (name: string): Promise<Result<DockerContainer[]>> =>
+    ipcRenderer.invoke(IPC.dockerStart, name),
+  dockerStop: (name: string): Promise<Result<DockerContainer[]>> =>
+    ipcRenderer.invoke(IPC.dockerStop, name),
+  dockerInspect: (name: string): Promise<Result<string>> =>
+    ipcRenderer.invoke(IPC.dockerInspect, name),
+  dockerLogs: (name: string): Promise<Result<string>> => ipcRenderer.invoke(IPC.dockerLogs, name),
+  dockerFollow: (name: string): Promise<Result<null>> => ipcRenderer.invoke(IPC.dockerFollow, name),
+  dockerUnfollow: (): Promise<Result<null>> => ipcRenderer.invoke(IPC.dockerUnfollow),
+  onDockerLog: (listener: (event: DockerLogEvent) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, event: DockerLogEvent): void =>
+      listener(event)
+    ipcRenderer.on(IPC.dockerLog, handler)
+    return () => ipcRenderer.removeListener(IPC.dockerLog, handler)
+  },
 
   /* Jenkins */
   jenkinsInstances: (): Promise<Result<JenkinsInstance[]>> =>

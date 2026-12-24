@@ -956,6 +956,45 @@ export interface InstalledApp {
  * 一个 PID 可能对应多个服务（svchost 里托管多个是常态），
  * 所以 servicesByPid 的值是数组。
  */
+export interface CertStore {
+  id: string
+  name: string
+  scope: string
+}
+
+export interface CertItem {
+  store: string
+  thumbprint: string
+  subject: string
+  issuer: string
+  friendlyName: string
+  notBefore: string
+  notAfter: string
+  hasPrivateKey: boolean
+  daysLeft: number
+  status: 'ok' | 'soon' | 'expired'
+}
+
+export interface DockerStatus {
+  available: boolean
+  exePath: string | null
+  error: string | null
+}
+
+export interface DockerContainer {
+  id: string
+  name: string
+  image: string
+  state: string
+  status: string
+  ports: string
+}
+
+export interface DockerLogEvent {
+  name: string
+  chunk: string
+}
+
 export interface PidMapData {
   portsByPid: [number, number[]][]
   servicesByPid: [number, { name: string; display: string }[]][]
@@ -1331,6 +1370,21 @@ export interface ToolsetApi {
   /** 端口 ↔ 服务的 PID 映射。服务行与端口行共用这一份。 */
   sysPidMap: () => Promise<Result<PidMapData>>
 
+  /* 证书：只读，按存储加载 */
+  certStores: () => Promise<Result<CertStore[]>>
+  certList: (store: string) => Promise<Result<CertItem[]>>
+
+  /* Docker：容器列表、启停、日志。当前环境可能没有引擎。 */
+  dockerStatus: () => Promise<Result<DockerStatus>>
+  dockerList: () => Promise<Result<DockerContainer[]>>
+  dockerStart: (name: string) => Promise<Result<DockerContainer[]>>
+  dockerStop: (name: string) => Promise<Result<DockerContainer[]>>
+  dockerInspect: (name: string) => Promise<Result<string>>
+  dockerLogs: (name: string) => Promise<Result<string>>
+  dockerFollow: (name: string) => Promise<Result<null>>
+  dockerUnfollow: () => Promise<Result<null>>
+  onDockerLog: (listener: (event: DockerLogEvent) => void) => () => void
+
   /* Jenkins */
   jenkinsInstances: () => Promise<Result<JenkinsInstance[]>>
   jenkinsSaveInstance: (input: JenkinsInstanceInput) => Promise<Result<JenkinsInstance[]>>
@@ -1481,6 +1535,17 @@ export const IPC = {
   sysApps: 'sys:apps',
   sysAppsUninstall: 'sys:apps-uninstall',
   sysPidMap: 'sys:pid-map',
+  certStores: 'cert:stores',
+  certList: 'cert:list',
+  dockerStatus: 'docker:status',
+  dockerList: 'docker:list',
+  dockerStart: 'docker:start',
+  dockerStop: 'docker:stop',
+  dockerInspect: 'docker:inspect',
+  dockerLogs: 'docker:logs',
+  dockerFollow: 'docker:follow',
+  dockerUnfollow: 'docker:unfollow',
+  dockerLog: 'docker:log',
   jenkinsInstances: 'jenkins:instances',
   jenkinsSaveInstance: 'jenkins:save-instance',
   jenkinsRemoveInstance: 'jenkins:remove-instance',

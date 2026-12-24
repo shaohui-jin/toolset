@@ -20,6 +20,8 @@ export interface ToolDef {
   icon: string
   /** 页面组件，动态 import。 */
   load: () => Promise<{ default: Component }>
+  /** 侧栏短标签。Docker 这类当前环境测不了的页用来标明测试。 */
+  badge?: string
 }
 
 /**
@@ -50,6 +52,14 @@ export const tools: ToolDef[] = [
     group: '随手',
     icon: 'archive',
     load: () => import('../pages/ArchivePage.vue')
+  },
+  {
+    id: 'text',
+    name: '文本实验台',
+    hint: 'JSON、编解码、时间戳，打开就能用',
+    group: '随手',
+    icon: 'text',
+    load: () => import('../pages/TextPage.vue')
   },
   {
     id: 'projects',
@@ -90,6 +100,23 @@ export const tools: ToolDef[] = [
     group: '本机',
     icon: 'node',
     load: () => import('../pages/NodePage.vue')
+  },
+  {
+    id: 'cert',
+    name: '证书查看',
+    hint: '本机证书与到期时间，只读',
+    group: '本机',
+    icon: 'cert',
+    load: () => import('../pages/CertPage.vue')
+  },
+  {
+    id: 'docker',
+    name: 'Docker',
+    hint: '容器列表、启停、看日志。功能未验证',
+    group: '本机',
+    icon: 'docker',
+    badge: '测试',
+    load: () => import('../pages/DockerPage.vue')
   },
   {
     id: 'env',

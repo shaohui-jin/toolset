@@ -72,6 +72,8 @@ import {
 } from './ports'
 import * as registry from './registry'
 import * as db from './db'
+import * as certs from './certs'
+import * as docker from './docker'
 import * as update from './update'
 
 /**
@@ -805,6 +807,25 @@ function registerIpc(): void {
    * 两页共用同一份映射：服务行要显示占着哪些端口，端口行要显示属于哪个服务。
    * 各查各的会变成两次 PowerShell 往返，而且两边可能对不上。
    */
+  handle(IPC.certStores, async () => certs.listStores())
+  handle(IPC.certList, async (payload) => certs.listCerts(payload))
+
+  handle(IPC.dockerStatus, async () => docker.dockerStatus())
+  handle(IPC.dockerList, async () => docker.listContainers())
+  handle(IPC.dockerStart, async (payload) => docker.startContainer(payload))
+  handle(IPC.dockerStop, async (payload) => docker.stopContainer(payload))
+  handle(IPC.dockerInspect, async (payload) => docker.inspectContainer(payload))
+  handle(IPC.dockerLogs, async (payload) => docker.readLogs(payload))
+  handle(IPC.dockerFollow, async (payload) => {
+    const name = typeof payload === 'string' ? payload : ''
+    docker.followLogs(name, (chunk) => broadcast(IPC.dockerLog, { name, chunk }))
+    return null
+  })
+  handle(IPC.dockerUnfollow, async () => {
+    docker.stopFollow()
+    return null
+  })
+
   handle(IPC.sysPidMap, async () => {
     const [listening, services] = await Promise.all([listListeningPorts(), sysview.services()])
     const map = buildPidMap(

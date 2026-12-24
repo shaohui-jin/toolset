@@ -235,6 +235,24 @@ body {
   font-size: var(--fs-body);
   line-height: var(--lh-body);
   -webkit-font-smoothing: antialiased;
+  /* 桌面工具的外壳不当文档选：侧栏、标题、按钮、列表项默认不可选。
+     输入框和结果/日志/详情再单独打开，避免 Ctrl+A 把整页文字刷亮。 */
+  user-select: none;
+}
+
+input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']),
+textarea,
+select,
+pre,
+.log,
+.split-out,
+.split-detail,
+.notice,
+.proj-dpath,
+.tree-cmd,
+.clip-text,
+.db-doc-json {
+  user-select: text;
 }
 
 button,
@@ -403,6 +421,17 @@ input::placeholder {
 
 .nav button + button {
   margin-top: 0;
+}
+
+.nav-badge {
+  margin-left: auto;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  line-height: 16px;
 }
 
 /* 侧栏图标：固定 16px，当前项高亮成青色 */
@@ -2555,4 +2584,214 @@ button:disabled {
   color: var(--danger);
   font-size: var(--fs-caption);
   line-height: var(--lh-tight);
+}
+
+/* 左右分栏页：文本、证书、Docker 共用 */
+.content:has(> .split-page) {
+  overflow: hidden;
+}
+
+.split-page {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+}
+
+.split-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: clamp(220px, 28%, 300px) minmax(0, 1fr);
+  gap: 12px;
+}
+
+.split-list,
+.split-work {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--panel);
+}
+
+.split-search,
+.split-work-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.split-work-head b {
+  font-size: var(--fs-title);
+}
+
+.split-work-head span,
+.split-item span {
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}
+
+.split-work-head input {
+  flex: 1;
+}
+
+.split-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.split-empty {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 0;
+  padding: 24px 16px;
+  color: var(--dim);
+  font-size: var(--fs-meta);
+  text-align: center;
+  user-select: none;
+}
+
+.split-empty p {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-body);
+}
+
+.split-empty span {
+  max-width: 280px;
+  color: var(--dim);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-tight);
+}
+
+.split-empty.compact {
+  flex: none;
+  min-height: 64px;
+  padding: 14px 12px;
+}
+
+.split-cert > .split-empty,
+.split-io > .split-empty {
+  min-height: 120px;
+}
+
+.split-io > .split-empty {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-ctl);
+  background: var(--ctl-bg-deep);
+}
+
+.proj-list-scroll:has(.split-empty) {
+  display: flex;
+  flex-direction: column;
+}
+
+.split-group {
+  margin: 10px 10px 4px;
+  color: var(--faint);
+  font-size: var(--fs-caption);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.split-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+}
+
+.split-item[aria-current='true'] {
+  background: var(--ok-soft);
+}
+
+.split-item.soon b {
+  color: var(--warn);
+}
+
+.split-item.expired b {
+  color: var(--danger);
+}
+
+.split-io {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+}
+
+.split-io textarea,
+.split-out {
+  flex: 1;
+  min-height: 120px;
+  width: 100%;
+  margin: 0;
+  font-family: Consolas, 'Cascadia Mono', monospace;
+  font-size: var(--fs-body);
+  white-space: pre-wrap;
+}
+
+.split-out {
+  overflow: auto;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-ctl);
+  background: var(--ctl-bg-deep);
+  color: var(--ink);
+}
+
+.split-out:focus {
+  outline: none;
+  border-color: var(--ctl-focus-line);
+  box-shadow: var(--ctl-focus-ring);
+}
+
+.split-cert {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(220px, 42%);
+  flex: 1;
+  min-height: 0;
+}
+
+.split-detail {
+  overflow: auto;
+  padding: 10px;
+  border-left: 1px solid var(--line);
+}
+
+.split-detail p {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: var(--fs-body);
+  word-break: break-all;
+}
+
+.split-detail b {
+  display: block;
+  color: var(--faint);
+  font-size: var(--fs-caption);
+  font-weight: 600;
+}
+
+.docker-log {
+  margin: 10px;
 }

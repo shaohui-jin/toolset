@@ -414,6 +414,10 @@ onUnmounted(() => {
       <aside class="proj-list">
         <input v-model="keyword" type="search" placeholder="过滤项目" />
         <div class="proj-list-scroll">
+          <div v-if="visibleProjects.length === 0" class="split-empty">
+            <p>没有匹配的项目</p>
+            <span>换个关键词再试</span>
+          </div>
           <div v-for="item in visibleProjects" :key="item.path" class="proj-item-wrap">
             <button
               class="proj-item"
@@ -515,7 +519,10 @@ onUnmounted(() => {
 
         <!-- 脚本按用途分组，常跑的第一个给主色 -->
         <div class="proj-scripts">
-          <p v-if="current.scripts.length === 0" class="hint">package.json 里没有脚本</p>
+          <div v-if="current.scripts.length === 0" class="split-empty compact">
+            <p>没有可运行的脚本</p>
+            <span>package.json 里没有 scripts</span>
+          </div>
           <template v-else>
             <div
               v-for="group in scriptGroups(current)"
@@ -566,10 +573,13 @@ onUnmounted(() => {
               <span class="proj-logstate">点上面的脚本开始跑</span>
             </template>
           </div>
-          <pre class="log proj-log">{{
-            (runOf(current.path)?.lines ?? []).join('\n') ||
-            (runOf(current.path) ? '（还没有输出）' : '（这个项目还没跑过脚本）')
+          <pre v-if="(runOf(current.path)?.lines.length ?? 0) > 0" class="log proj-log">{{
+            (runOf(current.path)?.lines ?? []).join('\n')
           }}</pre>
+          <div v-else class="split-empty">
+            <p>{{ runOf(current.path) ? '还没有输出' : '这个项目还没跑过脚本' }}</p>
+            <span v-if="runOf(current.path) && isRunning(current.path)">脚本正在运行</span>
+          </div>
         </div>
       </section>
     </div>

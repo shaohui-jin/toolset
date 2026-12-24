@@ -1118,9 +1118,9 @@ onUnmounted(() => {
 
       <!-- 右栏：构建面板 -->
       <main class="jbuild">
-        <div v-if="!selected" class="jplaceholder">
+        <div v-if="!selected" class="split-empty">
           <p>从左边选一个 job</p>
-          <p class="hint">不记得在哪个文件夹里，就在搜索框输名字，会跨层级找。</p>
+          <span>不记得在哪个文件夹里，就在搜索框输名字，会跨层级找</span>
         </div>
 
         <template v-else>
@@ -1137,7 +1137,9 @@ onUnmounted(() => {
 
           <!-- 参数 -->
           <p v-if="paramsLoading" class="empty">正在读参数…</p>
-          <p v-else-if="params.length === 0" class="hint">这个 job 没有参数。</p>
+          <div v-else-if="params.length === 0" class="split-empty compact">
+            <p>这个 job 没有参数</p>
+          </div>
           <div v-else class="inline-fields jparams">
             <div
               v-for="param in params"
@@ -1645,17 +1647,6 @@ onUnmounted(() => {
   min-width: 0;
   overflow-y: auto;
   padding-right: 2px;
-}
-
-.jplaceholder {
-  margin: auto;
-  text-align: center;
-  color: var(--dim);
-  font-size: var(--fs-meta);
-}
-
-.jplaceholder .hint {
-  margin-top: 6px;
 }
 
 .jbuild-head {
