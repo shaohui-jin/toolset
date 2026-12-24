@@ -789,11 +789,15 @@ function registerIpc(): void {
     })
   })
 
-  /* ---- 系统视图：全部只读 ---- */
+  /* ---- 系统视图：列表只读；已装软件可启动官方卸载程序 ---- */
   handle(IPC.sysServices, async () => sysview.services())
   handle(IPC.sysStartup, async () => sysview.startup())
   handle(IPC.sysTasks, async () => sysview.tasks())
   handle(IPC.sysApps, async () => sysview.apps())
+  handle(IPC.sysAppsUninstall, async (payload) => {
+    await sysview.uninstallApp(payload)
+    return null
+  })
 
   /*
    * 端口 ↔ 服务映射。

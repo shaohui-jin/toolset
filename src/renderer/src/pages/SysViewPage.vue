@@ -16,6 +16,8 @@ import PageHead from '../components/PageHead.vue'
  * 最有价值的输出是「残留」：启动项指向的文件没了、软件目录没了、
  * 服务可执行文件没了 —— 这些在 Windows 设置里看不到。
  *
+ * 已装软件可以启动官方卸载程序。启动项、服务、计划任务仍然只读。
+ *
  * embedded 为 true 时嵌在「端口与服务」页的标签里，不渲染自己的页头。
  */
 const props = defineProps<{ embedded?: boolean }>()
@@ -25,7 +27,10 @@ type Tab = 'services' | 'startup' | 'tasks' | 'apps'
 const tab = ref<Tab>('startup')
 const keyword = ref('')
 const error = ref<string | null>(null)
+const notice = ref<string | null>(null)
 const loading = ref(false)
+const uninstalling = ref(false)
+const pendingUninstall = ref<InstalledApp | null>(null)
 
 const services = ref<ServiceItem[]>([])
 const startup = ref<StartupItem[]>([])
@@ -39,7 +44,7 @@ const tabs: { id: Tab; label: string; hint: string }[] = [
   { id: 'startup', label: '启动项', hint: '开机自动运行的程序，残留项排在最前' },
   { id: 'services', label: '服务', hint: '本机所有 Windows 服务' },
   { id: 'tasks', label: '计划任务', hint: '上次运行失败的排在最前' },
-  { id: 'apps', label: '已装软件', hint: '安装目录已不存在的排在最前' }
+  { id: 'apps', label: '已装软件', hint: '安装目录已不存在的排在最前，可启动官方卸载' }
 ]
 
 /** 残留项总数，页头显示成提醒。 */
@@ -92,8 +97,8 @@ const visibleApps = computed(() =>
   apps.value.filter((item) => match(`${item.name} ${item.publisher} ${item.location}`))
 )
 
-async function loadTab(next: Tab): Promise<void> {
-  if (loaded.value.has(next)) return
+async function loadTab(next: Tab, force = false): Promise<void> {
+  if (!force && loaded.value.has(next)) return
   loading.value = true
   error.value = null
 
@@ -129,7 +134,41 @@ async function loadTab(next: Tab): Promise<void> {
 async function switchTab(next: Tab): Promise<void> {
   tab.value = next
   keyword.value = ''
+  pendingUninstall.value = null
+  notice.value = null
   await loadTab(next)
+}
+
+async function refreshApps(): Promise<void> {
+  pendingUninstall.value = null
+  await loadTab('apps', true)
+}
+
+function askUninstall(item: InstalledApp): void {
+  if (!item.canUninstall || uninstalling.value) return
+  error.value = null
+  notice.value = null
+  pendingUninstall.value = item
+}
+
+async function confirmUninstall(): Promise<void> {
+  const item = pendingUninstall.value
+  if (!item || uninstalling.value) return
+  uninstalling.value = true
+  error.value = null
+  notice.value = null
+
+  try {
+    const result = await window.toolset.sysAppsUninstall(item.id)
+    if (!result.ok) {
+      error.value = result.error
+      return
+    }
+    notice.value = `已打开「${item.name}」的卸载程序，完成后可刷新列表。`
+  } finally {
+    uninstalling.value = false
+    pendingUninstall.value = null
+  }
 }
 
 /** 计划任务的结果码：0 成功，267011 表示还没跑过。 */
@@ -171,9 +210,19 @@ void loadPidMap()
     </div>
 
     <p v-if="error" class="notice danger">{{ error }}</p>
+    <p v-if="notice" class="notice">{{ notice }}</p>
 
     <div class="toolbar">
       <input v-model="keyword" type="search" placeholder="搜索名称、路径、发布者" />
+      <button
+        v-if="tab === 'apps'"
+        class="ghost"
+        type="button"
+        :disabled="loading || uninstalling"
+        @click="refreshApps"
+      >
+        刷新
+      </button>
       <span class="rowmeta">
         <template v-if="loading">读取中</template>
         <template v-else-if="tab === 'services'">{{ visibleServices.length }} 个服务</template>
@@ -270,9 +319,9 @@ void loadPidMap()
       </p>
       <div
         v-for="item in visibleApps"
-        :key="`${item.name}-${item.version}`"
+        :key="item.id"
         class="row"
-        :class="{ 'sys-missing': item.missing }"
+        :class="{ 'sys-missing': item.missing, 'sys-pending': pendingUninstall?.id === item.id }"
         :title="item.location"
       >
         <span class="rowtext">
@@ -284,6 +333,34 @@ void loadPidMap()
             }}<template v-if="item.installDate"> · {{ item.installDate }}</template>
           </span>
         </span>
+        <template v-if="item.canUninstall && pendingUninstall?.id === item.id">
+          <button
+            class="ghost danger"
+            type="button"
+            :disabled="uninstalling"
+            title="将打开这个软件自己的卸载界面，不会静默删除文件"
+            @click="confirmUninstall"
+          >
+            {{ uninstalling ? '打开中' : '确认卸载' }}
+          </button>
+          <button
+            class="texty"
+            type="button"
+            :disabled="uninstalling"
+            @click="pendingUninstall = null"
+          >
+            取消
+          </button>
+        </template>
+        <button
+          v-else-if="item.canUninstall"
+          class="texty danger"
+          type="button"
+          :disabled="uninstalling"
+          @click="askUninstall(item)"
+        >
+          卸载
+        </button>
       </div>
     </template>
   </section>

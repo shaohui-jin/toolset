@@ -1893,6 +1893,10 @@ button:disabled {
   color: var(--danger);
 }
 
+.sys-pending {
+  background: rgba(255, 255, 255, 0.045);
+}
+
 /* 状态点：运行中青、停止灰、未跑过暗 */
 .sys-state {
   flex: none;

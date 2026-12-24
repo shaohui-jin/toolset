@@ -299,6 +299,8 @@ const toolset: ToolsetApi = {
   sysStartup: (): Promise<Result<StartupItem[]>> => ipcRenderer.invoke(IPC.sysStartup),
   sysTasks: (): Promise<Result<ScheduledTask[]>> => ipcRenderer.invoke(IPC.sysTasks),
   sysApps: (): Promise<Result<InstalledApp[]>> => ipcRenderer.invoke(IPC.sysApps),
+  sysAppsUninstall: (id: string): Promise<Result<null>> =>
+    ipcRenderer.invoke(IPC.sysAppsUninstall, id),
   sysPidMap: (): Promise<Result<PidMapData>> => ipcRenderer.invoke(IPC.sysPidMap),
 
   /* Jenkins */

@@ -934,6 +934,8 @@ export interface ScheduledTask {
 }
 
 export interface InstalledApp {
+  /** 卸载注册表路径。卸载时主进程按它重读 UninstallString。 */
+  id: string
   name: string
   version: string
   publisher: string
@@ -941,6 +943,8 @@ export interface InstalledApp {
   location: string
   /** 安装目录已不存在 —— 卸载残留。 */
   missing: boolean
+  /** 注册表里有仍能拉起的官方卸载程序。 */
+  canUninstall: boolean
 }
 
 /**
@@ -1322,6 +1326,8 @@ export interface ToolsetApi {
   sysStartup: () => Promise<Result<StartupItem[]>>
   sysTasks: () => Promise<Result<ScheduledTask[]>>
   sysApps: () => Promise<Result<InstalledApp[]>>
+  /** 按注册表 id 启动该软件自己的卸载程序。 */
+  sysAppsUninstall: (id: string) => Promise<Result<null>>
   /** 端口 ↔ 服务的 PID 映射。服务行与端口行共用这一份。 */
   sysPidMap: () => Promise<Result<PidMapData>>
 
@@ -1473,6 +1479,7 @@ export const IPC = {
   sysStartup: 'sys:startup',
   sysTasks: 'sys:tasks',
   sysApps: 'sys:apps',
+  sysAppsUninstall: 'sys:apps-uninstall',
   sysPidMap: 'sys:pid-map',
   jenkinsInstances: 'jenkins:instances',
   jenkinsSaveInstance: 'jenkins:save-instance',
