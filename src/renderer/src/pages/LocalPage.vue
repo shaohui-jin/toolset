@@ -5,7 +5,7 @@ import SysViewPage from './SysViewPage.vue'
 import PageHead from '../components/PageHead.vue'
 
 /**
- * 本机。
+ * 端口与服务。
  *
  * 把「端口」与「系统视图」合成一页。它们本来各持有半个答案：
  * 端口页知道「3306 被 mysqld 占着」，服务页知道「MySQL80 在跑」，
@@ -42,7 +42,7 @@ const tabs: { id: Tab; label: string; hint: string }[] = [
   <section class="page local">
     <PageHead
       icon="system"
-      title="本机"
+      title="端口与服务"
       sub="本机在跑什么、装了什么。端口和服务通过 PID 关联：端口行标出对应服务，服务行标出占着的端口。"
     />
 

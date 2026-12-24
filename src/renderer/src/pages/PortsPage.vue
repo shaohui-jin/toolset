@@ -20,7 +20,7 @@ import PageHead from '../components/PageHead.vue'
  * 树视图要多取一次整机进程表（几百条），所以只在切过去时拉，
  * 不拖慢默认打开的速度。
  *
- * embedded 为 true 时嵌在「本机」页的标签里，不渲染自己的标题与说明 ——
+ * embedded 为 true 时嵌在「端口与服务」页的标签里，不渲染自己的标题与说明 ——
  * 那时外层已经有页头了，重复出现两层标题会把内容挤下去。
  */
 const props = defineProps<{ embedded?: boolean }>()

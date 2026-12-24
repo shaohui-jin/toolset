@@ -70,7 +70,7 @@ Electron + Vue 3 + TypeScript，打包成 NSIS 安装包，内置自动更新。
 
 ![数据库](docs/screenshots/06-database.png)
 
-### 本机
+### 端口与服务
 
 端口、服务、启动项、计划任务、已装软件，合成一页。
 
@@ -84,7 +84,7 @@ Electron + Vue 3 + TypeScript，打包成 NSIS 安装包，内置自动更新。
 
 服务、启动项、计划任务、已装软件四块里，**最有价值的输出是残留**：启动项指向的文件已不存在、软件安装目录已被删、服务可执行文件没了。这些在 Windows 设置里看不到，但会让机器越用越慢。残留项排在最前面并标红。
 
-![本机](docs/screenshots/07-local.png)
+![端口与服务](docs/screenshots/07-local.png)
 
 ### Node 版本
 

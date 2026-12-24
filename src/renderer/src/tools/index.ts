@@ -77,7 +77,7 @@ export const tools: ToolDef[] = [
   },
   {
     id: 'local',
-    name: '本机',
+    name: '端口与服务',
     hint: '端口、服务、启动项、计划任务、已装软件',
     group: '本机',
     icon: 'system',

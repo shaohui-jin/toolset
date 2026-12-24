@@ -16,7 +16,7 @@ import PageHead from '../components/PageHead.vue'
  * 最有价值的输出是「残留」：启动项指向的文件没了、软件目录没了、
  * 服务可执行文件没了 —— 这些在 Windows 设置里看不到。
  *
- * embedded 为 true 时嵌在「本机」页的标签里，不渲染自己的页头。
+ * embedded 为 true 时嵌在「端口与服务」页的标签里，不渲染自己的页头。
  */
 const props = defineProps<{ embedded?: boolean }>()
 
