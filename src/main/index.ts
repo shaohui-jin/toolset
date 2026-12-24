@@ -11,6 +11,8 @@ import {
 import { mkdirSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+// 窗口图标：构建期收进 out/，不依赖 exe 的隐式回退，也不依赖 build/ 是否进包。
+import windowIconFile from '../../build/icon.ico?asset'
 import {
   IPC,
   type ClipItem,
@@ -997,6 +999,9 @@ function createWindow(): BrowserWindow {
     minWidth: PANEL_MIN_WIDTH,
     minHeight: PANEL_MIN_HEIGHT,
     title: '工具集',
+    // 多尺寸 ICO（16/24/32/48/64/128 为 DIB，256 为 PNG），
+    // 窗口、任务栏、Alt+Tab 三处共用这一份。
+    icon: windowIconFile,
     frame: false,
     transparent: true,
     hasShadow: false,

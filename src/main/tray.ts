@@ -1,6 +1,5 @@
 import { app, BrowserWindow, globalShortcut, Menu, screen, Tray, nativeImage } from 'electron'
-import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import trayIconFile from '../../build/icon.ico?asset'
 
 /**
  * 托盘常驻与全局快捷键。
@@ -78,18 +77,22 @@ export function isQuitting(): boolean {
 /**
  * 托盘图标。
  *
- * 用内联的 16x16 PNG 而不是读文件：打包后路径容易出问题，
- * 而托盘图标只有这一处用，没必要为它维护一份资源文件。
- * 图案是一个方块里嵌「工」字的简化版，和侧栏 logo 同源。
+ * 用 `?asset` 在构建期把 build/icon.ico 收进 out/，而不是运行时去
+ * join(app.getAppPath(), 'build', ...)：打包后 app.getAppPath() 指向
+ * resources/app.asar，而 package.json 的 files 只收 out/**，build/ 不进包，
+ * 运行时拼路径必然读不到，托盘就渲染成一块空白。
+ *
+ * 不在这里 resize 成 16×16：ICO 里已经有 16/24/32/48 各尺寸帧，
+ * 交给系统按当前 DPI 自己挑，硬缩在高 DPI 下会糊。
  */
 function trayIcon(): Electron.NativeImage {
-  const file = join(app.getAppPath(), 'build', 'icon.ico')
-  if (existsSync(file)) {
-    const image = nativeImage.createFromPath(file)
-    if (!image.isEmpty()) return image.resize({ width: 16, height: 16 })
+  const image = nativeImage.createFromPath(trayIconFile)
+  if (image.isEmpty()) {
+    // 图标读不到时给一个空图，至少不让 Tray 构造抛错。
+    console.error('[tray] 托盘图标读不出来：', trayIconFile)
+    return nativeImage.createEmpty()
   }
-  // 找不到图标时给一个空图，至少不让 Tray 构造抛错。
-  return nativeImage.createEmpty()
+  return image
 }
 
 function showPanel(): void {

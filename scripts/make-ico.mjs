@@ -26,10 +26,14 @@ if (!existsSync(source)) {
 const SIZES = [16, 24, 32, 48, 64, 128, 256]
 
 /**
- * 用 Electron 的 nativeImage 缩放，拿到各尺寸的 PNG 字节。
+ * 用 Electron 的 nativeImage 缩放，拿到各尺寸的像素数据。
  *
  * 单独起一个 electron 进程跑主进程脚本：普通 node 里没有 nativeImage，
  * 而 nodeIntegration 环境又拿不到它。app.whenReady 之后才能用。
+ *
+ * 这里同时导出两种形态：
+ *   - bitmap：nativeImage.toBitmap() 的 BGRA 原始像素，给 DIB 帧用。
+ *   - png：给 256 那一帧用（Windows 只对 256 保证支持 PNG 压缩帧）。
  */
 const script = `
 const { app, nativeImage } = require('electron')
@@ -45,7 +49,10 @@ app.whenReady().then(() => {
   const out = {}
   for (const size of ${JSON.stringify(SIZES)}) {
     const resized = img.resize({ width: size, height: size, quality: 'best' })
-    out[size] = resized.toPNG().toString('base64')
+    out[size] = {
+      png: resized.toPNG().toString('base64'),
+      bitmap: resized.toBitmap().toString('base64')
+    }
   }
   fs.writeFileSync(${JSON.stringify(path.join(root, 'build', '.ico-sizes.json'))}, JSON.stringify(out))
   app.exit(0)
@@ -76,15 +83,58 @@ if (!existsSync(sizesFile)) {
   process.exit(1)
 }
 
-const b64 = JSON.parse(readFileSync(sizesFile, 'utf8'))
+const raw = JSON.parse(readFileSync(sizesFile, 'utf8'))
+
+/**
+ * 把 BGRA 像素打成 DIB（BITMAPINFOHEADER + 自下而上像素 + AND 掩码）。
+ *
+ * 为什么要 DIB 而不是 PNG：
+ *   Windows 只对 256×256 这一帧保证支持 PNG 压缩。16/32/48 这些任务栏、
+ *   资源管理器真正用到的尺寸，官方图标（chrome.exe、electron.exe）都是 DIB。
+ *   小尺寸塞 PNG 帧，shell 取图标那条路径会取不到，回退成默认图标。
+ *
+ * 位深固定 32 位 BGRA。高度写成两倍：ICO 约定 DIB 的 biHeight 要包含
+ * 图像 + AND 掩码两部分，否则资源管理器会按错误行数解析。
+ * AND 掩码全 0 即可 —— 32 位图靠 alpha 通道做透明，掩码只对 1 位透明有意义。
+ */
+function toDib(size, bitmapB64) {
+  const bgra = Buffer.from(bitmapB64, 'base64')
+  const maskRowBytes = Math.ceil(size / 32) * 4
+  const maskBytes = maskRowBytes * size
+  const header = Buffer.alloc(40)
+
+  header.writeUInt32LE(40, 0) // biSize
+  header.writeInt32LE(size, 4) // biWidth
+  header.writeInt32LE(size * 2, 8) // biHeight：图像 + 掩码
+  header.writeUInt16LE(1, 12) // biPlanes
+  header.writeUInt16LE(32, 14) // biBitCount
+  header.writeUInt32LE(0, 16) // biCompression = BI_RGB
+  header.writeUInt32LE(size * size * 4 + maskBytes, 20) // biSizeImage
+  header.writeInt32LE(0, 24) // biXPelsPerMeter
+  header.writeInt32LE(0, 28) // biYPelsPerMeter
+  header.writeUInt32LE(0, 32) // biClrUsed
+  header.writeUInt32LE(0, 36) // biClrImportant
+
+  // DIB 是自下而上存的，nativeImage 给的是自上而下，逐行翻转。
+  const rows = []
+  for (let y = size - 1; y >= 0; y--) {
+    rows.push(bgra.subarray(y * size * 4, (y + 1) * size * 4))
+  }
+
+  return Buffer.concat([header, ...rows, Buffer.alloc(maskBytes)])
+}
 
 /**
  * 拼 ICO 容器。
  *
  * 结构：ICONDIR(6) + ICONDIRENTRY×N(16 each) + 各图数据。
- * 目录项里宽高存 0 表示 256。每张图都是 PNG 格式（Vista 以后支持）。
+ * 目录项里宽高存 0 表示 256。
+ * 帧格式：256 用 PNG，其余用 DIB（见 toDib 的说明）。
  */
-const images = SIZES.map((size) => ({ size, data: Buffer.from(b64[size], 'base64') }))
+const images = SIZES.map((size) => ({
+  size,
+  data: size >= 256 ? Buffer.from(raw[size].png, 'base64') : toDib(size, raw[size].bitmap)
+}))
 const header = Buffer.alloc(6)
 header.writeUInt16LE(0, 0) // reserved
 header.writeUInt16LE(1, 2) // type: 1 = icon
