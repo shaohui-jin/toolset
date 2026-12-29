@@ -509,6 +509,22 @@ function toPid(input: unknown): number | null {
   return Number.isInteger(value) && value > 0 ? value : null
 }
 
+/**
+ * 监听端口列表 + 项目归属。
+ *
+ * 列表视图也用这份：命令行里带某个项目目录的进程会标上 ownerProject。
+ * 只读项目清单，不扫盘。
+ */
+export async function listListeningPortsWithOwners(
+  projects: string[] = []
+): Promise<PortProcess[]> {
+  const list = await listListeningPorts()
+  for (const item of list) {
+    item.ownerProject = ownerOf(item.commandLine, projects)
+  }
+  return list
+}
+
 export async function listListeningPorts(): Promise<PortProcess[]> {
   const raw = (await runPowerShell(LIST_SCRIPT)).trim()
   if (!raw) return []

@@ -1,6 +1,15 @@
 <script setup lang="ts">
-import { computed, inject, onMounted, onUnmounted, ref } from 'vue'
+import { computed, inject, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { CopyHintKind, CopyHintStyle, Settings, ThemeMode } from '../../../shared/contract'
+import {
+  SHORTCUT_DEFS,
+  defaultShortcuts,
+  eventToAccelerator,
+  findShortcutConflict,
+  shortcutConflicts,
+  type ShortcutDef,
+  type ShortcutId
+} from '../../../shared/shortcuts'
 import ToolIcon from '../components/ToolIcon.vue'
 import UpdateButton from '../components/UpdateButton.vue'
 import { OpenSettingsKey, SettingsKey, SettingsTabKey, type SettingsTab } from '../settings-context'
@@ -28,6 +37,7 @@ let noticeTimer: ReturnType<typeof setTimeout> | null = null
 const TABS: { id: SettingsTab; name: string }[] = [
   { id: 'features', name: '功能开关' },
   { id: 'preferences', name: '偏好设置' },
+  { id: 'shortcuts', name: '快捷键' },
   { id: 'about', name: '关于' }
 ]
 
@@ -137,6 +147,136 @@ async function pickStyle(style: CopyHintStyle): Promise<void> {
   await persist({ copyHintStyle: style }, `提示样式已切换为「${name}」`)
 }
 
+/* ---------------- 快捷键 ---------------- */
+
+const capturingId = ref<ShortcutId | null>(null)
+const captureError = ref<string | null>(null)
+const shortcutStatuses = ref<Record<string, { registered: boolean; error: string | null }>>({})
+
+const shortcutGroups = computed(() => {
+  const groups: { name: string; items: ShortcutDef[] }[] = []
+  for (const def of SHORTCUT_DEFS) {
+    const last = groups[groups.length - 1]
+    if (last && last.name === def.group) last.items.push(def)
+    else groups.push({ name: def.group, items: [def] })
+  }
+  return groups
+})
+
+const conflictMap = computed(() => shortcutConflicts(settings.value.shortcuts))
+
+async function loadShortcutStatus(): Promise<void> {
+  try {
+    const result = await window.toolset.shortcutsStatus()
+    if (!result.ok) return
+    const next: Record<string, { registered: boolean; error: string | null }> = {}
+    for (const item of result.data) {
+      next[item.id] = { registered: item.registered, error: item.error }
+    }
+    shortcutStatuses.value = next
+  } catch {
+    /* 状态读不到不影响设置本身 */
+  }
+}
+
+function toggleCapture(id: ShortcutId): void {
+  if (capturingId.value === id) {
+    stopCapture()
+    return
+  }
+  window.removeEventListener('keydown', onCaptureKey, true)
+  capturingId.value = id
+  captureError.value = null
+  window.addEventListener('keydown', onCaptureKey, true)
+  window.addEventListener('mousedown', onCaptureMousedown, true)
+}
+
+function stopCapture(): void {
+  capturingId.value = null
+  captureError.value = null
+  window.removeEventListener('keydown', onCaptureKey, true)
+  window.removeEventListener('mousedown', onCaptureMousedown, true)
+}
+
+/** 录制过程中点到别的区域就取消录制，避免一直拦着全应用的键盘。 */
+function onCaptureMousedown(event: MouseEvent): void {
+  const target = event.target as HTMLElement | null
+  if (target?.closest('.sc-key')) return
+  stopCapture()
+}
+
+async function saveShortcut(id: ShortcutId, accelerator: string, message: string): Promise<void> {
+  stopCapture()
+  const next = { ...settings.value.shortcuts, [id]: accelerator }
+  const ok = await persist({ shortcuts: next }, message)
+  if (ok) void loadShortcutStatus()
+}
+
+function onCaptureKey(event: KeyboardEvent): void {
+  const id = capturingId.value
+  if (!id) return
+  event.preventDefault()
+  event.stopPropagation()
+  if (event.isComposing) return
+  const noModifier = !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey
+  if (noModifier && (event.key === 'Escape' || event.code === 'Escape')) {
+    stopCapture()
+    return
+  }
+  if (noModifier && (event.key === 'Backspace' || event.key === 'Delete')) {
+    void saveShortcut(id, '', '已清除快捷键')
+    return
+  }
+  const accelerator = eventToAccelerator(event)
+  if (!accelerator) {
+    captureError.value = '请同时按 Ctrl 或 Alt 再加一个键'
+    return
+  }
+  const conflict = findShortcutConflict(id, accelerator, settings.value.shortcuts)
+  if (conflict) {
+    captureError.value = `「${accelerator}」与「${conflict.name}」冲突，换一个组合`
+    return
+  }
+  const def = SHORTCUT_DEFS.find((item) => item.id === id)
+  void saveShortcut(id, accelerator, `「${def?.name ?? ''}」已设为 ${accelerator}`)
+}
+
+async function resetShortcut(def: ShortcutDef): Promise<void> {
+  const conflict = findShortcutConflict(def.id, def.defaultKey, settings.value.shortcuts)
+  if (conflict) {
+    captureError.value = `默认键 ${def.defaultKey} 与「${conflict.name}」冲突，先调整那一项`
+    return
+  }
+  await saveShortcut(def.id, def.defaultKey, `「${def.name}」已恢复默认`)
+}
+
+async function clearShortcut(def: ShortcutDef): Promise<void> {
+  await saveShortcut(def.id, '', `已清除「${def.name}」`)
+}
+
+async function resetAllShortcuts(): Promise<void> {
+  stopCapture()
+  const ok = await persist({ shortcuts: defaultShortcuts() }, '已恢复默认快捷键')
+  if (ok) void loadShortcutStatus()
+}
+
+function shortcutProblem(def: ShortcutDef): string | null {
+  const conflicts = conflictMap.value[def.id]
+  if (conflicts && conflicts.length > 0) {
+    return `与「${conflicts.map((item) => item.name).join('、')}」冲突`
+  }
+  if (def.scope !== 'global') return null
+  const status = shortcutStatuses.value[def.id]
+  if (!status || status.registered) return null
+  if (!settings.value.shortcuts[def.id]) return null
+  return status.error ?? '未能注册'
+}
+
+watch(tab, (value) => {
+  if (value === 'shortcuts') void loadShortcutStatus()
+  else stopCapture()
+})
+
 onMounted(async () => {
   try {
     const result = await window.toolset.updateState()
@@ -144,10 +284,12 @@ onMounted(async () => {
   } catch {
     // 拿不到版本号就不显示，不影响设置本身。
   }
+  void loadShortcutStatus()
 })
 
 onUnmounted(() => {
   if (noticeTimer) clearTimeout(noticeTimer)
+  stopCapture()
 })
 </script>
 
@@ -192,6 +334,20 @@ onUnmounted(() => {
           <circle cx="12.6" cy="6.5" r="2.2" />
           <circle cx="16.6" cy="12" r="2.2" />
           <circle cx="9.6" cy="17.5" r="2.2" />
+        </svg>
+        <svg
+          v-else-if="item.id === 'shortcuts'"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.7"
+          aria-hidden="true"
+        >
+          <rect x="2.8" y="6" width="18.4" height="12" rx="2.4" />
+          <path
+            d="M6.4 10h.01M9.6 10h.01M12.8 10h.01M16 10h.01M7.4 14.2h9.2"
+            stroke-linecap="round"
+          />
         </svg>
         <svg
           v-else
@@ -428,12 +584,91 @@ onUnmounted(() => {
         </div>
       </div>
 
+      <!-- 快捷键：全局呼出 + 面板 + 页面内动作 -->
+      <div v-show="tab === 'shortcuts'" class="set-panel">
+        <div class="sc-head">
+          <div>
+            <h2 class="set-title">快捷键</h2>
+            <p class="set-desc sc-head-desc">
+              点右侧按键后直接按下新的组合键；需要带 Ctrl 或 Alt。全局热键在后台也生效，面板 /
+              页面内快捷键只在对应界面生效。
+            </p>
+          </div>
+          <button class="ghost" type="button" :disabled="saving" @click="resetAllShortcuts">
+            全部恢复默认
+          </button>
+        </div>
+        <p v-if="captureError" class="notice danger">{{ captureError }}</p>
+
+        <div v-for="group in shortcutGroups" :key="group.name" class="sc-group">
+          <div class="sc-group-head">
+            <b>{{ group.name }}</b>
+            <span class="line" />
+          </div>
+          <div class="sc-list">
+            <div
+              v-for="def in group.items"
+              :key="def.id"
+              class="sc-row"
+              :class="{
+                'is-capturing': capturingId === def.id,
+                'has-error': Boolean(shortcutProblem(def))
+              }"
+            >
+              <div class="sc-text">
+                <b>{{ def.name }}</b>
+                <span>{{ def.desc }}</span>
+                <span v-if="shortcutProblem(def)" class="sc-err">{{ shortcutProblem(def) }}</span>
+              </div>
+              <div class="sc-ctrl">
+                <button
+                  class="sc-key"
+                  :class="{
+                    'is-capturing': capturingId === def.id,
+                    'is-empty': !settings.shortcuts[def.id]
+                  }"
+                  type="button"
+                  :title="`点击后按下新组合键；默认 ${def.defaultKey}`"
+                  @click="toggleCapture(def.id)"
+                >
+                  {{
+                    capturingId === def.id
+                      ? '按下新快捷键…'
+                      : settings.shortcuts[def.id] || '未设置'
+                  }}
+                </button>
+                <button
+                  v-if="settings.shortcuts[def.id] !== def.defaultKey"
+                  class="texty"
+                  type="button"
+                  :disabled="saving"
+                  @click="resetShortcut(def)"
+                >
+                  恢复默认
+                </button>
+                <button
+                  v-if="settings.shortcuts[def.id]"
+                  class="texty"
+                  type="button"
+                  :disabled="saving"
+                  @click="clearShortcut(def)"
+                >
+                  清除
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p class="sc-tip">
+          录制时按 Backspace / Delete 清除、Esc 取消；方向键、Enter、Esc
+          这类基础操作键保持固定。全局热键被系统或其它程序占用时会在这一行标出原因。
+        </p>
+      </div>
+
       <!-- 关于 -->
       <div v-show="tab === 'about'" class="set-panel">
         <h2 class="set-title">关于</h2>
-        <p class="set-desc">
-          Windows 桌面开发工具集，托盘常驻、Alt+Space 随时呼出，所有计算在本机完成。
-        </p>
+        <p class="set-desc">Windows 桌面开发工具集，托盘常驻、随时呼出，所有计算在本机完成。</p>
         <div class="about-list">
           <div class="about-row">
             <b>工具集</b><span>{{ version ? `版本 ${version}` : '版本未知' }}</span>
@@ -443,7 +678,9 @@ onUnmounted(() => {
             <UpdateButton />
           </div>
         </div>
-        <p class="set-desc about-note">点首页右上角的齿轮，或按 Ctrl+, 随时进入设置。</p>
+        <p class="set-desc about-note">
+          点首页右上角的齿轮随时进入设置；呼出与打开设置的快捷键可在「快捷键」里改。
+        </p>
       </div>
     </div>
 
@@ -1334,5 +1571,149 @@ onUnmounted(() => {
 .theme-dark .tm-main i:first-child {
   border-color: #2f6ba5;
   background: #1b3a58;
+}
+
+/* 快捷键分区 */
+.sc-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 6px;
+}
+
+.sc-head-desc {
+  max-width: 660px;
+  margin: 4px 0 0;
+}
+
+.sc-head > .ghost {
+  flex: none;
+  margin-top: 2px;
+}
+
+.sc-group {
+  margin-top: 14px;
+}
+
+.sc-group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.sc-group-head b {
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.sc-group-head .line {
+  flex: 1;
+  height: 1px;
+  background: var(--line-1);
+}
+
+.sc-list {
+  overflow: hidden;
+  border: 1px solid var(--line-1);
+  border-radius: 8px;
+  background: var(--bg-2);
+}
+
+.sc-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--line-1);
+}
+
+.sc-row:last-child {
+  border-bottom: 0;
+}
+
+.sc-row.is-capturing {
+  background: var(--accent-soft);
+}
+
+.sc-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.sc-text b {
+  color: var(--ink);
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+}
+
+.sc-text > span {
+  color: var(--faint);
+  font-size: var(--fs-meta);
+  line-height: 16px;
+}
+
+.sc-text .sc-err {
+  color: var(--danger);
+}
+
+.sc-ctrl {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+
+.sc-key {
+  min-width: 112px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
+  background: var(--bg-2);
+  color: var(--ink);
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-size: var(--fs-ctl);
+  transition:
+    border-color 0.1s,
+    background 0.1s;
+}
+
+.sc-key:hover {
+  border-color: var(--accent-line);
+  background: var(--bg-hover);
+}
+
+.sc-key.is-capturing {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-family: inherit;
+  font-size: var(--fs-meta);
+}
+
+.sc-key.is-empty {
+  color: var(--dim);
+}
+
+.sc-row.has-error .sc-key {
+  border-color: var(--danger);
+}
+
+.sc-tip {
+  margin: 12px 2px 0;
+  color: var(--dim);
+  font-size: var(--fs-meta);
+  line-height: 17px;
+}
+
+.sc-row .texty {
+  font-size: var(--fs-meta);
 }
 </style>

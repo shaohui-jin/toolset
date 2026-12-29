@@ -66,6 +66,8 @@ import {
   type ProjectInfo,
   type ProjectRunResult,
   type ProjectScan,
+  type RunningProjectService,
+  type ShortcutStatus,
   type ProxyApplyResult,
   type ProxyPlan,
   type ProxyProfile,
@@ -256,6 +258,9 @@ const toolset: ToolsetApi = {
   },
   projectsCheck: (path: string): Promise<Result<RepoCheck>> =>
     ipcRenderer.invoke(IPC.projectsCheck, path),
+  projectsPaths: (): Promise<Result<string[]>> => ipcRenderer.invoke(IPC.projectsPaths),
+  projectsPorts: (): Promise<Result<RunningProjectService[]>> =>
+    ipcRenderer.invoke(IPC.projectsPorts),
 
   /* 代理 */
   proxyState: (): Promise<Result<ProxyState>> => ipcRenderer.invoke(IPC.proxyState),
@@ -337,6 +342,7 @@ const toolset: ToolsetApi = {
   settingsGet: (): Promise<Result<Settings>> => ipcRenderer.invoke(IPC.settingsGet),
   settingsSet: (patch: Partial<Settings>): Promise<Result<Settings>> =>
     ipcRenderer.invoke(IPC.settingsSet, patch),
+  shortcutsStatus: (): Promise<Result<ShortcutStatus[]>> => ipcRenderer.invoke(IPC.shortcutsStatus),
   onHintShow: (listener: (payload: CopyHintPayload) => void): (() => void) => {
     const handler = (_event: Electron.IpcRendererEvent, payload: CopyHintPayload): void =>
       listener(payload)

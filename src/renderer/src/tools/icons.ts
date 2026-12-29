@@ -109,6 +109,7 @@ export const icons: Record<string, IconShape[]> = {
     ),
     circle(12, 12, 3)
   ],
+  file: [path('M7 3.5h6l4 4V20a.5.5 0 0 1-.5.5h-9A.5.5 0 0 1 7 20z'), path('M13 3.5v4h4')],
   docker: [
     rect(3.4, 10.2, 4.2, 3.4, 0.6),
     rect(8.2, 10.2, 4.2, 3.4, 0.6),

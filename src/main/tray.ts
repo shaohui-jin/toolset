@@ -1,5 +1,7 @@
 import { app, BrowserWindow, globalShortcut, Menu, screen, Tray, nativeImage } from 'electron'
 import trayIconFile from '../../build/icon.ico?asset'
+import type { ShortcutStatus } from '../shared/contract'
+import { normalizeAccelerator } from '../shared/shortcuts.ts'
 
 /**
  * 托盘常驻与全局快捷键。
@@ -53,8 +55,6 @@ function panelSize(area: Electron.Rectangle): { width: number; height: number } 
   }
 }
 
-const DEFAULT_ACCELERATOR = 'Alt+Space'
-
 export interface TrayHooks {
   /** 剪贴板是否在记录。托盘菜单要显示「暂停/继续」。 */
   isClipboardPaused: () => boolean
@@ -66,9 +66,16 @@ export interface TrayHooks {
 let tray: Tray | null = null
 let panel: BrowserWindow | null = null
 let hooks: TrayHooks | null = null
-let accelerator = DEFAULT_ACCELERATOR
+/** 全局热键的注册结果：主呼出 / 备用呼出。 */
+let globalStatuses: ShortcutStatus[] = []
 /** 是否真的要退出。window-all-closed 与 close 事件都看这个。 */
 let quitting = false
+
+/** 全局热键动作（空闲窗口也能用）对应的 id 与名字。 */
+const GLOBAL_ACTIONS: { id: string; name: string }[] = [
+  { id: 'togglePanel', name: '呼出面板' },
+  { id: 'togglePanelBackup', name: '备用呼出键' }
+]
 
 export function isQuitting(): boolean {
   return quitting
@@ -95,19 +102,28 @@ function trayIcon(): Electron.NativeImage {
   return image
 }
 
+/**
+ * 呼出面板。
+ *
+ * 只显示与聚焦，不做「再按一次隐藏」：全局热键是「把人叫过来」的入口，
+ * 按两次却消失会让人以为第一次没生效。隐藏交给窗口的关闭按钮。
+ * 已经可见时不重置位置与尺寸，只把它提到前台。
+ */
 export function showPanel(): void {
   if (!panel || panel.isDestroyed()) return
+  if (panel.isMinimized()) panel.restore()
+  if (!panel.isVisible()) {
+    // 按鼠标所在屏幕居中。多显示器下这个差别很明显。
+    const cursor = screen.getCursorScreenPoint()
+    const display = screen.getDisplayNearestPoint(cursor)
+    const area = display.workArea
+    const { width, height } = panelSize(area)
+    const x = Math.round(area.x + (area.width - width) / 2)
+    const y = Math.round(area.y + (area.height - height) / 2)
 
-  // 按鼠标所在屏幕居中。多显示器下这个差别很明显。
-  const cursor = screen.getCursorScreenPoint()
-  const display = screen.getDisplayNearestPoint(cursor)
-  const area = display.workArea
-  const { width, height } = panelSize(area)
-  const x = Math.round(area.x + (area.width - width) / 2)
-  const y = Math.round(area.y + (area.height - height) / 2)
-
-  panel.setBounds({ x, y, width, height })
-  panel.show()
+    panel.setBounds({ x, y, width, height })
+    panel.show()
+  }
   panel.focus()
 }
 
@@ -116,18 +132,15 @@ export function hidePanel(): void {
   panel.hide()
 }
 
-function togglePanel(): void {
-  if (!panel || panel.isDestroyed()) return
-  if (panel.isVisible()) hidePanel()
-  else showPanel()
-}
-
 function rebuildMenu(): void {
   if (!tray || !hooks) return
 
   const paused = hooks.isClipboardPaused()
+  const primary =
+    globalStatuses.find((item) => item.id === 'togglePanel' && item.registered) ??
+    globalStatuses.find((item) => item.registered)
   const menu = Menu.buildFromTemplate([
-    { label: '打开面板', accelerator: accelerator.replace('+', '+'), click: showPanel },
+    { label: '打开面板', accelerator: primary?.accelerator || undefined, click: showPanel },
     { type: 'separator' },
     {
       label: paused ? '继续记录剪贴板' : '暂停记录剪贴板',
@@ -152,23 +165,68 @@ function rebuildMenu(): void {
 }
 
 /**
- * 注册快捷键。
+ * 应用全局热键（主呼出 + 备用呼出）。
  *
- * 失败要能察觉：`Alt+Space` 在部分系统上被输入法或其它程序占用，
- * register 返回 false 而不是抛错。这时退回 `Ctrl+Alt+Space`，
- * 再失败就只留托盘入口，不让应用起不来。
+ * 每次改快捷键都会全部重新注册：先 unregisterAll 再逐个试。
+ * 注册失败不抛错，把结果写进 status 让设置页标红 —— `Alt+Space` 在很多
+ * Windows 机器上被输入法或其它启动器占用，这是要让人看见的状态。
  */
-function registerShortcut(): void {
-  const candidates = [DEFAULT_ACCELERATOR, 'Ctrl+Alt+Space']
-  for (const key of candidates) {
-    if (globalShortcut.isRegistered(key)) continue
-    const ok = globalShortcut.register(key, togglePanel)
+export function applyGlobalShortcuts(bindings: Record<string, string>): ShortcutStatus[] {
+  globalShortcut.unregisterAll()
+  const statuses: ShortcutStatus[] = []
+  const claimed = new Map<string, string>()
+  for (const action of GLOBAL_ACTIONS) {
+    const raw = typeof bindings[action.id] === 'string' ? bindings[action.id]!.trim() : ''
+    if (!raw) {
+      statuses.push({ id: action.id, accelerator: '', registered: false, error: null })
+      continue
+    }
+    const accel = normalizeAccelerator(raw)
+    if (!accel) {
+      statuses.push({
+        id: action.id,
+        accelerator: raw,
+        registered: false,
+        error: '快捷键格式无效'
+      })
+      continue
+    }
+    const duplicateOf = claimed.get(accel)
+    if (duplicateOf) {
+      statuses.push({
+        id: action.id,
+        accelerator: accel,
+        registered: false,
+        error: `与「${duplicateOf}」重复`
+      })
+      continue
+    }
+    let ok = false
+    try {
+      ok = globalShortcut.register(accel, showPanel)
+    } catch {
+      ok = false
+    }
     if (ok) {
-      accelerator = key
-      return
+      claimed.set(accel, action.name)
+      statuses.push({ id: action.id, accelerator: accel, registered: true, error: null })
+    } else {
+      statuses.push({
+        id: action.id,
+        accelerator: accel,
+        registered: false,
+        error: '注册失败：可能已被系统或其他程序占用'
+      })
     }
   }
-  accelerator = ''
+  globalStatuses = statuses
+  rebuildMenu()
+  return shortcutStatus()
+}
+
+/** 最近一次全局热键注册结果（供设置页显示）。 */
+export function shortcutStatus(): ShortcutStatus[] {
+  return globalStatuses.map((item) => ({ ...item }))
 }
 
 export function setupTray(window: BrowserWindow, trayHooks: TrayHooks): void {
@@ -180,8 +238,6 @@ export function setupTray(window: BrowserWindow, trayHooks: TrayHooks): void {
 
   // 点托盘图标直接开面板，比右键再选快一步。
   tray.on('click', showPanel)
-
-  registerShortcut()
 
   /*
    * 关窗口改成隐藏。
@@ -199,6 +255,7 @@ export function setupTray(window: BrowserWindow, trayHooks: TrayHooks): void {
 /** 退出前清干净。不注销快捷键的话，重装/重启后那个键会一直被占着。 */
 export function teardownTray(): void {
   globalShortcut.unregisterAll()
+  globalStatuses = []
   tray?.destroy()
   tray = null
   panel = null

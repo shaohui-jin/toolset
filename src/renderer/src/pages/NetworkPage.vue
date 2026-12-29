@@ -96,6 +96,20 @@ const tlsLevel = computed(() => {
   return cert.status === 'ok' ? 'ok' : cert.status === 'soon' ? 'warn' : 'danger'
 })
 
+const httpSummary = computed(() => {
+  const http = result.value?.http
+  if (!http) return '未探测'
+  if (http.status !== null) return `${http.status}${http.statusText ? ' ' + http.statusText : ''}`
+  return http.error ? '失败' : '—'
+})
+
+const httpLevel = computed(() => {
+  const http = result.value?.http
+  if (!http || http.status === null) return http?.error ? 'danger' : ''
+  if (http.ok) return 'ok'
+  return http.status >= 500 ? 'danger' : 'warn'
+})
+
 function applyPayload(value: ToolPayload): void {
   const next = typeof value.target === 'string' ? value.target.trim() : ''
   if (!next) return
@@ -176,6 +190,9 @@ watch(
         <div class="fact">
           TLS<b :class="tlsLevel">{{ tlsSummary }}</b>
         </div>
+        <div class="fact">
+          HTTP<b :class="httpLevel">{{ httpSummary }}</b>
+        </div>
       </div>
 
       <div class="net-grid">
@@ -215,6 +232,46 @@ watch(
             端口可达，三次握手耗时 <b>{{ result.tcp.ms }} ms</b>
           </p>
           <p v-else class="net-verdict bad">{{ result.tcp.error ?? '无法连接' }}</p>
+        </section>
+
+        <!-- HTTP 探测：仅在目标看起来是 HTTP 服务时出现 -->
+        <section v-if="result.http" class="net-card net-card-wide">
+          <div class="net-card-head">
+            <b>HTTP 探测</b>
+            <span class="meta net-http-final" :title="result.http.finalUrl">{{
+              result.http.finalUrl
+            }}</span>
+          </div>
+          <div v-if="result.http.status !== null" class="net-http-line">
+            <span class="net-http-status" :class="httpLevel">
+              {{ result.http.status }} {{ result.http.statusText }}
+            </span>
+            <span class="meta">{{ result.http.ms }} ms</span>
+            <span v-if="result.http.redirects.length" class="meta">
+              经过 {{ result.http.redirects.length }} 次重定向
+            </span>
+          </div>
+          <p v-if="result.http.error" class="net-verdict bad">
+            HTTP 探测未完成：{{ result.http.error }}
+          </p>
+          <div v-if="result.http.redirects.length" class="net-http-redirects">
+            <div
+              v-for="(hop, index) in result.http.redirects"
+              :key="index"
+              class="net-http-redirect"
+            >
+              <span class="badge muted">{{ hop.status }}</span>
+              <span class="net-http-url">{{ hop.url }}</span>
+              <span class="meta">→</span>
+              <span class="net-http-url">{{ hop.location }}</span>
+            </div>
+          </div>
+          <div v-if="result.http.headers.length" class="net-http-headers">
+            <template v-for="header in result.http.headers" :key="header.name">
+              <span class="net-http-hname">{{ header.name }}</span>
+              <span class="net-http-hvalue">{{ header.value }}</span>
+            </template>
+          </div>
         </section>
 
         <!-- TLS -->
@@ -283,8 +340,9 @@ watch(
     <div v-else class="net-guide">
       <p>输入域名或 <code>host:port</code> 开始诊断。</p>
       <p class="meta">
-        会依次做三件事：按系统 DNS（含 hosts）解析地址；对目标端口发起 TCP 连接并计时；能连上时做
-        TLS 握手，读出远端证书的颁发者、有效期与剩余天数。
+        会依次做四件事：按系统 DNS（含 hosts）解析地址；对目标端口发起 TCP 连接并计时；能连上时做
+        TLS 握手，读出远端证书的颁发者、有效期与剩余天数；目标是 http(s) 地址或常用端口时再发一次
+        HTTP 请求，看状态码、重定向链与响应头。
       </p>
     </div>
   </section>
@@ -542,6 +600,94 @@ watch(
   display: inline;
   margin-top: 0;
   word-break: break-all;
+}
+
+.net-http-final {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.net-http-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.net-http-status {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 4px;
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.net-http-status.ok {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.net-http-status.warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.net-http-status.danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.net-http-redirects {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 6px 0;
+}
+
+.net-http-redirect {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  font-size: var(--fs-meta);
+  line-height: 17px;
+}
+
+.net-http-url {
+  color: var(--muted);
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  word-break: break-all;
+  user-select: text;
+}
+
+.net-http-headers {
+  display: grid;
+  grid-template-columns: minmax(96px, max-content) minmax(0, 1fr);
+  gap: 3px 10px;
+  max-height: 168px;
+  margin-top: 6px;
+  padding-top: 6px;
+  overflow-y: auto;
+  border-top: 1px dashed var(--line-1);
+  font-size: var(--fs-meta);
+  line-height: 17px;
+}
+
+.net-http-hname {
+  color: var(--faint);
+  font-family: 'Cascadia Mono', Consolas, monospace;
+}
+
+.net-http-hvalue {
+  color: var(--muted);
+  word-break: break-all;
+  user-select: text;
 }
 
 .net-guide {

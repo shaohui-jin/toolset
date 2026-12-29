@@ -1,7 +1,13 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
-import type { ProjectInfo, ProjectScan, RepoCheck } from '../../../shared/contract'
+import { computed, inject, onMounted, onUnmounted, ref, watch } from 'vue'
+import type {
+  ProjectInfo,
+  ProjectScan,
+  RepoCheck,
+  RunningProjectService
+} from '../../../shared/contract'
 import PageHead from '../components/PageHead.vue'
+import { OpenToolKey, ToolPayloadKey, type ToolPayload } from '../tools/nav'
 
 /**
  * 项目总览：把机器上的项目摆到一屏，看状态、跑脚本。
@@ -30,6 +36,10 @@ const error = ref<string | null>(null)
  * 选中只决定右栏显示谁，跑脚本才需要日志区。
  */
 const selected = ref<string | null>(null)
+/** 左列过滤词。名字和路径都能命中，和文件搜索页的习惯一致。 */
+const keyword = ref('')
+const payload = inject(ToolPayloadKey, null)
+const openTool = inject(OpenToolKey, null)
 
 interface RunState {
   script: string
@@ -62,9 +72,6 @@ const dirtyTotal = computed(
 /** 已装依赖的项目数。只判断 node_modules 存不存在，不算体积。 */
 const withDeps = computed(() => projects.value.filter((item) => item.hasDependencies).length)
 
-/** 左列过滤词。名字和路径都能命中，和文件搜索页的习惯一致。 */
-const keyword = ref('')
-
 const visibleProjects = computed(() => {
   const q = keyword.value.trim().toLowerCase()
   if (!q) return projects.value
@@ -91,6 +98,50 @@ function isRunning(path: string): boolean {
   const run = runOf(path)
   return Boolean(run && !run.done)
 }
+
+/* ---------- 运行中的服务端口（来自主进程进程树） ---------- */
+
+const services = ref<RunningProjectService[]>([])
+const servicesBusy = ref(false)
+
+/** 当前项目正在跑时，主进程返回的端口与进程数。 */
+const currentService = computed<RunningProjectService | null>(() => {
+  const project = current.value
+  if (!project) return null
+  const key = pathKey(project.path)
+  return services.value.find((item) => pathKey(item.path) === key) ?? null
+})
+
+async function loadServices(): Promise<void> {
+  if (servicesBusy.value) return
+  servicesBusy.value = true
+  try {
+    const result = await window.toolset.projectsPorts()
+    if (result.ok) services.value = result.data
+  } catch {
+    /* 端口读不到时保留上一次结果，不打断跑脚本 */
+  } finally {
+    servicesBusy.value = false
+  }
+}
+
+function openPort(port: number): void {
+  openTool?.('local', { tab: 'ports', query: String(port) })
+}
+
+function applyPayload(value: ToolPayload | null): void {
+  if (!value) return
+  const path = typeof value.path === 'string' ? value.path.trim() : ''
+  if (!path) return
+  selected.value = path
+  keyword.value = ''
+}
+
+watch(
+  () => payload?.value,
+  (value) => applyPayload(value ?? null),
+  { immediate: true }
+)
 
 /**
  * 读清单，把每个项目的当前状态读出来。
@@ -216,6 +267,12 @@ async function runScript(project: ProjectInfo, script: string): Promise<void> {
   runs.value = next
   // 跑脚本时把右栏切到它：输出就在右栏，不切过去等于让人自己找
   selected.value = project.path
+  // 给脚本一点启动时间，再读一次端口；后续由 anyRunning 的定时器补
+  if (servicesDelayTimer) clearTimeout(servicesDelayTimer)
+  servicesDelayTimer = setTimeout(() => {
+    servicesDelayTimer = undefined
+    void loadServices()
+  }, 1800)
 
   const result = await window.toolset.projectsRun(project.path, script)
   const final = new Map(runs.value)
@@ -243,6 +300,12 @@ async function runScript(project: ProjectInfo, script: string): Promise<void> {
 
 async function stopScript(project: ProjectInfo): Promise<void> {
   await window.toolset.projectsStop(project.path)
+  // 进程树收掉后端口列表会变，稍等一下再读
+  if (servicesDelayTimer) clearTimeout(servicesDelayTimer)
+  servicesDelayTimer = setTimeout(() => {
+    servicesDelayTimer = undefined
+    void loadServices()
+  }, 800)
 }
 
 /**
@@ -330,6 +393,24 @@ function scriptGroups(item: ProjectInfo): { label: string; scripts: string[] }[]
 let stopOutput: (() => void) | undefined
 let stopFound: (() => void) | undefined
 let stopProgress: (() => void) | undefined
+let servicesDelayTimer: ReturnType<typeof setTimeout> | undefined
+let servicesInterval: ReturnType<typeof setInterval> | undefined
+
+const anyRunning = computed(() => [...runs.value.values()].some((run) => !run.done))
+
+watch(anyRunning, (running) => {
+  if (running) {
+    if (!servicesInterval) {
+      servicesInterval = setInterval(() => {
+        if (!document.hidden) void loadServices()
+      }, 8000)
+    }
+  } else if (servicesInterval) {
+    clearInterval(servicesInterval)
+    servicesInterval = undefined
+    void loadServices()
+  }
+})
 
 onMounted(() => {
   stopOutput = window.toolset.onProjectOutput(({ path, line }) => {
@@ -355,12 +436,16 @@ onMounted(() => {
 
   // 打开页面只读清单：不扫任何目录。其他机器上可能一个项目都还没加。
   void loadProjects()
+  // 可能有之前启动还在跑的脚本：读一次端口，顺便把「运行中的服务」显示出来。
+  void loadServices()
 })
 
 onUnmounted(() => {
   stopOutput?.()
   stopFound?.()
   stopProgress?.()
+  if (servicesDelayTimer) clearTimeout(servicesDelayTimer)
+  if (servicesInterval) clearInterval(servicesInterval)
 })
 </script>
 
@@ -546,6 +631,44 @@ onUnmounted(() => {
           </template>
         </div>
 
+        <!-- 运行中的服务：端口与子进程来自主进程的进程树，可一键停止 -->
+        <div v-if="isRunning(current.path) || currentService" class="proj-services">
+          <div class="proj-services-head">
+            <b>运行中的服务</b>
+            <span v-if="currentService?.script || runOf(current.path)?.script" class="badge muted">
+              {{ currentService?.script || runOf(current.path)?.script }}
+            </span>
+            <span v-if="servicesBusy" class="meta">读取端口…</span>
+            <span v-else-if="currentService && currentService.ports.length === 0" class="meta">
+              已运行，还没有监听端口
+            </span>
+            <span v-else-if="currentService" class="meta">
+              {{ currentService.processCount }} 个进程
+            </span>
+            <span v-else class="meta">正在等待端口…</span>
+            <span class="proj-services-grow" />
+            <button class="texty" type="button" :disabled="servicesBusy" @click="loadServices">
+              刷新
+            </button>
+            <button class="texty danger" type="button" @click="stopScript(current)">
+              停止服务
+            </button>
+          </div>
+          <div v-if="currentService && currentService.ports.length > 0" class="proj-service-ports">
+            <button
+              v-for="item in currentService.ports"
+              :key="`${item.pid}-${item.port}`"
+              class="proj-port-chip"
+              type="button"
+              :title="`在「端口与服务」中查看 ${item.port}`"
+              @click="openPort(item.port)"
+            >
+              <b>{{ item.port }}</b>
+              <span>{{ item.process }}</span>
+            </button>
+          </div>
+        </div>
+
         <!-- 输出区占满剩余高度，自己滚，不再把整页撑长 -->
         <div class="proj-logwrap">
           <div class="proj-logbar">
@@ -585,3 +708,70 @@ onUnmounted(() => {
     </div>
   </section>
 </template>
+
+<style scoped>
+.proj-services {
+  flex: none;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line-1);
+  background: var(--bg-1);
+}
+
+.proj-services-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.proj-services-head b {
+  color: var(--ink);
+  font-size: var(--fs-meta);
+  font-weight: 600;
+}
+
+.proj-services-grow {
+  flex: 1;
+}
+
+.proj-services .texty {
+  font-size: var(--fs-meta);
+}
+
+.proj-service-ports {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.proj-port-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--accent-line);
+  border-radius: 5px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--fs-meta);
+  transition:
+    background 0.1s,
+    color 0.1s;
+}
+
+.proj-port-chip:hover {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.proj-port-chip b {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.proj-port-chip span {
+  opacity: 0.85;
+}
+</style>

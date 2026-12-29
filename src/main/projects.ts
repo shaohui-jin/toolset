@@ -3,8 +3,16 @@ import { existsSync, readFileSync } from 'node:fs'
 import { readdir, stat } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
-import type { PackageManager, ProjectInfo, ProjectRunResult, ProjectScan } from '../shared/contract'
+import type {
+  PackageManager,
+  ProjectInfo,
+  ProjectRunResult,
+  ProjectScan,
+  RunningProjectService
+} from '../shared/contract'
 import { SKIP_DEPENDENCIES } from './path-rules.ts'
+import { portTree } from './ports.ts'
+import { collectRunningPorts } from './project-ports.ts'
 
 /**
  * 项目总览：找出机器上的前端项目，把它们的状态摆到一屏里。
@@ -442,6 +450,7 @@ export async function removeProject(path: string): Promise<ProjectScan> {
 interface Running {
   child: ChildProcess
   stopped: boolean
+  script: string
 }
 
 /** 同时在跑的项目 -> 进程。一个项目同时只允许一个脚本。 */
@@ -449,6 +458,29 @@ const running = new Map<string, Running>()
 
 export function isRunning(dir: string): boolean {
   return running.has(resolve(dir))
+}
+
+/** 正在运行的脚本（供项目页展示端口与进程树）。 */
+export function runningProjects(): { path: string; script: string; rootPid: number | null }[] {
+  const out: { path: string; script: string; rootPid: number | null }[] = []
+  for (const [path, entry] of running) {
+    out.push({ path, script: entry.script, rootPid: entry.child.pid ?? null })
+  }
+  return out
+}
+
+/**
+ * 运行中的项目脚本各自监听了哪些端口。
+ *
+ * 复用端口页的进程树：脚本根进程（cmd）→ node / java / ... → 真正监听端口的子进程，
+ * 从根进程往下走收集端口；树里找不到根进程时按命令行路径归属兜底。
+ */
+export async function runningServices(): Promise<RunningProjectService[]> {
+  const roots = runningProjects()
+  if (roots.length === 0) return []
+  const paths = await projectPaths()
+  const tree = await portTree(paths)
+  return collectRunningPorts(roots, tree)
 }
 
 /**
@@ -505,7 +537,7 @@ export async function runScript(
       env: { ...process.env, FORCE_COLOR: '0' }
     })
 
-    const entry: Running = { child, stopped: false }
+    const entry: Running = { child, stopped: false, script }
     running.set(target, entry)
 
     let output = ''

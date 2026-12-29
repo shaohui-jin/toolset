@@ -1,8 +1,18 @@
 import { promises as dns } from 'node:dns'
+import http from 'node:http'
+import https from 'node:https'
 import net from 'node:net'
 import tls from 'node:tls'
 import { domainToASCII } from 'node:url'
-import type { NetAddress, NetDiagnosis, NetTlsCert, NetTlsInfo } from '../shared/contract'
+import type {
+  NetAddress,
+  NetDiagnosis,
+  NetHttpHeader,
+  NetHttpInfo,
+  NetHttpRedirect,
+  NetTlsCert,
+  NetTlsInfo
+} from '../shared/contract'
 
 /**
  * 网络诊断：DNS 解析、TCP 连通耗时、远端 TLS 证书。
@@ -14,6 +24,14 @@ import type { NetAddress, NetDiagnosis, NetTlsCert, NetTlsInfo } from '../shared
 const DEFAULT_PORT = 443
 const TCP_TIMEOUT_MS = 5000
 const TLS_TIMEOUT_MS = 6000
+const HTTP_TIMEOUT_MS = 6000
+const HTTP_MAX_REDIRECTS = 5
+const HTTP_HEADER_LIMIT = 24
+
+/** 常见 HTTP 端口：没写协议时按这些端口才顺手补一次 HTTP 探测。 */
+const HTTP_PORTS = new Set([
+  80, 443, 3000, 3001, 4200, 5000, 5173, 8000, 8001, 8080, 8081, 8088, 8443, 8888, 9000
+])
 
 /** 主机名标签：允许字母、数字、连字符与下划线（内网主机名里常见）。 */
 const HOSTNAME =
@@ -173,6 +191,149 @@ export function buildChain(leaf: PeerCertNode, now = Date.now()): NetTlsCert[] {
   return chain.slice(0, 5)
 }
 
+/**
+ * 决定这次诊断要不要做 HTTP 探测，以及探测哪个 URL。
+ *
+ * 写了 http(s):// 的按原地址（去掉账号密码）；否则只在常见 HTTP 端口上补一次，
+ * 避免对 22、3306 这种端口发 HTTP 请求制造噪音。
+ */
+export function resolveHttpProbe(input: unknown, target: NetTarget): string | null {
+  if (typeof input === 'string' && /^https?:\/\//i.test(input.trim())) {
+    try {
+      const url = new URL(input.trim())
+      if (!url.hostname) return null
+      url.username = ''
+      url.password = ''
+      return url.toString()
+    } catch {
+      return null
+    }
+  }
+  if (!HTTP_PORTS.has(target.port)) return null
+  const scheme = target.port === 443 || target.port === 8443 ? 'https' : 'http'
+  const host = net.isIPv6(target.host) ? `[${target.host}]` : target.host
+  return `${scheme}://${host}:${target.port}/`
+}
+
+function pickHttpHeaders(raw: http.IncomingHttpHeaders): NetHttpHeader[] {
+  const out: NetHttpHeader[] = []
+  for (const [name, value] of Object.entries(raw)) {
+    if (!value || name.toLowerCase() === 'set-cookie') continue
+    out.push({
+      name,
+      value: Array.isArray(value) ? value.join(', ') : String(value)
+    })
+    if (out.length >= HTTP_HEADER_LIMIT) break
+  }
+  return out
+}
+
+interface HttpHop {
+  status: number
+  statusText: string
+  headers: http.IncomingHttpHeaders
+}
+
+function requestHttpHop(url: string, timeoutMs: number): Promise<HttpHop> {
+  return new Promise((resolve, reject) => {
+    const parsed = new URL(url)
+    const isTls = parsed.protocol === 'https:'
+    const options: https.RequestOptions = {
+      protocol: parsed.protocol,
+      hostname: parsed.hostname,
+      port: parsed.port || (isTls ? 443 : 80),
+      path: `${parsed.pathname}${parsed.search}`,
+      method: 'GET',
+      headers: { Accept: '*/*', 'User-Agent': 'toolset-netdiag', Connection: 'close' },
+      rejectUnauthorized: false,
+      timeout: timeoutMs
+    }
+    const onResponse = (response: http.IncomingMessage): void => {
+      // 只看状态与响应头，不下载响应体。
+      response.on('error', () => {
+        /* 主动断开时的错误忽略 */
+      })
+      response.resume()
+      resolve({
+        status: response.statusCode ?? 0,
+        statusText: response.statusMessage ?? '',
+        headers: response.headers
+      })
+      response.destroy()
+    }
+    const req = isTls ? https.request(options, onResponse) : http.request(options, onResponse)
+    req.on('timeout', () => {
+      req.destroy(new Error(`HTTP 请求超时（${Math.round(timeoutMs / 1000)} 秒）`))
+    })
+    req.on('error', (error: NodeJS.ErrnoException) => reject(error))
+    req.end()
+  })
+}
+
+/** 发 GET 请求，手动跟随最多 5 次重定向；只读状态码与响应头。 */
+export async function probeHttp(
+  startUrl: string,
+  timeoutMs = HTTP_TIMEOUT_MS
+): Promise<NetHttpInfo> {
+  const started = Date.now()
+  const redirects: NetHttpRedirect[] = []
+  let current = startUrl
+  let status: number | null = null
+  let statusText = ''
+  let headers: NetHttpHeader[] = []
+  let error: string | null = null
+
+  for (let hop = 0; hop <= HTTP_MAX_REDIRECTS; hop++) {
+    try {
+      const response = await requestHttpHop(current, timeoutMs)
+      status = response.status
+      statusText = response.statusText
+      headers = pickHttpHeaders(response.headers)
+      const locationRaw = response.headers.location
+      const location = Array.isArray(locationRaw) ? locationRaw[0] : locationRaw
+      if (status >= 300 && status < 400 && location) {
+        if (hop === HTTP_MAX_REDIRECTS) {
+          error = `重定向超过 ${HTTP_MAX_REDIRECTS} 次`
+          break
+        }
+        let next: string
+        try {
+          next = new URL(location, current).toString()
+        } catch {
+          error = `重定向地址无效：${location}`
+          break
+        }
+        redirects.push({ url: current, status, location: next })
+        current = next
+        continue
+      }
+      break
+    } catch (caught) {
+      const err = caught as NodeJS.ErrnoException
+      error =
+        err && err.code
+          ? friendlyNetError(err)
+          : err instanceof Error
+            ? err.message
+            : 'HTTP 请求失败'
+      break
+    }
+  }
+
+  const ok = error === null && status !== null && status < 400
+  return {
+    url: startUrl,
+    finalUrl: current,
+    status,
+    statusText,
+    ok,
+    ms: Math.max(0, Date.now() - started),
+    redirects,
+    headers,
+    error
+  }
+}
+
 /** 把 Node 的网络错误码翻译成人话。 */
 export function friendlyNetError(error: NodeJS.ErrnoException): string {
   switch (error.code) {
@@ -278,6 +439,7 @@ export function probeTls(
 
 export async function diagnose(input: unknown): Promise<NetDiagnosis> {
   const { host, port } = parseTarget(input)
+  const httpUrl = resolveHttpProbe(input, { host, port })
 
   let addresses: NetAddress[] = []
   let dnsError: string | null = null
@@ -308,12 +470,17 @@ export async function diagnose(input: unknown): Promise<NetDiagnosis> {
 
   let tlsInfo: NetTlsInfo | null = null
   let tlsError: string | null = null
+  let httpInfo: NetHttpInfo | null = null
   if (tcp.ok) {
-    try {
-      tlsInfo = await probeTls(host, port)
-    } catch (error) {
-      tlsError = error instanceof Error ? error.message : 'TLS 握手失败'
-    }
+    // 明确写了 http:// 的目标不做 TLS 握手，避免把「协议不对」当成证书故障。
+    const skipTls = typeof input === 'string' && /^http:/ //////i.test(input.trim())
+    const [tlsResult, httpResult] = await Promise.allSettled([
+      skipTls ? Promise.resolve<NetTlsInfo | null>(null) : probeTls(host, port),
+      httpUrl ? probeHttp(httpUrl) : Promise.resolve<NetHttpInfo | null>(null)
+    ])
+    if (tlsResult.status === 'fulfilled') tlsInfo = tlsResult.value
+    else tlsError = tlsResult.reason instanceof Error ? tlsResult.reason.message : 'TLS 握手失败'
+    if (httpResult.status === 'fulfilled') httpInfo = httpResult.value
   }
 
   return {
@@ -325,6 +492,7 @@ export async function diagnose(input: unknown): Promise<NetDiagnosis> {
     tcp,
     tls: tlsInfo,
     tlsError,
+    http: httpInfo,
     checkedAt: Date.now()
   }
 }

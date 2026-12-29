@@ -1,4 +1,5 @@
-import type { CopyHintKind, CopyHintStyle, Settings, ThemeMode } from '../shared/contract'
+import type { CopyHintKind, CopyHintStyle, Settings, ThemeMode } from '../shared/contract.ts'
+import { defaultShortcuts, mergeShortcuts, sanitizeShortcuts } from '../shared/shortcuts.ts'
 
 /**
  * 本机用户偏好。
@@ -38,7 +39,8 @@ export const DEFAULT_SETTINGS: Settings = {
   copyHint: true,
   copyHintStyle: 'card',
   copyHintKinds: allHintKinds(),
-  disabledTools: []
+  disabledTools: [],
+  shortcuts: defaultShortcuts()
 }
 
 const MAX_DISABLED_TOOLS = 200
@@ -103,7 +105,8 @@ export function sanitizeSettings(input: unknown): Settings {
     copyHint,
     copyHintStyle,
     copyHintKinds: sanitizeHintKinds(value.copyHintKinds),
-    disabledTools: sanitizeDisabledTools(value.disabledTools)
+    disabledTools: sanitizeDisabledTools(value.disabledTools),
+    shortcuts: sanitizeShortcuts(value.shortcuts)
   }
 }
 
@@ -111,7 +114,8 @@ function snapshot(value: Settings): Settings {
   return {
     ...value,
     copyHintKinds: { ...value.copyHintKinds },
-    disabledTools: [...value.disabledTools]
+    disabledTools: [...value.disabledTools],
+    shortcuts: { ...value.shortcuts }
   }
 }
 
@@ -152,6 +156,13 @@ export async function update(patch: unknown): Promise<Settings> {
   }
   if (Array.isArray(change.disabledTools)) {
     next.disabledTools = sanitizeDisabledTools(change.disabledTools)
+  }
+  if (
+    change.shortcuts &&
+    typeof change.shortcuts === 'object' &&
+    !Array.isArray(change.shortcuts)
+  ) {
+    next.shortcuts = mergeShortcuts(current.shortcuts, change.shortcuts)
   }
   current = sanitizeSettings(next)
   if (store) {

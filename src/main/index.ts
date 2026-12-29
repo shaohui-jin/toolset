@@ -57,6 +57,8 @@ import {
   teardownTray,
   refreshTrayMenu,
   showPanel,
+  applyGlobalShortcuts,
+  shortcutStatus,
   PANEL_WIDTH,
   PANEL_HEIGHT,
   PANEL_MIN_WIDTH,
@@ -80,6 +82,7 @@ import {
   killProcess,
   killTree,
   listListeningPorts,
+  listListeningPortsWithOwners,
   pidChain,
   portTree,
   resolveKill
@@ -491,7 +494,7 @@ function registerIpc(): void {
    */
   disk.useChainLookup({ lookup: (pid) => pidChain(pid) })
 
-  handle(IPC.portsList, () => listListeningPorts())
+  handle(IPC.portsList, async () => listListeningPortsWithOwners(await projects.projectPaths()))
   handle(IPC.portsTree, async () => portTree(await projects.projectPaths()))
   handle(IPC.portsResolve, (payload) => resolveKill(String(payload ?? '')))
   handle(IPC.portsKillQuery, async (payload) => {
@@ -772,6 +775,8 @@ function registerIpc(): void {
     if (!path) throw new Error('缺少项目路径')
     return repoCheck.check(path)
   })
+  handle(IPC.projectsPaths, async () => projects.projectPaths())
+  handle(IPC.projectsPorts, async () => projects.runningServices())
 
   /* ---- 代理：系统 / git / npm / npm 源 四项一起切 ---- */
   handle(IPC.proxyState, async () => proxy.state())
@@ -1122,7 +1127,15 @@ function registerIpc(): void {
   })
   /* ---- 设置与复制提示小窗 ---- */
   handle(IPC.settingsGet, async () => settings.get())
-  handle(IPC.settingsSet, async (payload) => settings.update(payload))
+  handle(IPC.settingsSet, async (payload) => {
+    const before = settings.get().shortcuts
+    const next = await settings.update(payload)
+    if (JSON.stringify(before) !== JSON.stringify(next.shortcuts)) {
+      applyGlobalShortcuts(next.shortcuts)
+    }
+    return next
+  })
+  handle(IPC.shortcutsStatus, async () => shortcutStatus())
   ipcMain.handle(IPC.hintLayout, (_event, payload: unknown) => {
     copyHint.layout(payload)
   })
@@ -1280,6 +1293,8 @@ app.whenReady().then(async () => {
       return '索引：还没建立'
     }
   })
+  // 全局呼出热键（默认 Alt+Space 与 Alt+K）按用户配置注册；失败的状态留给设置页展示。
+  applyGlobalShortcuts(settings.get().shortcuts)
 
   /*
    * 剪贴板监听与索引加载。

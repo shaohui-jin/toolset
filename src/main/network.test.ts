@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import http from 'node:http'
 import {
   buildChain,
   certFromPeer,
@@ -8,6 +9,8 @@ import {
   friendlyNetError,
   parseSan,
   parseTarget,
+  probeHttp,
+  resolveHttpProbe,
   type PeerCertNode
 } from './network.ts'
 
@@ -145,4 +148,78 @@ test('网络错误翻译成人话', () => {
   assert.match(friendlyNetError(notFound), /解析失败/)
   const other = Object.assign(new Error('boom'), { code: 'EACCES' })
   assert.equal(friendlyNetError(other), 'EACCES：boom')
+})
+
+test('resolveHttpProbe：URL 用原地址，常见端口自动补，其它端口不探测', () => {
+  assert.equal(
+    resolveHttpProbe('https://example.com/a?b=1', { host: 'example.com', port: 443 }),
+    'https://example.com/a?b=1'
+  )
+  assert.equal(
+    resolveHttpProbe('https://user:pass@example.com/x', { host: 'example.com', port: 443 }),
+    'https://example.com/x'
+  )
+  assert.equal(
+    resolveHttpProbe('example.com', { host: 'example.com', port: 443 }),
+    'https://example.com:443/'
+  )
+  assert.equal(
+    resolveHttpProbe('localhost:3000', { host: 'localhost', port: 3000 }),
+    'http://localhost:3000/'
+  )
+  assert.equal(
+    resolveHttpProbe('example.com:8080', { host: 'example.com', port: 8080 }),
+    'http://example.com:8080/'
+  )
+  assert.equal(resolveHttpProbe('[::1]:8080', { host: '::1', port: 8080 }), 'http://[::1]:8080/')
+  assert.equal(resolveHttpProbe('example.com:22', { host: 'example.com', port: 22 }), null)
+  assert.equal(
+    resolveHttpProbe('https://example.com:8443/x', { host: 'example.com', port: 8443 }),
+    'https://example.com:8443/x'
+  )
+})
+
+test('probeHttp：跟随重定向并带回状态码、耗时与响应头', async () => {
+  const server = http.createServer((req, res) => {
+    if (req.url === '/start') {
+      res.writeHead(302, { Location: '/final', 'Set-Cookie': 'a=b' })
+      res.end()
+      return
+    }
+    if (req.url === '/final') {
+      res.writeHead(200, 'OK', { 'Content-Type': 'application/json', 'X-Demo': '1' })
+      res.end('{"ok":true}')
+      return
+    }
+    res.writeHead(404, 'Not Found', { 'Content-Type': 'text/plain' })
+    res.end('missing')
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const address = server.address()
+  const port = typeof address === 'object' && address ? address.port : 0
+  try {
+    const info = await probeHttp(`http://127.0.0.1:${port}/start`)
+    assert.equal(info.status, 200)
+    assert.equal(info.statusText, 'OK')
+    assert.equal(info.ok, true)
+    assert.equal(info.error, null)
+    assert.equal(info.redirects.length, 1)
+    assert.equal(info.redirects[0]!.status, 302)
+    assert.match(info.finalUrl, /\/final$/)
+    assert.equal(
+      info.headers.some((item) => item.name === 'set-cookie'),
+      false
+    )
+    assert.equal(
+      info.headers.find((item) => item.name === 'content-type')?.value,
+      'application/json'
+    )
+
+    const missing = await probeHttp(`http://127.0.0.1:${port}/missing`)
+    assert.equal(missing.status, 404)
+    assert.equal(missing.ok, false)
+    assert.equal(missing.error, null)
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  }
 })

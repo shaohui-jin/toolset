@@ -1,3 +1,5 @@
+import type { ShortcutBindings } from './shortcuts'
+
 export type Result<T> = { ok: true; data: T } | { ok: false; error: string }
 
 export interface PortProcess {
@@ -503,6 +505,23 @@ export interface ProjectRunResult {
   stopped: boolean
   /** 完整输出，用于出错时回看原文。 */
   output: string
+}
+
+/** 运行中的项目脚本监听的一个端口。 */
+export interface ProjectServicePort {
+  port: number
+  pid: number
+  process: string
+}
+
+/** 一个正在跑的脚本及其（进程树内的）监听端口。 */
+export interface RunningProjectService {
+  path: string
+  script: string
+  rootPid: number | null
+  /** 进程树里属于这个项目的进程数。 */
+  processCount: number
+  ports: ProjectServicePort[]
 }
 
 /* ---------- 仓库就绪检查 ---------- */
@@ -1013,6 +1032,35 @@ export interface NetTlsInfo {
   chain: NetTlsCert[]
 }
 
+export interface NetHttpHeader {
+  name: string
+  value: string
+}
+
+/** 一次重定向：从哪个 URL 得到什么状态码，被指向哪里。 */
+export interface NetHttpRedirect {
+  url: string
+  status: number
+  location: string
+}
+
+/** HTTP 探测结果：状态码、重定向链、耗时与关键响应头。 */
+export interface NetHttpInfo {
+  /** 第一次请求的 URL。 */
+  url: string
+  /** 跟随重定向后的最终 URL。 */
+  finalUrl: string
+  status: number | null
+  statusText: string
+  /** 2xx / 3xx 视为正常。 */
+  ok: boolean
+  ms: number
+  redirects: NetHttpRedirect[]
+  /** 响应头，已过滤掉 set-cookie 并截断到前 24 条。 */
+  headers: NetHttpHeader[]
+  error: string | null
+}
+
 /** 到某个 host:port 的诊断结果。某一项失败不影响其他项。 */
 export interface NetDiagnosis {
   host: string
@@ -1025,6 +1073,8 @@ export interface NetDiagnosis {
   tcp: { ok: boolean; ms: number | null; error: string | null }
   tls: NetTlsInfo | null
   tlsError: string | null
+  /** HTTP 探测；目标看起来不像 HTTP 服务、或 TCP 不通时为 null。 */
+  http: NetHttpInfo | null
   checkedAt: number
 }
 
@@ -1064,6 +1114,17 @@ export interface Settings {
    * 默认空数组，即所有功能默认开启；以后新增的工具因为不在这个列表里，默认也是开启的。
    */
   disabledTools: string[]
+  /** 快捷键绑定；空串表示该动作被禁用。缺字段时按默认绑定处理。 */
+  shortcuts: ShortcutBindings
+}
+
+/** 一条全局热键的注册结果（供设置页显示是否被系统或其他程序占用）。 */
+export interface ShortcutStatus {
+  id: string
+  /** 规范化后的绑定；未设置时为空串。 */
+  accelerator: string
+  registered: boolean
+  error: string | null
 }
 
 /** 推给提示小窗的内容。动作只给文案，点击时按序号回传，由主进程校验后执行。 */
@@ -1498,6 +1559,10 @@ export interface ToolsetApi {
   onProjectProgress: (listener: (visitedDirs: number) => void) => () => void
   /** 按需检查单个仓库的就绪情况。只读，不改项目里的任何文件。 */
   projectsCheck: (path: string) => Promise<Result<RepoCheck>>
+  /** 只读清单里的项目路径（不读 package.json / git），启动器用来做快速搜索。 */
+  projectsPaths: () => Promise<Result<string[]>>
+  /** 正在运行的项目脚本及其进程树里监听的端口。 */
+  projectsPorts: () => Promise<Result<RunningProjectService[]>>
 
   /* 端口进程树 */
   /** 本机进程树。只保留与监听端口相关的链路。 */
@@ -1585,6 +1650,8 @@ export interface ToolsetApi {
   settingsGet: () => Promise<Result<Settings>>
   /** 只传要改的字段，返回合并后的完整设置。 */
   settingsSet: (patch: Partial<Settings>) => Promise<Result<Settings>>
+  /** 全局热键的注册结果：哪一枚注册失败、被谁占用。 */
+  shortcutsStatus: () => Promise<Result<ShortcutStatus[]>>
   /** 提示小窗用：收到主进程推来的内容后渲染。 */
   onHintShow: (listener: (payload: CopyHintPayload) => void) => () => void
   /** 提示小窗渲染完成后上报自身尺寸，主进程据此定位并显示。 */
@@ -1743,6 +1810,8 @@ export const IPC = {
   projectsFound: 'projects:found',
   projectsProgress: 'projects:progress',
   projectsCheck: 'projects:check',
+  projectsPaths: 'projects:paths',
+  projectsPorts: 'projects:ports',
   proxyState: 'proxy:state',
   proxyPreview: 'proxy:preview',
   proxyApplyEdit: 'proxy:apply-edit',
@@ -1783,6 +1852,7 @@ export const IPC = {
   netDiag: 'net:diag',
   settingsGet: 'settings:get',
   settingsSet: 'settings:set',
+  shortcutsStatus: 'shortcuts:status',
   hintShow: 'hint:show',
   hintLayout: 'hint:layout',
   hintHover: 'hint:hover',

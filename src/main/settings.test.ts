@@ -9,6 +9,7 @@ import {
   useSettingsStore
 } from './settings.ts'
 import type { Settings } from '../shared/contract.ts'
+import { defaultShortcuts } from '../shared/shortcuts.ts'
 
 const ALL_KINDS = {
   json: true,
@@ -26,7 +27,8 @@ const DEFAULTS: Settings = {
   copyHint: true,
   copyHintStyle: 'card',
   copyHintKinds: ALL_KINDS,
-  disabledTools: []
+  disabledTools: [],
+  shortcuts: defaultShortcuts()
 }
 
 test('默认亮色主题、所有开关与支持内容都是开的：复制提示开、卡片样式、八项全选', () => {
@@ -54,14 +56,16 @@ test('非法字段与非法样式回落到默认值', () => {
     copyHint: false,
     copyHintStyle: 'pill',
     copyHintKinds: ALL_KINDS,
-    disabledTools: []
+    disabledTools: [],
+    shortcuts: defaultShortcuts()
   })
   assert.deepEqual(sanitizeSettings({ theme: 'dark', copyHint: false, extra: 1 }), {
     theme: 'dark',
     copyHint: false,
     copyHintStyle: 'card',
     copyHintKinds: ALL_KINDS,
-    disabledTools: []
+    disabledTools: [],
+    shortcuts: defaultShortcuts()
   })
 })
 
@@ -153,6 +157,20 @@ test('update 只合并认识的字段并落盘；读回损坏文件用默认值'
 
   // 全部开启：清空列表
   assert.deepEqual((await update({ disabledTools: [] })).disabledTools, [])
+
+  // 快捷键：只合并传进来的项，非法值忽略、空串表示禁用，返回对象不与内部共用引用
+  const keys1 = await update({ shortcuts: { togglePanelBackup: 'alt + j', openLauncher: '' } })
+  assert.equal(keys1.shortcuts.togglePanelBackup, 'Alt+J')
+  assert.equal(keys1.shortcuts.openLauncher, '')
+  assert.equal(keys1.shortcuts.openSettings, 'Ctrl+,')
+  assert.equal(saved.at(-1)?.shortcuts.togglePanelBackup, 'Alt+J')
+  keys1.shortcuts.togglePanelBackup = 'Alt+Z'
+  assert.equal(get().shortcuts.togglePanelBackup, 'Alt+J')
+  // 非法值不覆盖已有绑定
+  const keys2 = await update({ shortcuts: { togglePanelBackup: 'Shift+X' } })
+  assert.equal(keys2.shortcuts.togglePanelBackup, 'Alt+J')
+  // 恢复默认
+  assert.deepEqual((await update({ shortcuts: defaultShortcuts() })).shortcuts, defaultShortcuts())
 
   // 切回亮色与关闭提示
   assert.deepEqual(await update({ theme: 'light', copyHint: false }), {

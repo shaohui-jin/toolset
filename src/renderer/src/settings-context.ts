@@ -7,7 +7,7 @@ import type { Result, Settings } from '../../shared/contract'
  * App.vue 持有唯一的偏好状态：首页按 disabledTools 过滤功能，设置页通过
  * 注入的上下文读写同一份数据，改一项首页立刻跟着变。
  */
-export type SettingsTab = 'features' | 'preferences' | 'about'
+export type SettingsTab = 'features' | 'preferences' | 'shortcuts' | 'about'
 
 export interface SettingsContext {
   settings: Readonly<Ref<Settings>>

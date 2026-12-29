@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, inject, onMounted, ref, watch } from 'vue'
 import type {
   KillOutcome,
   KillRequestMode,
@@ -9,6 +9,7 @@ import type {
   ProcessTreeNode
 } from '../../../shared/contract'
 import PageHead from '../components/PageHead.vue'
+import { OpenToolKey, ToolPayloadKey, type ToolPayload } from '../tools/nav'
 
 /**
  * 端口页。
@@ -24,6 +25,21 @@ import PageHead from '../components/PageHead.vue'
  * 那时外层已经有页头了，重复出现两层标题会把内容挤下去。
  */
 const props = defineProps<{ embedded?: boolean }>()
+
+const payload = inject(ToolPayloadKey, null)
+const openTool = inject(OpenToolKey, null)
+
+/** 启动器 / 项目页带参跳进来时把端口号填进搜索框，直接筛出那一行。 */
+function applyPayload(value: ToolPayload | null): void {
+  if (!value) return
+  const query = typeof value.query === 'string' ? value.query.trim() : ''
+  if (query) keyword.value = query
+}
+
+watch(
+  () => payload?.value,
+  (value) => applyPayload(value ?? null)
+)
 
 type ViewMode = 'list' | 'tree'
 
@@ -388,6 +404,7 @@ function flatten(nodes: ProcessTreeNode[], depth = 0): { node: ProcessTreeNode; 
 const flatTree = computed(() => flatten(visibleTree.value))
 
 onMounted(() => {
+  applyPayload(payload?.value ?? null)
   void load()
   // 服务映射与端口列表并发取：两者互不依赖，串行会多等一次往返。
   void loadPidMap()
@@ -479,9 +496,15 @@ onMounted(() => {
           >
             {{ row.sameNameCount }} 个
           </span>
-          <span v-if="row.ownerProject" class="badge" :title="row.ownerProject">
+          <button
+            v-if="row.ownerProject"
+            class="badge owner-badge"
+            type="button"
+            :title="`打开项目：${row.ownerProject}`"
+            @click="openTool?.('projects', { path: row.ownerProject })"
+          >
             {{ row.ownerProject.split(/[\\/]/).filter(Boolean).slice(-1)[0] }}
-          </span>
+          </button>
           <span
             v-if="serviceOf(row.pid)"
             class="badge svc-badge"
@@ -537,9 +560,15 @@ onMounted(() => {
         <span v-else class="port port-off">—</span>
         <span class="rowtext">
           <b>{{ item.node.name }}</b>
-          <span v-if="item.node.ownerProject" class="badge" :title="item.node.ownerProject">
+          <button
+            v-if="item.node.ownerProject"
+            class="badge owner-badge"
+            type="button"
+            :title="`打开项目：${item.node.ownerProject}`"
+            @click="openTool?.('projects', { path: item.node.ownerProject })"
+          >
             {{ item.node.ownerProject.split(/[\\/]/).filter(Boolean).slice(-1)[0] }}
-          </span>
+          </button>
           <span
             v-if="serviceOf(item.node.pid)"
             class="badge svc-badge"
@@ -596,3 +625,17 @@ onMounted(() => {
     </div>
   </section>
 </template>
+
+<style scoped>
+.owner-badge {
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--fs-meta);
+  transition: background 0.1s;
+}
+
+.owner-badge:hover {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+</style>

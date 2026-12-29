@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { defaultShortcuts, matchesShortcut } from '../../../shared/shortcuts'
+import { SettingsKey } from '../settings-context'
 import CompletionPanel, { type CompletionItem } from './CompletionPanel.vue'
 
 /**
@@ -40,9 +42,12 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   'update:modelValue': [value: string]
-  /** Ctrl+Enter 执行。 */
+  /** 快捷键命中时执行（默认 Ctrl+Enter）。 */
   run: []
 }>()
+
+const settingsCtx = inject(SettingsKey, null)
+const shortcuts = computed(() => settingsCtx?.settings.value.shortcuts ?? defaultShortcuts())
 
 const textareaRef = ref<HTMLTextAreaElement | null>(null)
 const highlightRef = ref<HTMLElement | null>(null)
@@ -455,16 +460,16 @@ function onInput(event: Event): void {
 }
 
 function onKeydown(event: KeyboardEvent): void {
-  // Ctrl+Enter 执行，任何时候都生效
-  if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+  // 执行（默认 Ctrl+Enter），任何时候都生效
+  if (matchesShortcut(event, shortcuts.value.sqlExecute)) {
     event.preventDefault()
     closePanel()
     emit('run')
     return
   }
 
-  // Ctrl+Space 手动唤出补全
-  if (event.key === ' ' && event.ctrlKey) {
+  // 手动唤出补全（默认 Ctrl+Space）
+  if (matchesShortcut(event, shortcuts.value.sqlComplete)) {
     event.preventDefault()
     refreshCompletion(true)
     return

@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, provide, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, provide, ref, watch } from 'vue'
 import type { CSSProperties } from 'vue'
+import GlobalLauncher from './components/GlobalLauncher.vue'
 import ToolIcon from './components/ToolIcon.vue'
 import UpdateButton from './components/UpdateButton.vue'
 import SettingsPage from './pages/SettingsPage.vue'
 import { installSelectAllGuard } from './select-all'
 import { detectClipboard, type ClipAction, type ClipHint } from '../../shared/clipboard-detect'
 import type { Result, Settings, ThemeMode } from '../../shared/contract'
+import { defaultShortcuts, matchesShortcut, splitAccelerator } from '../../shared/shortcuts'
 import { OpenToolKey, ToolPayloadKey, type ToolPayload } from './tools/nav'
 import { OpenSettingsKey, SettingsKey, SettingsTabKey, type SettingsTab } from './settings-context'
 import { DEFAULT_TOOL, entries, groupColor, groupTools, type ToolEntry } from './tools'
@@ -53,9 +55,23 @@ const settings = ref<Settings>({
     base64: true,
     color: true
   },
-  disabledTools: []
+  disabledTools: [],
+  shortcuts: defaultShortcuts()
 })
 const settingsTab = ref<SettingsTab>('features')
+
+/** 把快捷键拆成按键帽；未设置时返回空数组。 */
+const launcherKeys = computed(() => splitAccelerator(settings.value.shortcuts.openLauncher))
+const launcherButtonTitle = computed(() =>
+  settings.value.shortcuts.openLauncher
+    ? `打开全局启动器（${settings.value.shortcuts.openLauncher}）`
+    : '打开全局启动器'
+)
+const settingsButtonTitle = computed(() =>
+  settings.value.shortcuts.openSettings
+    ? `设置（${settings.value.shortcuts.openSettings}）`
+    : '设置'
+)
 
 watch(
   () => settings.value.theme,
@@ -163,146 +179,32 @@ watch(view, (value) => {
   if (value === 'home') void refreshClipHint()
 })
 
-/* ---------------- 命令面板 ---------------- */
+/* ---------------- 全局启动器 ---------------- */
 const paletteOpen = ref(false)
-const palQuery = ref('')
-const palIndex = ref(0)
-const palInput = ref<HTMLInputElement | null>(null)
-
-interface PalItem {
-  key: string
-  kind: 'tool' | 'settings'
-  id: string
-  name: string
-  hint: string
-  group: string
-  icon: string
-  badge?: string
-}
-
-interface PalGroup {
-  name: string
-  items: PalItem[]
-}
-
-const filteredGroups = computed<PalGroup[]>(() => {
-  const q = palQuery.value.trim().toLowerCase()
-  const match = (hay: string): boolean => !q || hay.toLowerCase().includes(q)
-  const out: PalGroup[] = []
-  for (const group of groupTools(enabledTools.value)) {
-    const items = group.items
-      .filter((tool) => match(`${tool.name} ${tool.id} ${tool.group} ${tool.hint}`))
-      .map<PalItem>((tool) => ({
-        key: tool.id,
-        kind: 'tool',
-        id: tool.id,
-        name: tool.name,
-        hint: tool.hint,
-        group: tool.group,
-        icon: tool.icon,
-        badge: tool.badge
-      }))
-    if (items.length > 0) out.push({ name: group.name, items })
-  }
-  // 设置不是工具，但命令面板里能搜到，Enter 直接进设置视图。
-  const settingsWords = '设置 偏好 功能开关'
-  if (!q || settingsWords.includes(q) || q.includes('设置')) {
-    out.push({
-      name: '设置',
-      items: [
-        {
-          key: 'settings',
-          kind: 'settings',
-          id: 'settings',
-          name: '设置',
-          hint: '功能开关、复制提示等本机偏好',
-          group: '系统',
-          icon: 'settings'
-        }
-      ]
-    })
-  }
-  return out
-})
-
-const flatResults = computed<PalItem[]>(() => filteredGroups.value.flatMap((group) => group.items))
-
-const filteredCount = computed(() => flatResults.value.length)
-
-watch([palQuery, paletteOpen], () => {
-  palIndex.value = 0
-})
 
 function openPalette(): void {
   paletteOpen.value = true
-  palQuery.value = ''
-  palIndex.value = 0
-  void nextTick(() => palInput.value?.focus())
 }
 
 function closePalette(): void {
   paletteOpen.value = false
-  palQuery.value = ''
-  palInput.value?.blur()
 }
 
-function pick(item: PalItem): void {
-  if (item.kind === 'settings') openSettings('features')
-  else openTool(item.id)
-}
-
-function moveSel(dir: number): void {
-  const count = flatResults.value.length
-  if (count === 0) return
-  palIndex.value = Math.max(0, Math.min(count - 1, palIndex.value + dir))
-  void nextTick(() => {
-    const el = document.querySelector<HTMLElement>('.pal-row.is-on')
-    el?.scrollIntoView({ block: 'nearest' })
-  })
+function togglePalette(): void {
+  if (paletteOpen.value) closePalette()
+  else openPalette()
 }
 
 function onKeydown(e: KeyboardEvent): void {
-  const key = (e.key || '').toLowerCase()
-
-  if ((e.ctrlKey || e.metaKey) && (key === ',' || e.code === 'Comma')) {
+  const shortcuts = settings.value.shortcuts
+  if (matchesShortcut(e, shortcuts.openSettings)) {
     e.preventDefault()
     openSettings('features')
     return
   }
-  if ((e.ctrlKey || e.metaKey) && key === 'k') {
+  if (matchesShortcut(e, shortcuts.openLauncher)) {
     e.preventDefault()
-    if (paletteOpen.value) closePalette()
-    else openPalette()
-    return
-  }
-  if (e.altKey && (e.code === 'Space' || key === ' ')) {
-    e.preventDefault()
-    openPalette()
-    return
-  }
-  if (key === 'escape') {
-    if (paletteOpen.value) {
-      e.preventDefault()
-      closePalette()
-    }
-    return
-  }
-  if (!paletteOpen.value) return
-
-  if (key === 'arrowdown') {
-    e.preventDefault()
-    moveSel(1)
-    return
-  }
-  if (key === 'arrowup') {
-    e.preventDefault()
-    moveSel(-1)
-    return
-  }
-  if (key === 'enter') {
-    e.preventDefault()
-    const item = flatResults.value[palIndex.value]
-    if (item) pick(item)
+    togglePalette()
   }
 }
 
@@ -399,7 +301,7 @@ onUnmounted(() => {
               <button
                 class="home-gear"
                 type="button"
-                title="设置（Ctrl+,）"
+                :title="settingsButtonTitle"
                 aria-label="设置"
                 @click="openSettings('features')"
               >
@@ -410,7 +312,7 @@ onUnmounted(() => {
             <button
               class="cmd-home"
               type="button"
-              title="打开命令面板（Ctrl+K）"
+              :title="launcherButtonTitle"
               @click="openPalette"
             >
               <span class="ch-ico" aria-hidden="true">
@@ -426,8 +328,10 @@ onUnmounted(() => {
                   <path d="M10 10 13.4 13.4" stroke-linecap="round" />
                 </svg>
               </span>
-              <span class="ch-ph">搜索已启用的工具或输入命令</span>
-              <span class="ch-hint"><span class="kbd">Ctrl</span> <span class="kbd">K</span></span>
+              <span class="ch-ph">搜索工具、项目、文件、剪贴板、端口…</span>
+              <span v-if="launcherKeys.length" class="ch-hint">
+                <span v-for="key in launcherKeys" :key="key" class="kbd">{{ key }}</span>
+              </span>
             </button>
 
             <!-- 剪贴板里认出了 JSON / JWT / 链接 / host:port：直接给主动作 -->
@@ -532,7 +436,7 @@ onUnmounted(() => {
             <span class="crumb-sep">/</span>
             <span class="crumb-cur">{{ current.name }}</span>
           </div>
-          <button class="pal-btn" type="button" title="命令面板（Ctrl+K）" @click="openPalette">
+          <button class="pal-btn" type="button" :title="launcherButtonTitle" @click="openPalette">
             <svg
               width="14"
               height="14"
@@ -544,8 +448,8 @@ onUnmounted(() => {
               <rect x="2.4" y="3" width="11.2" height="10" rx="2" />
               <path d="M5.4 6.4h5.2M5.4 9.4h3" stroke-linecap="round" />
             </svg>
-            <span>面板</span>
-            <span class="kbd">Ctrl</span><span class="kbd">K</span>
+            <span>启动器</span>
+            <span v-for="key in launcherKeys" :key="key" class="kbd">{{ key }}</span>
           </button>
         </div>
         <main class="content">
@@ -576,7 +480,7 @@ onUnmounted(() => {
             <span class="crumb-sep">/</span>
             <span class="crumb-cur">设置</span>
           </div>
-          <button class="pal-btn" type="button" title="命令面板（Ctrl+K）" @click="openPalette">
+          <button class="pal-btn" type="button" :title="launcherButtonTitle" @click="openPalette">
             <svg
               width="14"
               height="14"
@@ -588,66 +492,15 @@ onUnmounted(() => {
               <circle cx="7" cy="7" r="3.9" />
               <path d="M10 10 13.4 13.4" stroke-linecap="round" />
             </svg>
-            <span>面板</span>
-            <span class="kbd">Ctrl</span><span class="kbd">K</span>
+            <span>启动器</span>
+            <span v-for="key in launcherKeys" :key="key" class="kbd">{{ key }}</span>
           </button>
         </div>
         <SettingsPage />
       </section>
 
-      <!-- 命令面板浮层 -->
-      <div v-if="paletteOpen" class="overlay" @mousedown.self="closePalette">
-        <div class="pal" role="dialog" aria-label="命令面板">
-          <div class="pal-in">
-            <span class="pi-ico" aria-hidden="true">
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 16 16"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.5"
-              >
-                <circle cx="7" cy="7" r="3.9" />
-                <path d="M10 10 13.4 13.4" stroke-linecap="round" />
-              </svg>
-            </span>
-            <input
-              ref="palInput"
-              v-model="palQuery"
-              type="text"
-              placeholder="搜索已启用的工具，或输入「设置」"
-              autocomplete="off"
-              spellcheck="false"
-            />
-            <span class="kbd">ESC</span>
-          </div>
-          <div class="pal-list">
-            <template v-for="group in filteredGroups" :key="group.name">
-              <div class="pal-g">{{ group.name }}</div>
-              <button
-                v-for="item in group.items"
-                :key="item.key"
-                class="pal-row"
-                :class="{ 'is-on': flatResults[palIndex]?.key === item.key }"
-                type="button"
-                @click="pick(item)"
-                @mouseenter="palIndex = flatResults.findIndex((entry) => entry.key === item.key)"
-              >
-                <span class="pal-ico"><ToolIcon :id="item.icon" /></span>
-                <span class="pal-name">{{ item.name }}</span>
-                <span v-if="item.badge" class="badge muted">{{ item.badge }}</span>
-                <span class="pal-path">{{ item.group }} / {{ item.name }}</span>
-              </button>
-            </template>
-            <div v-if="filteredCount === 0" class="pal-none">没有匹配「{{ palQuery }}」的工具</div>
-          </div>
-          <div class="pal-foot">
-            <span>↑↓ 选择 · Enter 打开 · Esc 关闭</span>
-            <span>{{ filteredCount }} 项</span>
-          </div>
-        </div>
-      </div>
+      <!-- 全局启动器：工具 / 项目 / 文件 / 剪贴板 / 端口 / 粘贴识别 -->
+      <GlobalLauncher v-if="paletteOpen" @close="closePalette" />
     </div>
   </div>
 </template>

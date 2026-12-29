@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { computed, inject, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import type { ContentHit, FileHashResult, FileHit, IndexStatus } from '../../../shared/contract'
+import { defaultShortcuts, matchesShortcut } from '../../../shared/shortcuts'
 import PageHead from '../components/PageHead.vue'
+import { SettingsKey } from '../settings-context'
 
 /**
  * 文件搜索。
@@ -12,6 +14,9 @@ import PageHead from '../components/PageHead.vue'
  * 结果行支持：单击选中、双击/Enter 打开、Ctrl+Enter 在资源管理器定位、
  * 行内按钮复制路径。所有文件动作都走主进程校验，这里只处理反馈。
  */
+
+const settingsCtx = inject(SettingsKey, null)
+const shortcuts = computed(() => settingsCtx?.settings.value.shortcuts ?? defaultShortcuts())
 
 const rootRef = ref<HTMLElement | null>(null)
 const mode = ref<'name' | 'content'>('name')
@@ -305,8 +310,11 @@ function onKeydown(event: KeyboardEvent): void {
     if (target?.closest('button')) return
     const hit = activeHit.value ?? (mode.value === 'name' ? hits.value[0] : contentHits.value[0])
     if (!hit) return
+    const reveal = matchesShortcut(event, shortcuts.value.fileReveal)
+    const bare = !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey
+    if (!reveal && !bare) return
     event.preventDefault()
-    if (event.ctrlKey || event.metaKey) void revealHit(hit)
+    if (reveal) void revealHit(hit)
     else void openHit(hit)
   }
 }
