@@ -15,6 +15,7 @@ import {
   buildSelectAll as sharedBuildSelectAll,
   inlineParams
 } from '../../../shared/db-sql'
+import { formatResult, type ExportFormat } from '../../../shared/db-export'
 import PageHead from '../components/PageHead.vue'
 import SearchSelect from '../components/SearchSelect.vue'
 import SqlEditor from '../components/SqlEditor.vue'
@@ -97,6 +98,11 @@ const catalog = ref<DbCatalog | null>(null)
 const loading = ref(false)
 const error = ref<string | null>(null)
 const notice = ref<string | null>(null)
+const exporting = ref(false)
+
+const canExportRows = computed(() => (tab.value.result?.rows.length ?? 0) > 0)
+const canExportDocs = computed(() => (tab.value.result?.documents?.length ?? 0) > 0)
+const canExport = computed(() => canExportRows.value || canExportDocs.value)
 
 /**
  * 这个连接是文档库（MongoDB）。
@@ -825,6 +831,56 @@ onMounted(async () => {
   if (activeId.value) await loadCatalog()
 })
 
+/* ---------- 结果导出 ---------- */
+
+function exportBaseName(): string {
+  const title = tab.value.table?.label || tab.value.title || 'query-result'
+  const safe = title.replace(/[\\/:*?"<>|\s]+/g, '-').replace(/^-+|-+$/g, '') || 'query-result'
+  const now = new Date()
+  const pad = (value: number): string => String(value).padStart(2, '0')
+  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`
+  return `${safe}-${stamp}`
+}
+
+async function copyResult(format: ExportFormat): Promise<void> {
+  const result = tab.value.result
+  if (!result) return
+  error.value = null
+  const content = formatResult(result, format)
+  const copied = await window.toolset.copyText(content)
+  if (!copied.ok) {
+    error.value = copied.error
+    return
+  }
+  const label = format === 'csv' ? 'CSV' : format === 'json' ? 'JSON' : 'Markdown'
+  const count = result.rows.length > 0 ? result.rows.length : (result.documents?.length ?? 0)
+  notice.value = `已复制 ${label}（${count} 条）`
+}
+
+async function saveResult(format: 'csv' | 'json'): Promise<void> {
+  const result = tab.value.result
+  if (!result || exporting.value) return
+  error.value = null
+  exporting.value = true
+  try {
+    const content = formatResult(result, format)
+    // CSV 带 BOM，Excel 打开中文不乱码
+    const saved = await window.toolset.saveTextFile({
+      name: `${exportBaseName()}.${format}`,
+      content: format === 'csv' ? `\uFEFF${content}` : content,
+      filterName: format === 'csv' ? 'CSV 文件' : 'JSON 文件',
+      extensions: [format]
+    })
+    if (!saved.ok) {
+      error.value = saved.error
+      return
+    }
+    if (saved.data.saved) notice.value = `已保存到 ${saved.data.path}`
+  } finally {
+    exporting.value = false
+  }
+}
+
 /* ---------- 展示辅助 ---------- */
 
 /** 单元格显示：null 用灰字，长文本截断。 */
@@ -1204,6 +1260,47 @@ const noInstances = computed(() => instances.value.length === 0)
 
         <!-- 结果 -->
         <div class="db-result">
+          <div v-if="tab.result && canExport" class="db-export">
+            <span class="db-export-label">导出当前结果</span>
+            <button
+              v-if="canExportRows"
+              class="db-export-btn"
+              type="button"
+              @click="copyResult('csv')"
+            >
+              复制 CSV
+            </button>
+            <button class="db-export-btn" type="button" @click="copyResult('json')">
+              复制 JSON
+            </button>
+            <button
+              v-if="canExportRows"
+              class="db-export-btn"
+              type="button"
+              @click="copyResult('markdown')"
+            >
+              复制 Markdown
+            </button>
+            <span class="db-export-grow" />
+            <button
+              v-if="canExportRows"
+              class="db-export-btn"
+              type="button"
+              :disabled="exporting"
+              @click="saveResult('csv')"
+            >
+              保存 CSV
+            </button>
+            <button
+              class="db-export-btn"
+              type="button"
+              :disabled="exporting"
+              @click="saveResult('json')"
+            >
+              保存 JSON
+            </button>
+          </div>
+
           <p v-if="!tab.result" class="db-empty">
             {{
               isDocument
@@ -1755,6 +1852,49 @@ const noInstances = computed(() => instances.value.length === 0)
 }
 
 /* 结果区 */
+.db-export {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.db-export-label {
+  margin-right: 2px;
+  color: var(--faint);
+  font-size: var(--fs-caption);
+}
+
+.db-export-grow {
+  flex: 1;
+}
+
+.db-export-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--ctl-line);
+  border-radius: 4px;
+  background: var(--bg-2);
+  color: var(--ink);
+  font-size: var(--fs-meta);
+  line-height: 1;
+  white-space: nowrap;
+  transition:
+    background 0.1s,
+    border-color 0.1s;
+}
+
+.db-export-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.db-export-btn:disabled {
+  opacity: 0.6;
+}
+
 .db-result {
   flex: 1;
   min-height: 0;

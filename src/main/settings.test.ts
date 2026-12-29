@@ -10,7 +10,16 @@ import {
 } from './settings.ts'
 import type { Settings } from '../shared/contract.ts'
 
-const ALL_KINDS = { json: true, jwt: true, url: true, target: true }
+const ALL_KINDS = {
+  json: true,
+  jwt: true,
+  url: true,
+  target: true,
+  path: true,
+  timestamp: true,
+  base64: true,
+  color: true
+}
 
 const DEFAULTS: Settings = {
   theme: 'light',
@@ -20,7 +29,7 @@ const DEFAULTS: Settings = {
   disabledTools: []
 }
 
-test('默认亮色主题、所有开关与支持内容都是开的：复制提示开、卡片样式、四项全选', () => {
+test('默认亮色主题、所有开关与支持内容都是开的：复制提示开、卡片样式、八项全选', () => {
   assert.deepEqual(DEFAULT_SETTINGS, DEFAULTS)
   assert.deepEqual(sanitizeSettings(null), DEFAULTS)
   assert.deepEqual(sanitizeSettings(undefined), DEFAULTS)
@@ -60,13 +69,11 @@ test('copyHintKinds：缺项与非法值按开启处理，显式 false 保留', 
   assert.deepEqual(
     sanitizeSettings({ copyHintKinds: { json: false, jwt: 'no', url: null, extra: false } })
       .copyHintKinds,
-    { json: false, jwt: true, url: true, target: true }
+    { ...ALL_KINDS, json: false }
   )
   assert.deepEqual(sanitizeSettings({ copyHintKinds: [] }).copyHintKinds, ALL_KINDS)
   assert.deepEqual(sanitizeSettings({ copyHintKinds: { target: false } }).copyHintKinds, {
-    json: true,
-    jwt: true,
-    url: true,
+    ...ALL_KINDS,
     target: false
   })
 })
@@ -115,26 +122,23 @@ test('update 只合并认识的字段并落盘；读回损坏文件用默认值'
 
   // 支持的内容：只改传进来的那一项，其余保持开启；返回对象不与内部共用引用
   const kinds = await update({ copyHintKinds: { json: false, bogus: false } })
-  assert.deepEqual(kinds.copyHintKinds, { json: false, jwt: true, url: true, target: true })
-  assert.deepEqual(saved.at(-1)?.copyHintKinds, { json: false, jwt: true, url: true, target: true })
+  assert.deepEqual(kinds.copyHintKinds, { ...ALL_KINDS, json: false })
+  assert.deepEqual(saved.at(-1)?.copyHintKinds, { ...ALL_KINDS, json: false })
   kinds.copyHintKinds.json = true
   assert.equal(get().copyHintKinds.json, false)
 
   // 再取消一项，已有的 false 保持不变
   assert.deepEqual((await update({ copyHintKinds: { url: false } })).copyHintKinds, {
+    ...ALL_KINDS,
     json: false,
-    jwt: true,
-    url: false,
-    target: true
+    url: false
   })
 
   // 重新勾选
-  assert.deepEqual((await update({ copyHintKinds: { json: true, url: true } })).copyHintKinds, {
-    json: true,
-    jwt: true,
-    url: true,
-    target: true
-  })
+  assert.deepEqual(
+    (await update({ copyHintKinds: { json: true, url: true } })).copyHintKinds,
+    ALL_KINDS
+  )
 
   // 切到暗色并落盘
   assert.deepEqual((await update({ theme: 'dark' })).theme, 'dark')

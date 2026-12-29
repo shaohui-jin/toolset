@@ -319,3 +319,49 @@ body {
 .hint-card[data-theme='dark'] .hint-timer i {
   background: #5aa1e8;
 }
+
+/* 扩展识别类型的徽标配色（亮色） */
+.hint-card[data-kind='path'] .hint-badge {
+  background: #e8f1fb;
+  color: #005fb8;
+  font-size: 10px;
+}
+
+.hint-card[data-kind='timestamp'] .hint-badge {
+  background: #fff4ce;
+  color: #8a5a00;
+  font-size: 10px;
+}
+
+.hint-card[data-kind='base64'] .hint-badge {
+  background: #e2f4f1;
+  color: #0d6b63;
+  font-size: 10px;
+}
+
+.hint-card[data-kind='color'] .hint-badge {
+  background: #fdeaf1;
+  color: #a3325b;
+  font-size: 10px;
+}
+
+/* 扩展识别类型的徽标配色（暗色） */
+.hint-card[data-theme='dark'][data-kind='path'] .hint-badge {
+  background: rgba(63, 143, 223, 0.18);
+  color: #8bc0ff;
+}
+
+.hint-card[data-theme='dark'][data-kind='timestamp'] .hint-badge {
+  background: rgba(224, 164, 74, 0.18);
+  color: #f0c37a;
+}
+
+.hint-card[data-theme='dark'][data-kind='base64'] .hint-badge {
+  background: rgba(45, 178, 166, 0.18);
+  color: #83e0d6;
+}
+
+.hint-card[data-theme='dark'][data-kind='color'] .hint-badge {
+  background: rgba(214, 105, 155, 0.2);
+  color: #f2a9c6;
+}

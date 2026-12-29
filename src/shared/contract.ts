@@ -896,6 +896,57 @@ export interface FileHit {
   mtime: number
 }
 
+/* ---------- 代码内容搜索 ---------- */
+
+/** 按文件内容搜索的选项；不建常驻索引，按需扫描指定目录。 */
+export interface ContentSearchOptions {
+  /** 要搜索的根目录。 */
+  root: string
+  keyword: string
+  /** keyword 按正则解释。 */
+  regex?: boolean
+  caseSensitive?: boolean
+  /** 只搜这些扩展名，不含点。空数组表示不限。 */
+  extensions?: string[]
+  limit?: number
+}
+
+/** 一条内容命中：文件 + 行号 + 所在行摘要。 */
+export interface ContentHit {
+  path: string
+  name: string
+  /** 1 起始的行号。 */
+  line: number
+  /** 命中行去掉首尾空白后的摘要，过长时围绕命中位置截断。 */
+  text: string
+  size: number
+  mtime: number
+}
+
+export interface ContentSearchResult {
+  hits: ContentHit[]
+  /** 达到命中条数或扫描文件数上限。 */
+  truncated: boolean
+  /** 用户中途取消。 */
+  cancelled: boolean
+  scannedFiles: number
+  elapsedMs: number
+}
+
+/** 把一段文本通过保存对话框写到文件（数据库导出、环境快照共用）。 */
+export interface SaveTextInput {
+  /** 保存对话框默认文件名，含扩展名。 */
+  name: string
+  content: string
+  filterName?: string
+  extensions?: string[]
+}
+
+export interface SaveTextResult {
+  saved: boolean
+  path: string | null
+}
+
 export interface IndexStatus {
   /** 索引里的文件数。 */
   entries: number
@@ -992,7 +1043,8 @@ export interface FileHashResult {
 export type CopyHintStyle = 'card' | 'pill'
 
 /** 复制提示支持的内容类型，与 clipboard-detect 识别出的 kind 一一对应。 */
-export type CopyHintKind = 'json' | 'jwt' | 'url' | 'target'
+export type CopyHintKind =
+  'json' | 'jwt' | 'url' | 'target' | 'path' | 'timestamp' | 'base64' | 'color'
 
 /** 界面主题：亮色（默认）或暗色。 */
 export type ThemeMode = 'light' | 'dark'
@@ -1499,6 +1551,10 @@ export interface ToolsetApi {
     minSize?: number
     limit?: number
   }) => Promise<Result<FileHit[]>>
+  /** 按文件内容搜索目录；不建索引、按需扫描，结果有上限。 */
+  contentSearch: (options: ContentSearchOptions) => Promise<Result<ContentSearchResult>>
+  /** 取消正在进行的按内容搜索。 */
+  contentSearchCancel: () => Promise<Result<null>>
   onIndexProgress: (listener: (status: IndexStatus) => void) => () => void
 
   /* 文件动作：打开、定位、复制路径 */
@@ -1506,15 +1562,21 @@ export interface ToolsetApi {
   fileOpen: (path: string) => Promise<Result<null>>
   /** 在资源管理器中打开所在目录并选中该文件。 */
   fileReveal: (path: string) => Promise<Result<null>>
+  /** 在资源管理器中显示文件或文件夹（路径需存在）。 */
+  revealPath: (path: string) => Promise<Result<null>>
   /** 把完整路径写入系统剪贴板。 */
   fileCopyPath: (path: string) => Promise<Result<null>>
   /** 计算文件的 SHA-256 与 MD5（一次读盘同时算两个）。 */
   fileHash: (path: string) => Promise<Result<FileHashResult>>
   /** 把任意文本写入系统剪贴板。 */
   copyText: (text: string) => Promise<Result<null>>
+  /** 弹保存对话框把文本写到文件。 */
+  saveTextFile: (input: SaveTextInput) => Promise<Result<SaveTextResult>>
 
   /* 环境体检：只读汇总，不修任何东西 */
   healthCheck: () => Promise<Result<HealthReport>>
+  /** 生成开发环境快照 Markdown（运行时、PATH、代理、全局包等）。 */
+  healthSnapshot: () => Promise<Result<string>>
 
   /* 网络诊断：DNS、TCP 连通、远端 TLS 证书 */
   netDiag: (target: string) => Promise<Result<NetDiagnosis>>
@@ -1706,13 +1768,18 @@ export const IPC = {
   indexStatus: 'index:status',
   indexBuild: 'index:build',
   indexSearch: 'index:search',
+  indexContentSearch: 'index:content-search',
+  indexContentCancel: 'index:content-cancel',
   indexProgress: 'index:progress',
   fileOpen: 'file:open',
   fileReveal: 'file:reveal',
+  pathReveal: 'path:reveal',
   fileCopyPath: 'file:copy-path',
   fileHash: 'file:hash',
   copyText: 'clip:write',
+  fileSaveText: 'file:save-text',
   healthCheck: 'health:check',
+  healthSnapshot: 'health:snapshot',
   netDiag: 'net:diag',
   settingsGet: 'settings:get',
   settingsSet: 'settings:set',

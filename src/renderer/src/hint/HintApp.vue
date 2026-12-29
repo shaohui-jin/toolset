@@ -18,7 +18,11 @@ const BADGES: Record<CopyHintPayload['kind'], string> = {
   json: '{ }',
   jwt: 'JWT',
   url: 'URL',
-  target: '主机'
+  target: '主机',
+  path: '路径',
+  timestamp: '时间',
+  base64: 'B64',
+  color: '颜色'
 }
 
 let stop: (() => void) | undefined

@@ -8,10 +8,28 @@ import type { CopyHintKind, CopyHintStyle, Settings, ThemeMode } from '../shared
  */
 
 /** 复制提示支持的内容类型；默认全部勾选开启。 */
-const HINT_KINDS: CopyHintKind[] = ['json', 'jwt', 'url', 'target']
+const HINT_KINDS: CopyHintKind[] = [
+  'json',
+  'jwt',
+  'url',
+  'target',
+  'path',
+  'timestamp',
+  'base64',
+  'color'
+]
 
 function allHintKinds(): Record<CopyHintKind, boolean> {
-  return { json: true, jwt: true, url: true, target: true }
+  return {
+    json: true,
+    jwt: true,
+    url: true,
+    target: true,
+    path: true,
+    timestamp: true,
+    base64: true,
+    color: true
+  }
 }
 
 /** 默认：亮色主题、复制提示开、卡片样式、支持内容全选、没有关掉任何功能（所有开关都是开的）。 */

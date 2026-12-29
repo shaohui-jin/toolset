@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
-import type { FileHashResult, FileHit, IndexStatus } from '../../../shared/contract'
+import type { ContentHit, FileHashResult, FileHit, IndexStatus } from '../../../shared/contract'
 import PageHead from '../components/PageHead.vue'
 
 /**
@@ -14,6 +14,7 @@ import PageHead from '../components/PageHead.vue'
  */
 
 const rootRef = ref<HTMLElement | null>(null)
+const mode = ref<'name' | 'content'>('name')
 const status = ref<IndexStatus | null>(null)
 const hits = ref<FileHit[]>([])
 const keyword = ref('')
@@ -28,11 +29,30 @@ const actionError = ref<string | null>(null)
 const actionNotice = ref<string | null>(null)
 let noticeTimer: ReturnType<typeof setTimeout> | null = null
 
-const activeHit = computed(() => hits.value[activeIndex.value] ?? null)
-
 /** 最近一次「哈希」的结果，显示在结果列表上方。 */
 const hashInfo = ref<(FileHashResult & { name: string }) | null>(null)
 const hashing = ref<string | null>(null)
+
+/* ---------- 按内容搜索（按需扫描，不依赖文件索引） ---------- */
+const CONTENT_ROOT_KEY = 'toolset.fs.contentRoot'
+const contentRoot = ref('')
+const contentKeyword = ref('')
+const useRegex = ref(false)
+const caseSensitive = ref(false)
+const contentHits = ref<ContentHit[]>([])
+const contentBusy = ref(false)
+const contentSearched = ref(false)
+const contentCancelled = ref(false)
+const contentNotice = ref<string | null>(null)
+
+const activeHit = computed<FileHit | ContentHit | null>(() =>
+  mode.value === 'name'
+    ? (hits.value[activeIndex.value] ?? null)
+    : (contentHits.value[activeIndex.value] ?? null)
+)
+const visibleCount = computed(() =>
+  mode.value === 'name' ? hits.value.length : contentHits.value.length
+)
 
 /** 输入停顿后再搜，避免每敲一个字母都发一次 IPC。 */
 let debounce: ReturnType<typeof setTimeout> | null = null
@@ -103,6 +123,91 @@ async function rebuild(): Promise<void> {
   }
 }
 
+function switchMode(next: 'name' | 'content'): void {
+  if (mode.value === next) return
+  mode.value = next
+  activeIndex.value = -1
+  error.value = null
+  actionError.value = null
+  clearNotice()
+}
+
+function rememberRoot(path: string): void {
+  contentRoot.value = path
+  try {
+    localStorage.setItem(CONTENT_ROOT_KEY, path)
+  } catch {
+    /* 缓存不了只影响下次预填 */
+  }
+}
+
+async function pickRoot(): Promise<void> {
+  error.value = null
+  const picked = await window.toolset.diskPickDir()
+  if (!picked.ok) {
+    error.value = picked.error
+    return
+  }
+  if (picked.data) rememberRoot(picked.data)
+}
+
+async function runContentSearch(): Promise<void> {
+  if (contentBusy.value) return
+  const root = contentRoot.value.trim()
+  const keyword = contentKeyword.value.trim()
+  error.value = null
+  actionError.value = null
+  clearNotice()
+  if (!root) {
+    error.value = '先选择要搜索的目录'
+    return
+  }
+  if (!keyword) {
+    error.value = '输入要搜索的内容'
+    return
+  }
+  contentBusy.value = true
+  contentSearched.value = false
+  contentCancelled.value = false
+  contentNotice.value = null
+  contentHits.value = []
+  activeIndex.value = -1
+  rememberRoot(root)
+  let result
+  try {
+    result = await window.toolset.contentSearch({
+      root,
+      keyword,
+      regex: useRegex.value,
+      caseSensitive: caseSensitive.value,
+      extensions: extList.value,
+      limit: 200
+    })
+  } catch (err) {
+    contentBusy.value = false
+    error.value = err instanceof Error ? err.message : String(err)
+    return
+  }
+  contentBusy.value = false
+  if (!result.ok) {
+    error.value = result.error
+    return
+  }
+  contentSearched.value = true
+  contentHits.value = result.data.hits
+  activeIndex.value = result.data.hits.length > 0 ? 0 : -1
+  contentCancelled.value = result.data.cancelled
+  if (result.data.cancelled) {
+    contentNotice.value = '已取消搜索'
+  } else if (result.data.truncated) {
+    contentNotice.value = '结果可能不全；补充关键词或缩小目录可看全'
+  }
+}
+
+async function cancelContentSearch(): Promise<void> {
+  await window.toolset.contentSearchCancel()
+}
+
 /* ---------- 文件动作 ---------- */
 
 function clearNotice(): void {
@@ -166,9 +271,9 @@ async function copyHash(text: string, label: string): Promise<void> {
 /* ---------- 键盘选择 ---------- */
 
 function moveActive(delta: number): void {
-  if (hits.value.length === 0) return
+  if (visibleCount.value === 0) return
   const next = activeIndex.value + delta
-  if (next < 0 || next >= hits.value.length) return
+  if (next < 0 || next >= visibleCount.value) return
   activeIndex.value = next
   void nextTick(() => {
     document.querySelector('.fs-row.is-on')?.scrollIntoView({ block: 'nearest' })
@@ -178,10 +283,12 @@ function moveActive(delta: number): void {
 function onKeydown(event: KeyboardEvent): void {
   // 页面切回首页后组件仍挂载（v-show），此时不接管按键
   if (!rootRef.value || rootRef.value.offsetParent === null) return
-  if (event.isComposing || hits.value.length === 0) return
+  if (event.isComposing || visibleCount.value === 0) return
   const target = event.target as HTMLElement | null
   // 命令面板等浮层里的按键交给浮层
   if (target?.closest?.('.overlay')) return
+  // 内容搜索栏里的输入与按钮自己处理回车 / 空格，不抢结果打开逻辑
+  if (mode.value === 'content' && target?.closest?.('.fs-content-bar')) return
 
   if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
@@ -196,7 +303,7 @@ function onKeydown(event: KeyboardEvent): void {
   if (event.key === 'Enter') {
     // 焦点在行内按钮上时，回车应触发那个按钮本身
     if (target?.closest('button')) return
-    const hit = activeHit.value ?? hits.value[0]
+    const hit = activeHit.value ?? (mode.value === 'name' ? hits.value[0] : contentHits.value[0])
     if (!hit) return
     event.preventDefault()
     if (event.ctrlKey || event.metaKey) void revealHit(hit)
@@ -230,6 +337,11 @@ function builtLabel(): string {
 let stopProgress: (() => void) | undefined
 
 onMounted(() => {
+  try {
+    contentRoot.value = localStorage.getItem(CONTENT_ROOT_KEY) ?? ''
+  } catch {
+    contentRoot.value = ''
+  }
   void loadStatus()
   stopProgress = window.toolset.onIndexProgress((next) => {
     status.value = next
@@ -247,84 +359,224 @@ onUnmounted(() => {
 
 <template>
   <section ref="rootRef" class="page fs-page">
-    <PageHead icon="search" title="文件搜索" sub="搜的是文件名，跳过 node_modules、.git 这些目录。">
+    <PageHead
+      icon="search"
+      title="文件搜索"
+      :sub="
+        mode === 'name'
+          ? '搜的是文件名，跳过 node_modules、.git 这些目录。'
+          : '按文件内容搜索所选目录。'
+      "
+    >
       <template #actions>
-        <button class="ghost" type="button" :disabled="building" @click="rebuild">
+        <button
+          v-if="mode === 'name'"
+          class="ghost"
+          type="button"
+          :disabled="building"
+          @click="rebuild"
+        >
           {{ building ? '建索引中' : hasIndex ? '重建索引' : '建立索引' }}
         </button>
       </template>
     </PageHead>
 
-    <div class="facts">
-      <div class="fact">
-        已索引<b>{{ status?.entries ?? 0 }} 个文件</b>
-      </div>
-      <div class="fact">
-        建立于<b>{{ builtLabel() }}</b>
-      </div>
-      <div v-if="status?.scanning" class="fact">
-        正在扫<b>{{ status.currentRoot }}</b>
+    <div class="fs-modes">
+      <div class="seg" role="group" aria-label="搜索方式">
+        <button type="button" :aria-pressed="mode === 'name'" @click="switchMode('name')">
+          按文件名
+        </button>
+        <button type="button" :aria-pressed="mode === 'content'" @click="switchMode('content')">
+          按内容
+        </button>
       </div>
     </div>
 
-    <p v-if="status?.error" class="notice danger">{{ status.error }}</p>
     <p v-if="error" class="notice danger">{{ error }}</p>
 
-    <p v-if="!hasIndex && !status?.scanning" class="empty">
-      还没有索引。点右上角「建立索引」，之后搜索才快。
-    </p>
-
-    <template v-if="hasIndex">
-      <div class="toolbar">
-        <input
-          v-model="keyword"
-          type="search"
-          placeholder="文件名包含…（留空则只按类型筛）"
-          @input="onInput"
-        />
-        <input
-          v-model="extInput"
-          class="ctl-sm ext-input"
-          type="text"
-          placeholder="类型：ts,vue,md"
-          @input="onInput"
-        />
-        <span class="rowmeta">{{ busy ? '搜索中' : `${hits.length} 条` }}</span>
-        <span v-if="hits.length > 0 && !busy" class="fs-tip">双击打开 · ↑↓ 选择</span>
+    <template v-if="mode === 'name'">
+      <div class="facts">
+        <div class="fact">
+          已索引<b>{{ status?.entries ?? 0 }} 个文件</b>
+        </div>
+        <div class="fact">
+          建立于<b>{{ builtLabel() }}</b>
+        </div>
+        <div v-if="status?.scanning" class="fact">
+          正在扫<b>{{ status.currentRoot }}</b>
+        </div>
       </div>
+
+      <p v-if="status?.error" class="notice danger">{{ status.error }}</p>
+
+      <p v-if="!hasIndex && !status?.scanning" class="empty">
+        还没有索引。点右上角「建立索引」，之后搜索才快。
+      </p>
+
+      <template v-if="hasIndex">
+        <div class="toolbar">
+          <input
+            v-model="keyword"
+            type="search"
+            placeholder="文件名包含…（留空则只按类型筛）"
+            @input="onInput"
+          />
+          <input
+            v-model="extInput"
+            class="ctl-sm ext-input"
+            type="text"
+            placeholder="类型：ts,vue,md"
+            @input="onInput"
+          />
+          <span class="rowmeta">{{ busy ? '搜索中' : `${hits.length} 条` }}</span>
+          <span v-if="hits.length > 0 && !busy" class="fs-tip">双击打开 · ↑↓ 选择</span>
+        </div>
+
+        <p v-if="actionError" class="notice danger">{{ actionError }}</p>
+        <p v-if="actionNotice" class="notice">{{ actionNotice }}</p>
+
+        <div v-if="hashInfo" class="fs-hash">
+          <div class="fs-hash-head">
+            <b>{{ hashInfo.name }}</b>
+            <span class="rowmeta">{{ formatSize(hashInfo.size) }}</span>
+            <span class="grow" />
+            <button class="fs-act" type="button" @click="hashInfo = null">关闭</button>
+          </div>
+          <div class="fs-hash-row">
+            <span class="fs-hash-label">SHA-256</span>
+            <code class="fs-hash-code">{{ hashInfo.sha256 }}</code>
+            <button class="fs-act" type="button" @click="copyHash(hashInfo.sha256, 'SHA-256')">
+              复制
+            </button>
+          </div>
+          <div class="fs-hash-row">
+            <span class="fs-hash-label">MD5</span>
+            <code class="fs-hash-code">{{ hashInfo.md5 }}</code>
+            <button class="fs-act" type="button" @click="copyHash(hashInfo.md5, 'MD5')">
+              复制
+            </button>
+          </div>
+        </div>
+
+        <p v-if="hits.length === 0" class="empty">
+          {{ keyword.trim() || extList.length > 0 ? '没有匹配的文件' : '输入关键词开始搜索' }}
+        </p>
+
+        <div v-else class="fs-list" role="listbox" aria-label="搜索结果">
+          <div
+            v-for="(hit, index) in hits"
+            :key="hit.path"
+            class="row fs-row"
+            :class="{ 'is-on': index === activeIndex }"
+            role="option"
+            :aria-selected="index === activeIndex"
+            :title="hit.path"
+            @click="activeIndex = index"
+            @dblclick="openHit(hit)"
+          >
+            <span class="rowtext">
+              <b>{{ hit.name }}</b>
+              <span class="rowmeta">{{ formatSize(hit.size) }}</span>
+              <span class="meta">{{ shortPath(hit.path) }}</span>
+            </span>
+            <div class="fs-acts" @dblclick.stop>
+              <button
+                class="fs-act"
+                type="button"
+                title="用默认程序打开（Enter）"
+                @click.stop="openHit(hit)"
+              >
+                打开
+              </button>
+              <button
+                class="fs-act"
+                type="button"
+                title="在资源管理器中显示（Ctrl+Enter）"
+                @click.stop="revealHit(hit)"
+              >
+                定位
+              </button>
+              <button class="fs-act" type="button" title="复制完整路径" @click.stop="copyPath(hit)">
+                复制路径
+              </button>
+              <button
+                class="fs-act"
+                type="button"
+                title="计算 SHA-256 与 MD5"
+                :disabled="hashing === hit.path"
+                @click.stop="hashHit(hit)"
+              >
+                {{ hashing === hit.path ? '计算中' : '哈希' }}
+              </button>
+            </div>
+          </div>
+        </div>
+      </template>
+    </template>
+
+    <template v-else>
+      <form class="fs-content-bar" @submit.prevent="runContentSearch">
+        <div class="fs-root-row">
+          <input
+            v-model="contentRoot"
+            class="ctl-sm fs-root"
+            type="text"
+            placeholder="要搜索的目录（可点右侧选择）"
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <button class="ghost" type="button" :disabled="contentBusy" @click="pickRoot">
+            选择目录
+          </button>
+        </div>
+        <div class="toolbar">
+          <input v-model="contentKeyword" type="search" placeholder="文件内容包含…（回车搜索）" />
+          <input
+            v-model="extInput"
+            class="ctl-sm ext-input"
+            type="text"
+            placeholder="类型：ts,vue,md"
+          />
+          <label class="checkline">
+            <input v-model="useRegex" type="checkbox" />
+            正则
+          </label>
+          <label class="checkline">
+            <input v-model="caseSensitive" type="checkbox" />
+            区分大小写
+          </label>
+          <button class="ghost primary" type="submit" :disabled="contentBusy">
+            {{ contentBusy ? '搜索中…' : '搜索' }}
+          </button>
+          <button v-if="contentBusy" class="ghost" type="button" @click="cancelContentSearch">
+            取消
+          </button>
+          <span v-if="contentSearched && !contentBusy" class="rowmeta">
+            {{ contentHits.length }} 条
+          </span>
+        </div>
+      </form>
+
+      <p v-if="contentBusy" class="notice loading-line">
+        <span class="spinner" aria-hidden="true" />
+        正在搜索文件内容…
+      </p>
+      <p v-if="contentNotice" class="notice">{{ contentNotice }}</p>
 
       <p v-if="actionError" class="notice danger">{{ actionError }}</p>
       <p v-if="actionNotice" class="notice">{{ actionNotice }}</p>
 
-      <div v-if="hashInfo" class="fs-hash">
-        <div class="fs-hash-head">
-          <b>{{ hashInfo.name }}</b>
-          <span class="rowmeta">{{ formatSize(hashInfo.size) }}</span>
-          <span class="grow" />
-          <button class="fs-act" type="button" @click="hashInfo = null">关闭</button>
-        </div>
-        <div class="fs-hash-row">
-          <span class="fs-hash-label">SHA-256</span>
-          <code class="fs-hash-code">{{ hashInfo.sha256 }}</code>
-          <button class="fs-act" type="button" @click="copyHash(hashInfo.sha256, 'SHA-256')">
-            复制
-          </button>
-        </div>
-        <div class="fs-hash-row">
-          <span class="fs-hash-label">MD5</span>
-          <code class="fs-hash-code">{{ hashInfo.md5 }}</code>
-          <button class="fs-act" type="button" @click="copyHash(hashInfo.md5, 'MD5')">复制</button>
-        </div>
-      </div>
-
-      <p v-if="hits.length === 0" class="empty">
-        {{ keyword.trim() || extList.length > 0 ? '没有匹配的文件' : '输入关键词开始搜索' }}
+      <p
+        v-if="contentSearched && !contentBusy && !contentCancelled && contentHits.length === 0"
+        class="empty"
+      >
+        没有匹配的内容
       </p>
 
-      <div v-else class="fs-list" role="listbox" aria-label="搜索结果">
+      <div v-if="contentHits.length > 0" class="fs-list" role="listbox" aria-label="内容搜索结果">
         <div
-          v-for="(hit, index) in hits"
-          :key="hit.path"
+          v-for="(hit, index) in contentHits"
+          :key="hit.path + ':' + hit.line"
           class="row fs-row"
           :class="{ 'is-on': index === activeIndex }"
           role="option"
@@ -333,10 +585,12 @@ onUnmounted(() => {
           @click="activeIndex = index"
           @dblclick="openHit(hit)"
         >
-          <span class="rowtext">
-            <b>{{ hit.name }}</b>
-            <span class="rowmeta">{{ formatSize(hit.size) }}</span>
-            <span class="meta">{{ shortPath(hit.path) }}</span>
+          <span class="rowtext fs-content-rowtext">
+            <span class="fs-content-head">
+              <b>{{ hit.name }}:{{ hit.line }}</b>
+              <span class="rowmeta">{{ shortPath(hit.path) }}</span>
+            </span>
+            <code class="fs-snippet">{{ hit.text }}</code>
           </span>
           <div class="fs-acts" @dblclick.stop>
             <button
@@ -358,18 +612,12 @@ onUnmounted(() => {
             <button class="fs-act" type="button" title="复制完整路径" @click.stop="copyPath(hit)">
               复制路径
             </button>
-            <button
-              class="fs-act"
-              type="button"
-              title="计算 SHA-256 与 MD5"
-              :disabled="hashing === hit.path"
-              @click.stop="hashHit(hit)"
-            >
-              {{ hashing === hit.path ? '计算中' : '哈希' }}
-            </button>
           </div>
         </div>
       </div>
+      <p v-if="contentHits.length > 0 && !contentBusy" class="fs-tip fs-content-tip">
+        双击打开 · ↑↓ 选择
+      </p>
     </template>
   </section>
 </template>
@@ -500,5 +748,83 @@ onUnmounted(() => {
   font-size: var(--fs-meta);
   white-space: nowrap;
   user-select: text;
+}
+
+.fs-modes {
+  display: flex;
+  flex: none;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.fs-content-bar {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+  margin: 2px 0 8px;
+}
+
+.fs-content-bar .toolbar {
+  flex-wrap: wrap;
+  margin: 0;
+}
+
+.fs-root-row {
+  display: flex;
+  gap: 8px;
+}
+
+.fs-root {
+  flex: 1;
+  min-width: 0;
+}
+
+.fs-content-bar .checkline {
+  flex: none;
+  white-space: nowrap;
+}
+
+.fs-content-rowtext {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.fs-content-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.fs-content-head b {
+  flex: none;
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.fs-content-head .rowmeta {
+  margin-left: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fs-snippet {
+  overflow: hidden;
+  color: var(--muted);
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-size: var(--fs-meta);
+  line-height: 17px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: text;
+}
+
+.fs-content-tip {
+  margin: 6px 2px 0;
 }
 </style>

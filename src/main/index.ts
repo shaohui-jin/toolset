@@ -10,7 +10,7 @@ import {
   shell,
   type Rectangle
 } from 'electron'
-import { mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 // 窗口图标：构建期收进 out/，不依赖 exe 的隐式回退，也不依赖 build/ 是否进包。
@@ -46,6 +46,8 @@ import * as index from './file-index'
 import { assertExistingFile, assertFilePath } from './file-actions'
 import { hashFile } from './file-hash'
 import * as health from './health-collect'
+import * as envSnapshot from './env-snapshot'
+import * as contentSearch from './content-search'
 import * as network from './network'
 import * as sysview from './sysview'
 import { buildPidMap } from './sys-map'
@@ -387,8 +389,16 @@ function maybeShowCopyHint(text: string): void {
   if (!hint) return
   // 这类内容没有勾选时不弹（设置 → 偏好设置 → 支持的内容）。
   if (!preference.copyHintKinds[hint.kind]) return
-  // 动作对应的功能被关掉时不再提示；全部关掉就整个不弹。
-  const actions = hint.actions.filter((action) => !preference.disabledTools.includes(action.toolId))
+  // 路径必须真实存在才提示：打开一个不存在的目录没有意义。
+  if (hint.kind === 'path') {
+    const first = hint.actions[0]?.direct
+    if (!first || first.kind !== 'reveal' || !existsSync(first.path)) return
+  }
+  // 动作对应的功能被关掉时不再提示；全部关掉就整个不弹。直接动作不依赖工具开关。
+  const actions = hint.actions.filter((action) => {
+    if (action.direct) return true
+    return Boolean(action.toolId) && !preference.disabledTools.includes(action.toolId!)
+  })
   if (actions.length === 0) return
   copyHint.show(
     { ...hint, actions },
@@ -636,7 +646,7 @@ function registerIpc(): void {
   })
   handle(IPC.diskPickDir, async () => {
     const result = await dialog.showOpenDialog({
-      title: '选择要查看的目录',
+      title: '选择目录',
       properties: ['openDirectory']
     })
     if (result.canceled || result.filePaths.length === 0) return null
@@ -842,6 +852,30 @@ function registerIpc(): void {
   handle(IPC.indexBuild, async () =>
     index.build(() => broadcast(IPC.indexProgress, index.status()))
   )
+  handle(IPC.indexContentSearch, async (payload) => {
+    const value = (payload ?? {}) as {
+      root?: unknown
+      keyword?: unknown
+      regex?: unknown
+      caseSensitive?: unknown
+      extensions?: unknown
+      limit?: unknown
+    }
+    return contentSearch.searchContent({
+      root: typeof value.root === 'string' ? value.root : '',
+      keyword: typeof value.keyword === 'string' ? value.keyword : '',
+      regex: Boolean(value.regex),
+      caseSensitive: Boolean(value.caseSensitive),
+      extensions: Array.isArray(value.extensions)
+        ? value.extensions.filter((item): item is string => typeof item === 'string')
+        : [],
+      limit: typeof value.limit === 'number' ? value.limit : undefined
+    })
+  })
+  handle(IPC.indexContentCancel, async () => {
+    contentSearch.cancelSearch()
+    return null
+  })
   handle(IPC.indexSearch, async (payload) => {
     const value = (payload ?? {}) as {
       keyword?: unknown
@@ -870,6 +904,12 @@ function registerIpc(): void {
     shell.showItemInFolder(assertExistingFile(payload))
     return null
   })
+  handle(IPC.pathReveal, async (payload) => {
+    const path = assertFilePath(payload)
+    if (!existsSync(path)) throw new Error('路径不存在，可能已被移动或删除')
+    shell.showItemInFolder(path)
+    return null
+  })
   handle(IPC.fileCopyPath, async (payload) => {
     clipboard.writeText(assertFilePath(payload))
     return null
@@ -879,9 +919,36 @@ function registerIpc(): void {
     clipboard.writeText(typeof payload === 'string' ? payload : String(payload ?? ''))
     return null
   })
+  handle(IPC.fileSaveText, async (payload) => {
+    const value = (payload ?? {}) as {
+      name?: unknown
+      content?: unknown
+      filterName?: unknown
+      extensions?: unknown
+    }
+    const rawName = typeof value.name === 'string' ? value.name.trim() : ''
+    const name = rawName.replace(/[\\/:*?"<>|]/g, '_').slice(0, 120) || 'export.txt'
+    const content = typeof value.content === 'string' ? value.content : ''
+    const exts = Array.isArray(value.extensions)
+      ? value.extensions.filter(
+          (item): item is string => typeof item === 'string' && /^[a-z0-9]+$/i.test(item)
+        )
+      : []
+    const filters = [
+      {
+        name: typeof value.filterName === 'string' ? value.filterName : '文本文件',
+        extensions: exts.length > 0 ? exts : ['txt']
+      }
+    ]
+    const result = await dialog.showSaveDialog({ title: '保存文件', defaultPath: name, filters })
+    if (result.canceled || !result.filePath) return { saved: false, path: null }
+    await writeFile(result.filePath, content, 'utf8')
+    return { saved: true, path: result.filePath }
+  })
 
   /* ---- 环境体检：只读汇总；网络诊断：DNS / TCP / TLS ---- */
   handle(IPC.healthCheck, async () => health.check())
+  handle(IPC.healthSnapshot, async () => envSnapshot.collect())
   handle(IPC.netDiag, async (payload) => network.diagnose(payload))
 
   /* ---- 系统视图：列表只读；已装软件可启动官方卸载程序 ---- */
@@ -1222,9 +1289,22 @@ app.whenReady().then(async () => {
    */
   // 复制提示点了动作：收起小窗 -> 唤起主面板 -> 通知主窗口切到对应工具页并带上参数。
   copyHint.setActionHandler((action) => {
+    // 直接动作：不打开工具页，立刻在系统里执行。
+    if (action.direct) {
+      if (action.direct.kind === 'reveal') {
+        if (existsSync(action.direct.path)) shell.showItemInFolder(action.direct.path)
+      } else {
+        clipboard.writeText(action.direct.text)
+      }
+      return
+    }
+    if (!action.toolId) return
     showPanel()
     if (panelWindow && !panelWindow.isDestroyed()) {
-      panelWindow.webContents.send(IPC.panelOpenTool, { id: action.toolId, params: action.params })
+      panelWindow.webContents.send(IPC.panelOpenTool, {
+        id: action.toolId,
+        params: action.params ?? {}
+      })
     }
   })
   void clip.start(

@@ -12,6 +12,7 @@ import type {
 } from '../shared/contract.ts'
 import { countLevels, evaluateHealth } from './health.ts'
 import type { HealthFacts } from './health.ts'
+import type { PathFacts } from './path-health.ts'
 
 const GB = 1024 ** 3
 const NOW = Date.parse('2026-12-29T00:00:00Z')
@@ -90,12 +91,28 @@ function makeIndex(overrides: Partial<IndexStatus> = {}): IndexStatus {
   }
 }
 
+function makePath(overrides: Partial<PathFacts> = {}): PathFacts {
+  return {
+    entries: [
+      { path: 'C:/Program Files/nodejs', exists: true, duplicate: false },
+      { path: 'C:/Program Files/Git/cmd', exists: true, duplicate: false }
+    ],
+    commands: [
+      { name: 'node', matches: ['C:/Program Files/nodejs/node.exe'] },
+      { name: 'git', matches: ['C:/Program Files/Git/cmd/git.exe'] }
+    ],
+    error: null,
+    ...overrides
+  }
+}
+
 function baseFacts(): HealthFacts {
   return {
     nvm: makeNvm(),
     nvmError: null,
     gitVersion: 'git version 2.45.1.windows.1',
     gitError: null,
+    path: makePath(),
     proxy: makeProxy(),
     proxyError: null,
     certs: [],
@@ -112,10 +129,10 @@ function byId(items: ReturnType<typeof evaluateHealth>, id: string) {
   return items.find((item) => item.id === id)!
 }
 
-test('全部正常时七项都通过', () => {
+test('全部正常时八项都通过', () => {
   const items = evaluateHealth(baseFacts())
-  assert.equal(items.length, 7)
-  assert.deepEqual(countLevels(items), { ok: 7, warn: 0, error: 0, unknown: 0 })
+  assert.equal(items.length, 8)
+  assert.deepEqual(countLevels(items), { ok: 8, warn: 0, error: 0, unknown: 0 })
   assert.match(byId(items, 'node').summary, /当前 Node 24\.9\.0/)
   assert.match(byId(items, 'node').detail, /已安装 2 个版本/)
   assert.equal(byId(items, 'proxy').level, 'ok')
@@ -275,4 +292,51 @@ test('文件索引：没建过是警告，正在建是未知，建过是通过',
   const okItem = byId(evaluateHealth(baseFacts()), 'index')
   assert.equal(okItem.level, 'ok')
   assert.match(okItem.summary, /已索引 1200 个文件/)
+})
+
+test('PATH：失效目录、重复项与被遮蔽的命令给出警告', () => {
+  const facts = baseFacts()
+  facts.path = makePath({
+    entries: [
+      { path: 'C:/old/node', exists: false, duplicate: false },
+      { path: 'C:/nodejs', exists: true, duplicate: false },
+      { path: 'c:/NODEJS', exists: true, duplicate: true }
+    ],
+    commands: [
+      {
+        name: 'node',
+        matches: ['C:/nodejs/node.exe', 'C:/Program Files/nodejs/node.exe']
+      },
+      { name: 'git', matches: ['C:/Program Files/Git/cmd/git.exe'] }
+    ]
+  })
+  const item = byId(evaluateHealth(facts), 'path')
+  assert.equal(item.level, 'warn')
+  assert.match(item.summary, /PATH 需留意/)
+  assert.match(item.summary, /1 个失效目录/)
+  assert.match(item.summary, /1 个重复目录/)
+  assert.match(item.summary, /node 被多个位置命中/)
+  assert.ok(item.detail.includes('C:/old/node'))
+  assert.match(item.detail, /实际用第一个/)
+})
+
+test('PATH：只有失效目录、读取失败或全部正常', () => {
+  const missing = baseFacts()
+  missing.path = makePath({
+    entries: [{ path: 'C:/gone', exists: false, duplicate: false }],
+    commands: [{ name: 'node', matches: ['C:/nodejs/node.exe'] }]
+  })
+  assert.equal(byId(evaluateHealth(missing), 'path').level, 'warn')
+  assert.match(byId(evaluateHealth(missing), 'path').summary, /1 个失效目录/)
+
+  const failed = baseFacts()
+  failed.path = makePath({ entries: [], commands: [], error: 'PATH 读取超时' })
+  const unknownItem = byId(evaluateHealth(failed), 'path')
+  assert.equal(unknownItem.level, 'unknown')
+  assert.match(unknownItem.detail, /超时/)
+
+  const okItem = byId(evaluateHealth(baseFacts()), 'path')
+  assert.equal(okItem.level, 'ok')
+  assert.match(okItem.summary, /PATH 正常（2 个目录）/)
+  assert.match(okItem.detail, /node →/)
 })

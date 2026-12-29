@@ -18,6 +18,7 @@ const report = ref<HealthReport | null>(null)
 const loading = ref(true)
 const error = ref<string | null>(null)
 const notice = ref<string | null>(null)
+const snapshotBusy = ref(false)
 let noticeTimer: ReturnType<typeof setTimeout> | null = null
 
 const LEVEL_TEXT: Record<HealthLevel, string> = {
@@ -96,6 +97,36 @@ async function copyReport(): Promise<void> {
   else error.value = result.error
 }
 
+/** 导出开发环境快照（Markdown 文件）：运行时、PATH、代理、全局包与体检摘要。 */
+async function exportSnapshot(): Promise<void> {
+  if (!report.value || snapshotBusy.value) return
+  error.value = null
+  snapshotBusy.value = true
+  try {
+    const result = await window.toolset.healthSnapshot()
+    if (!result.ok) {
+      error.value = result.error
+      return
+    }
+    const now = new Date()
+    const pad = (value: number): string => String(value).padStart(2, '0')
+    const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`
+    const saved = await window.toolset.saveTextFile({
+      name: `环境快照-${stamp}.md`,
+      content: result.data,
+      filterName: 'Markdown',
+      extensions: ['md']
+    })
+    if (!saved.ok) {
+      error.value = saved.error
+      return
+    }
+    if (saved.data.saved) showNotice(`已保存到 ${saved.data.path}`)
+  } finally {
+    snapshotBusy.value = false
+  }
+}
+
 onMounted(() => {
   void run()
 })
@@ -110,11 +141,19 @@ onUnmounted(() => {
     <PageHead
       icon="health"
       title="环境体检"
-      sub="只读诊断。把 Node、Git、代理、证书、残留、磁盘与索引收成一页，回答这台机器能不能直接干活。"
+      sub="只读诊断。把 Node、Git、PATH、代理、证书、残留、磁盘与索引收成一页，回答这台机器能不能直接干活。"
     >
       <template #actions>
         <button class="ghost" type="button" :disabled="!report" @click="copyReport">
           复制报告
+        </button>
+        <button
+          class="ghost"
+          type="button"
+          :disabled="!report || snapshotBusy"
+          @click="exportSnapshot"
+        >
+          {{ snapshotBusy ? '生成中…' : '导出快照' }}
         </button>
         <button class="ghost" type="button" :disabled="loading" @click="run">
           {{ loading ? '检查中' : '重新体检' }}

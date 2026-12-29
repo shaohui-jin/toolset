@@ -4,6 +4,7 @@ import type { CertItem, HealthReport } from '../shared/contract'
 import * as certs from './certs'
 import * as disk from './disk'
 import * as index from './file-index'
+import * as pathHealth from './path-health'
 import * as nvm from './nvm'
 import * as proxy from './proxy'
 import * as sysview from './sysview'
@@ -72,16 +73,25 @@ async function collectCerts(): Promise<{ certs: CertItem[]; error: string | null
 }
 
 export async function check(): Promise<HealthReport> {
-  const [nvmResult, gitResult, proxyResult, certResult, servicesResult, startupResult, appsResult] =
-    await Promise.allSettled([
-      withTimeout(nvm.readSnapshot(), 15_000, '读取 nvm '),
-      collectGit(),
-      withTimeout(proxy.state(), 15_000, '读取代理配置'),
-      collectCerts(),
-      withTimeout(sysview.services(), 25_000, '读取服务'),
-      withTimeout(sysview.startup(), 25_000, '读取启动项'),
-      withTimeout(sysview.apps(), 25_000, '读取已装软件')
-    ])
+  const [
+    nvmResult,
+    gitResult,
+    pathResult,
+    proxyResult,
+    certResult,
+    servicesResult,
+    startupResult,
+    appsResult
+  ] = await Promise.allSettled([
+    withTimeout(nvm.readSnapshot(), 15_000, '读取 nvm '),
+    collectGit(),
+    withTimeout(pathHealth.collect(), 12_000, '读取 PATH '),
+    withTimeout(proxy.state(), 15_000, '读取代理配置'),
+    collectCerts(),
+    withTimeout(sysview.services(), 25_000, '读取服务'),
+    withTimeout(sysview.startup(), 25_000, '读取启动项'),
+    withTimeout(sysview.apps(), 25_000, '读取已装软件')
+  ])
 
   let volumes: HealthFacts['volumes'] = []
   try {
@@ -103,6 +113,10 @@ export async function check(): Promise<HealthReport> {
     gitVersion: gitResult.status === 'fulfilled' ? gitResult.value.version : null,
     gitError:
       gitResult.status === 'fulfilled' ? gitResult.value.error : messageOf(gitResult.reason),
+    path:
+      pathResult.status === 'fulfilled'
+        ? pathResult.value
+        : { entries: [], commands: [], error: messageOf(pathResult.reason) },
     proxy: proxyResult.status === 'fulfilled' ? proxyResult.value : null,
     proxyError: proxyResult.status === 'rejected' ? messageOf(proxyResult.reason) : null,
     certs: certResult.status === 'fulfilled' ? certResult.value.certs : [],

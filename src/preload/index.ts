@@ -5,6 +5,8 @@ import {
   type CertItem,
   type CertStore,
   type ClipItem,
+  type ContentSearchOptions,
+  type ContentSearchResult,
   type CopyHintPayload,
   type DockerContainer,
   type DockerLogEvent,
@@ -73,6 +75,8 @@ import {
   type RegistryState,
   type RepoCheck,
   type Result,
+  type SaveTextInput,
+  type SaveTextResult,
   type ToolsetApi,
   type UpdateState
 } from '../shared/contract'
@@ -304,6 +308,9 @@ const toolset: ToolsetApi = {
     minSize?: number
     limit?: number
   }): Promise<Result<FileHit[]>> => ipcRenderer.invoke(IPC.indexSearch, options),
+  contentSearch: (options: ContentSearchOptions): Promise<Result<ContentSearchResult>> =>
+    ipcRenderer.invoke(IPC.indexContentSearch, options),
+  contentSearchCancel: (): Promise<Result<null>> => ipcRenderer.invoke(IPC.indexContentCancel),
   onIndexProgress: (listener: (status: IndexStatus) => void): (() => void) => {
     const handler = (_event: Electron.IpcRendererEvent, status: IndexStatus): void =>
       listener(status)
@@ -314,11 +321,15 @@ const toolset: ToolsetApi = {
   /* 文件动作：打开、定位、复制路径 */
   fileOpen: (path: string): Promise<Result<null>> => ipcRenderer.invoke(IPC.fileOpen, path),
   fileReveal: (path: string): Promise<Result<null>> => ipcRenderer.invoke(IPC.fileReveal, path),
+  revealPath: (path: string): Promise<Result<null>> => ipcRenderer.invoke(IPC.pathReveal, path),
   fileCopyPath: (path: string): Promise<Result<null>> => ipcRenderer.invoke(IPC.fileCopyPath, path),
   fileHash: (path: string): Promise<Result<FileHashResult>> =>
     ipcRenderer.invoke(IPC.fileHash, path),
   copyText: (text: string): Promise<Result<null>> => ipcRenderer.invoke(IPC.copyText, text),
+  saveTextFile: (input: SaveTextInput): Promise<Result<SaveTextResult>> =>
+    ipcRenderer.invoke(IPC.fileSaveText, input),
   healthCheck: (): Promise<Result<HealthReport>> => ipcRenderer.invoke(IPC.healthCheck),
+  healthSnapshot: (): Promise<Result<string>> => ipcRenderer.invoke(IPC.healthSnapshot),
   netDiag: (target: string): Promise<Result<NetDiagnosis>> =>
     ipcRenderer.invoke(IPC.netDiag, target),
 

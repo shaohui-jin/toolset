@@ -43,7 +43,16 @@ const settings = ref<Settings>({
   theme: initialTheme,
   copyHint: true,
   copyHintStyle: 'card',
-  copyHintKinds: { json: true, jwt: true, url: true, target: true },
+  copyHintKinds: {
+    json: true,
+    jwt: true,
+    url: true,
+    target: true,
+    path: true,
+    timestamp: true,
+    base64: true,
+    color: true
+  },
   disabledTools: []
 })
 const settingsTab = ref<SettingsTab>('features')
@@ -119,11 +128,14 @@ provide(SettingsKey, { settings, update: updateSettings })
 /** 首页的剪贴板快捷条：认出 JSON / JWT / 链接 / host:port 时给一个主动作。 */
 const clipHint = ref<ClipHint | null>(null)
 const clipDismissed = ref(false)
-/** 动作对应的功能被关掉时不给这个动作；全部关掉就整条不显示。 */
+/** 动作对应的功能被关掉时不给这个动作；直接动作不依赖工具开关。 */
 const clipActions = computed<ClipAction[]>(() => {
   const hint = clipHint.value
   if (!hint) return []
-  return hint.actions.filter((action) => !disabledSet.value.has(action.toolId))
+  return hint.actions.filter((action) => {
+    if (action.direct) return true
+    return Boolean(action.toolId) && !disabledSet.value.has(action.toolId!)
+  })
 })
 
 async function refreshClipHint(): Promise<void> {
@@ -135,8 +147,16 @@ async function refreshClipHint(): Promise<void> {
   }
 }
 
-function runClipAction(action: ClipAction): void {
-  openTool(action.toolId, action.params)
+async function runClipAction(action: ClipAction): Promise<void> {
+  if (action.direct) {
+    if (action.direct.kind === 'reveal') {
+      await window.toolset.revealPath(action.direct.path)
+    } else {
+      await window.toolset.copyText(action.direct.text)
+    }
+    return
+  }
+  if (action.toolId) openTool(action.toolId, action.params)
 }
 
 watch(view, (value) => {

@@ -46,7 +46,11 @@ const HINT_KINDS: { id: CopyHintKind; name: string; desc: string }[] = [
   { id: 'json', name: 'JSON', desc: '弹出「格式化 JSON」' },
   { id: 'jwt', name: 'JWT', desc: '弹出「解码 JWT」，只显示前缀' },
   { id: 'url', name: 'http(s) 链接', desc: '网络诊断；含编码时加「解码 URL」' },
-  { id: 'target', name: 'host:port', desc: '弹出「网络诊断」' }
+  { id: 'target', name: 'host:port', desc: '弹出「网络诊断」' },
+  { id: 'path', name: '文件路径', desc: '打开所在位置 / 复制为 WSL 路径' },
+  { id: 'timestamp', name: '时间戳', desc: '秒或毫秒，转为日期时间' },
+  { id: 'base64', name: 'Base64', desc: '解码为可读文本' },
+  { id: 'color', name: '颜色值', desc: 'HEX / RGB 互转' }
 ]
 
 const disabled = computed(() => new Set(settings.value.disabledTools))
@@ -313,7 +317,7 @@ onUnmounted(() => {
             <div class="pref-text">
               <b>复制后快捷提示</b>
               <span>
-                在其他程序里复制 JSON、JWT、http(s) 链接或 host:port
+                在其他程序里复制 JSON、JWT、链接、host:port、路径、时间戳、颜色值或 Base64
                 时，在光标旁弹出快捷操作。普通文本和密码类内容不会出现。
               </span>
             </div>

@@ -10,6 +10,7 @@ import type {
   ServiceItem,
   StartupItem
 } from '../shared/contract'
+import type { PathFacts } from './path-health.ts'
 
 /**
  * 环境体检的判定部分。
@@ -24,6 +25,8 @@ export interface HealthFacts {
   nvmError: string | null
   gitVersion: string | null
   gitError: string | null
+  /** PATH 体检结果；读取失败时为带 error 的空结果或 null。 */
+  path: PathFacts | null
   proxy: ProxyState | null
   proxyError: string | null
   /** 个人证书存储（当前用户 + 本机）合并去重后的证书。 */
@@ -122,6 +125,60 @@ function gitItem(facts: HealthFacts): HealthItem {
     'PATH 里找不到 git 命令。项目页的分支、未推送提交与就绪检查都依赖它。',
     null,
     'winget install --id Git.Git -e --source winget'
+  )
+}
+
+function pathItem(facts: HealthFacts): HealthItem {
+  const info = facts.path
+  if (!info || info.error) {
+    return item('path', 'PATH 环境变量', 'unknown', '无法读取 PATH', info?.error ?? '', null)
+  }
+  const missing = info.entries.filter((entry) => !entry.exists)
+  const duplicates = info.entries.filter((entry) => entry.duplicate)
+  const shadowed = info.commands.filter((command) => command.matches.length > 1)
+  const single = info.commands.filter((command) => command.matches.length === 1)
+  const resolved = single.map((command) => `${command.name} → ${command.matches[0]}`)
+
+  if (missing.length === 0 && duplicates.length === 0 && shadowed.length === 0) {
+    return item(
+      'path',
+      'PATH 环境变量',
+      'ok',
+      `PATH 正常（${info.entries.length} 个目录）`,
+      resolved.length > 0 ? `常见命令解析：\n${resolved.join('\n')}` : '',
+      null
+    )
+  }
+
+  const details: string[] = []
+  if (missing.length > 0) {
+    details.push(`失效目录（${missing.length}）：${missing.map((entry) => entry.path).join('、')}`)
+  }
+  if (duplicates.length > 0) {
+    details.push(
+      `重复目录（${duplicates.length}）：${duplicates.map((entry) => entry.path).join('、')}`
+    )
+  }
+  for (const command of shadowed) {
+    details.push(
+      `${command.name} 被 ${command.matches.length} 个位置命中（实际用第一个）：${command.matches.join(' → ')}`
+    )
+  }
+  if (resolved.length > 0) details.push(`其他命令：${resolved.join('；')}`)
+
+  const summary: string[] = []
+  if (missing.length > 0) summary.push(`${missing.length} 个失效目录`)
+  if (duplicates.length > 0) summary.push(`${duplicates.length} 个重复目录`)
+  if (shadowed.length > 0)
+    summary.push(`${shadowed.map((item) => item.name).join('、')} 被多个位置命中`)
+
+  return item(
+    'path',
+    'PATH 环境变量',
+    'warn',
+    `PATH 需留意：${summary.join('，')}`,
+    details.join('\n'),
+    null
   )
 }
 
@@ -331,6 +388,7 @@ export function evaluateHealth(facts: HealthFacts): HealthItem[] {
   const items = [
     nodeItem(facts),
     gitItem(facts),
+    pathItem(facts),
     proxyItem(facts),
     certItem(facts),
     residueItem(facts),

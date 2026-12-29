@@ -40,7 +40,7 @@ export const tools: ToolDef[] = [
   {
     id: 'filesearch',
     name: '文件搜索',
-    hint: '按文件名搜本机文件',
+    hint: '按文件名或内容搜本机文件',
     group: '随手',
     icon: 'search',
     load: () => import('../pages/FileSearchPage.vue')
