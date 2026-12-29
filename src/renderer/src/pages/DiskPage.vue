@@ -103,9 +103,6 @@ const pendingCount = computed(
 )
 const measuring = computed(() => pendingCount.value > 0)
 
-/** 这一层里有多少项的体积是命中缓存拿到的（没真正扫盘）。 */
-const cachedCount = computed(() => nodes.value.filter((node) => node.fromCache).length)
-
 /** 可迁移的：受保护和已是链接的不行；同卷的也迁不了（不腾空间）。 */
 const migratableSelected = computed(() =>
   selectedNodes.value.filter((item) => item.state === 'normal')
@@ -603,7 +600,7 @@ async function clearCache(): Promise<void> {
     return
   }
   const root = listing.value?.root
-  notice.value = '已清除体积缓存，正在重新统计'
+  notice.value = '正在重新统计体积'
   if (root) await openDir(root, crumbs.value[crumbs.value.length - 1]?.label ?? root, false)
 }
 
@@ -908,18 +905,13 @@ onUnmounted(() => {
                 class="ghost"
                 type="button"
                 :disabled="loading || Boolean(busy) || rowDeleting.size > 0"
-                title="清空已记住的体积，下次进入重新扫盘统计"
+                title="重新扫描并统计各目录体积"
                 @click="clearCache"
               >
-                清除缓存
+                重新统计
               </button>
               <span v-if="selected.size > 0" class="meta">已选 {{ selected.size }} 项</span>
             </div>
-
-            <!-- 体积来源：命中缓存时明说，避免和「刚扫完」混淆 -->
-            <p v-if="cachedCount > 0 && !measuring" class="notice cache-line">
-              这一层的体积来自缓存（{{ cachedCount }} 项），点「清除缓存」可重新统计
-            </p>
 
             <!-- 体积统计进度：目录要递归子树，大目录要几十秒，必须让人看到在动 -->
             <p v-if="measuring" class="notice loading-line">

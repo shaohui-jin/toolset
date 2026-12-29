@@ -1025,7 +1025,7 @@ onUnmounted(() => {
 
       <p class="hint">
         Jenkins 2.129 之后不接受登录密码做 API 认证，必须用个人设置里生成的 Token。Token
-        加密存在本机，只留在主进程里。
+        加密保存在本机。
       </p>
     </div>
 
@@ -1041,9 +1041,7 @@ onUnmounted(() => {
           <code>API Token</code>，新增一个。
         </li>
         <li>点下面的「添加实例」，填地址、用户名和刚生成的 Token。</li>
-        <li>
-          内网用自签证书时，勾上「允许自签证书」——只对这一个主机名放行，别的站点仍走系统校验。
-        </li>
+        <li>内网用自签证书时，勾上「允许自签证书」——只对这一个主机名放行。</li>
       </ol>
       <div class="toolbar">
         <button class="ghost primary" type="button" @click="openForm()">添加实例</button>

@@ -58,7 +58,7 @@ const tabs: { id: Tab; label: string; hint: string }[] = [
     <PageHead
       icon="system"
       title="端口与服务"
-      sub="本机在跑什么、装了什么。端口和服务通过 PID 关联：端口行标出对应服务，服务行标出占着的端口。"
+      sub="本机在跑什么、装了什么。端口与服务互相标出对应关系。"
     />
 
     <div class="seg" role="group" aria-label="视图">

@@ -247,11 +247,7 @@ onUnmounted(() => {
 
 <template>
   <section ref="rootRef" class="page fs-page">
-    <PageHead
-      icon="search"
-      title="文件搜索"
-      sub="索引在后台建好，搜的是文件名。跳过 node_modules、.git 这些目录。"
-    >
+    <PageHead icon="search" title="文件搜索" sub="搜的是文件名，跳过 node_modules、.git 这些目录。">
       <template #actions>
         <button class="ghost" type="button" :disabled="building" @click="rebuild">
           {{ building ? '建索引中' : hasIndex ? '重建索引' : '建立索引' }}

@@ -151,7 +151,7 @@ watch(selected, async () => {
     <PageHead
       icon="docker"
       title="Docker"
-      sub="左边选容器，右边看日志。启动和停止只作用于当前选中的容器。这一页功能未验证。"
+      sub="左边选容器，右边看日志。启动和停止只作用于当前选中的容器。"
     >
       <template #actions>
         <button class="ghost" type="button" :disabled="loading" @click="refresh">

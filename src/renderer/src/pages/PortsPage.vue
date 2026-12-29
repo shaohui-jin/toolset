@@ -411,7 +411,7 @@ onMounted(() => {
         <button
           type="button"
           :aria-pressed="view === 'tree'"
-          :title="'按父子关系看链路，切过去要多取一次进程表'"
+          :title="'按父子关系看链路'"
           @click="switchView('tree')"
         >
           进程树
@@ -592,9 +592,7 @@ onMounted(() => {
         </button>
         <button class="texty" type="button" @click="cancelKill">取消</button>
       </div>
-      <p class="meta">
-        整棵子树按「深的先、浅的后」结束。反过来先杀父进程，子进程会变成孤儿继续占着端口。
-      </p>
+      <p class="meta">会从最末端的子进程开始结束，避免先杀父进程后留下孤儿进程继续占着端口。</p>
     </div>
   </section>
 </template>

@@ -391,12 +391,6 @@ h2 {
   gap: 8px;
 }
 
-.cache-line {
-  border-color: transparent;
-  background: var(--bg-0);
-  color: var(--muted);
-}
-
 /* ============================================================
    外壳
    ============================================================ */
@@ -789,11 +783,6 @@ h2 {
   color: var(--faint);
   font-size: 10px;
   font-weight: 400;
-}
-
-.sec-note {
-  color: var(--dim);
-  font-size: 10px;
 }
 
 /* 分组泳道：左侧 3px 分组色竖条 + 分组名，右侧 5 列磁贴；超出自动换行 */

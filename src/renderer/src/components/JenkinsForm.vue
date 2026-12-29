@@ -105,7 +105,7 @@ function patch(part: Partial<JenkinsFormValue>): void {
         {{ busy ? '保存中' : '保存' }}
       </button>
       <button class="texty" type="button" :disabled="busy" @click="emit('cancel')">取消</button>
-      <span class="jf-hint">Token 加密存在本机，只留在主进程里</span>
+      <span class="jf-hint">Token 加密保存在本机</span>
     </div>
   </div>
 </template>

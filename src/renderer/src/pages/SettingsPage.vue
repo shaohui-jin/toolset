@@ -275,7 +275,7 @@ onUnmounted(() => {
         <div class="pref-card">
           <div class="pref-text">
             <b>外观主题</b>
-            <span>切换整个应用的亮暗配色，复制提示小窗也会跟着变；默认亮色。</span>
+            <span>切换整个应用的亮暗配色，复制提示小窗会跟着变。</span>
           </div>
           <div class="style-opts theme-opts" role="group" aria-label="外观主题">
             <button
@@ -314,8 +314,7 @@ onUnmounted(() => {
               <b>复制后快捷提示</b>
               <span>
                 在其他程序里复制 JSON、JWT、http(s) 链接或 host:port
-                时，在光标旁弹出快捷操作。普通文本和密码类内容不会出现；本工具集面板在最前面时也不弹。JWT
-                只放内存，不进剪贴板历史。
+                时，在光标旁弹出快捷操作。普通文本和密码类内容不会出现。
               </span>
             </div>
             <button
@@ -336,7 +335,7 @@ onUnmounted(() => {
 
           <div class="pref-text">
             <b>支持的内容</b>
-            <span> 勾选哪些内容在复制后弹出提示；默认全部开启，取消勾选后这类内容不再提醒。 </span>
+            <span>选择复制后需要弹出提示的内容。</span>
           </div>
           <div
             class="kind-opts"
@@ -434,15 +433,12 @@ onUnmounted(() => {
           <div class="about-row">
             <b>工具集</b><span>{{ version ? `版本 ${version}` : '版本未知' }}</span>
           </div>
-          <div class="about-row"><span>偏好文件</span><code>userData/settings.json</code></div>
           <div class="about-row">
             <span>更新</span>
             <UpdateButton />
           </div>
         </div>
-        <p class="set-desc about-note">
-          设置不占首页工具磁贴；点首页右上角的齿轮，或按 Ctrl+, 随时进来。
-        </p>
+        <p class="set-desc about-note">点首页右上角的齿轮，或按 Ctrl+, 随时进入设置。</p>
       </div>
     </div>
 
@@ -1055,14 +1051,6 @@ onUnmounted(() => {
 .about-row b {
   color: var(--ink);
   font-weight: 600;
-}
-
-.about-row code {
-  padding: 1px 4px;
-  border-radius: 3px;
-  background: var(--bg-hover);
-  font-family: 'Cascadia Mono', Consolas, monospace;
-  font-size: 10px;
 }
 
 .about-row :deep(.updater) {

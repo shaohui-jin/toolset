@@ -443,9 +443,6 @@ onUnmounted(() => {
               <div class="sec-title">
                 全部工具<span class="cnt">{{ enabledTools.length }} 个</span>
               </div>
-              <span class="sec-note"
-                >每个分组一行 · 只列出已启用的功能；可在设置 → 功能开关里管理</span
-              >
             </div>
 
             <div v-if="enabledTools.length === 0" class="empty-state">
@@ -627,7 +624,7 @@ onUnmounted(() => {
           </div>
           <div class="pal-foot">
             <span>↑↓ 选择 · Enter 打开 · Esc 关闭</span>
-            <span>{{ filteredCount }} 项 · 仅已启用功能</span>
+            <span>{{ filteredCount }} 项</span>
           </div>
         </div>
       </div>

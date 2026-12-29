@@ -421,9 +421,7 @@ onUnmounted(() => {
       <div v-if="mirrorOpen" class="node-mirror-panel">
         <div class="node-mirror-head">
           <b>选择 Node 镜像</b>
-          <span class="meta">
-            nvm 判断「版本是否已发布」靠镜像的 latest 别名，latest 陈旧时会误报装不了
-          </span>
+          <span class="meta"> latest 别名陈旧时，镜像可能误报版本未发布，导致装不了 </span>
         </div>
         <div class="node-mirror-list">
           <button

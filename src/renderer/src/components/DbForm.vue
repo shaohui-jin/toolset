@@ -170,7 +170,7 @@ function changeKind(value: string): void {
         {{ busy ? '保存中' : '保存' }}
       </button>
       <button class="texty" type="button" :disabled="busy" @click="emit('cancel')">取消</button>
-      <span class="df-hint">密码用系统凭据加密，只存在本机</span>
+      <span class="df-hint">密码加密后只存在本机</span>
     </div>
   </div>
 </template>

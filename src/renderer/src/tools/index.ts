@@ -128,7 +128,7 @@ export const tools: ToolDef[] = [
   {
     id: 'docker',
     name: 'Docker',
-    hint: '容器列表、启停、看日志。功能未验证',
+    hint: '容器列表、启停、看日志',
     group: '本机',
     icon: 'docker',
     badge: '测试',

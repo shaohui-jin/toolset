@@ -509,9 +509,6 @@ const executedSqlText = computed(() => {
   return inlineParams(result.sql, result.params ?? [], active.value?.kind ?? 'mysql')
 })
 
-/** 有参数时显示一句说明，避免有人以为内联就是拼字符串。 */
-const executedSqlHasParams = computed(() => (tab.value.result?.params?.length ?? 0) > 0)
-
 async function run(confirmed = false): Promise<void> {
   if (!activeId.value || running.value) return
   const current = tab.value
@@ -865,7 +862,7 @@ const noInstances = computed(() => instances.value.length === 0)
     <PageHead
       icon="database"
       title="数据库"
-      sub="连 PostgreSQL / MySQL / SQLite。SQL 原样透传，不解析；可视化只负责生成语句并显示出来。"
+      sub="连 PostgreSQL / MySQL / MariaDB / SQL Server / SQLite / MongoDB，浏览表、跑 SQL。"
     >
       <template #actions>
         <SearchSelect
@@ -957,7 +954,9 @@ const noInstances = computed(() => instances.value.length === 0)
     <!-- 没配置时的引导 -->
     <div v-if="noInstances && !settingsOpen" class="db-guide">
       <p>还没有配置数据库连接</p>
-      <p class="hint">支持 PostgreSQL、MySQL / MariaDB、SQLite。密码用系统凭据加密存在本机。</p>
+      <p class="hint">
+        支持 PostgreSQL、MySQL / MariaDB、SQL Server、SQLite、MongoDB。密码加密后只保存在本机。
+      </p>
       <button class="ghost primary" type="button" @click="openForm()">新增连接</button>
     </div>
 
@@ -1196,7 +1195,6 @@ const noInstances = computed(() => instances.value.length === 0)
             编辑器里保留 `?` 占位符是刻意的：这份 SQL 会被原样送去参数化执行，
             把值拼进来就变成字符串拼接了。值在下面的「执行的 SQL」里能看到。
           -->
-          <span v-if="hasFilters" class="meta"> 筛选值以 <b>?</b> 占位绑定，实际参数见下方 </span>
           <span v-if="tab.result" class="meta db-actions-right">
             {{ tab.result.rowCount }} 行 · {{ tab.result.durationMs }}ms
           </span>
@@ -1290,7 +1288,6 @@ const noInstances = computed(() => instances.value.length === 0)
             值来自结果里的 params，仅用于展示；执行始终走参数化绑定。
           -->
           <code class="db-sqlbar-text">{{ executedSqlText }}</code>
-          <span v-if="executedSqlHasParams" class="db-sqlbar-note">参数已参数化绑定</span>
         </div>
       </section>
     </div>
@@ -2148,17 +2145,6 @@ const noInstances = computed(() => instances.value.length === 0)
   font-family: 'Cascadia Mono', Consolas, monospace;
   font-size: var(--fs-caption);
   text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* 参数说明：告诉人值是绑定的，不是拼进 SQL 的 */
-.db-sqlbar-note {
-  flex: none;
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: rgba(0, 0, 0, 0.04);
-  color: var(--dim);
-  font-size: var(--fs-caption);
   white-space: nowrap;
 }
 
