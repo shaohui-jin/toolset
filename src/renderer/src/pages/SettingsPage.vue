@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, inject, onMounted, onUnmounted, ref } from 'vue'
-import type { CopyHintStyle, Settings } from '../../../shared/contract'
+import type { CopyHintStyle, Settings, ThemeMode } from '../../../shared/contract'
 import ToolIcon from '../components/ToolIcon.vue'
 import UpdateButton from '../components/UpdateButton.vue'
 import { OpenSettingsKey, SettingsKey, SettingsTabKey, type SettingsTab } from '../settings-context'
@@ -9,8 +9,8 @@ import { groupTools, tools, type ToolDef } from '../tools'
 /**
  * 设置。独立视图，不占工具磁贴。
  *
- * 左侧分区：功能开关 / 复制提示 / 关于。所有开关默认都是开启的；
- * 改一项存一项，首页与命令面板立刻跟着变。
+ * 左侧分区：功能开关 / 偏好设置 / 关于。功能开关与复制提示默认都是开启的，
+ * 主题默认亮色；改一项存一项，首页、界面配色与复制提示立刻跟着变。
  */
 
 const ctx = inject(SettingsKey)!
@@ -27,8 +27,13 @@ let noticeTimer: ReturnType<typeof setTimeout> | null = null
 
 const TABS: { id: SettingsTab; name: string }[] = [
   { id: 'features', name: '功能开关' },
-  { id: 'copyhint', name: '复制提示' },
+  { id: 'preferences', name: '偏好设置' },
   { id: 'about', name: '关于' }
+]
+
+const THEME_OPTIONS: { id: ThemeMode; name: string; desc: string }[] = [
+  { id: 'light', name: '亮色', desc: '默认，浅色界面' },
+  { id: 'dark', name: '暗色', desc: '深色界面，夜间更柔和' }
 ]
 
 const STYLE_OPTIONS: { id: CopyHintStyle; name: string; desc: string }[] = [
@@ -92,6 +97,12 @@ async function enableAll(): Promise<void> {
   await persist({ disabledTools: [] }, '已开启全部功能')
 }
 
+async function pickTheme(theme: ThemeMode): Promise<void> {
+  if (settings.value.theme === theme) return
+  const name = THEME_OPTIONS.find((item) => item.id === theme)?.name ?? theme
+  await persist({ theme }, `已切换为${name}主题`)
+}
+
 async function toggleHint(): Promise<void> {
   const next = !settings.value.copyHint
   await persist({ copyHint: next }, next ? '已开启复制提示' : '已关闭复制提示')
@@ -144,17 +155,20 @@ onUnmounted(() => {
           <circle cx="6.8" cy="16" r="0.8" fill="currentColor" stroke="none" />
         </svg>
         <svg
-          v-else-if="item.id === 'copyhint'"
+          v-else-if="item.id === 'preferences'"
           viewBox="0 0 24 24"
           fill="none"
           stroke="currentColor"
           stroke-width="1.7"
           aria-hidden="true"
         >
-          <rect x="7" y="4" width="10" height="4" rx="1.4" />
           <path
-            d="M8.6 6H6.4A2.4 2.4 0 0 0 4 8.4v9.2A2.4 2.4 0 0 0 6.4 20h11.2a2.4 2.4 0 0 0 2.4-2.4V8.4A2.4 2.4 0 0 0 17.6 6h-2.2"
+            d="M4 6.5h6.4M14.8 6.5H20M4 12h10.4M18.8 12H20M4 17.5h3.4M11.8 17.5H20"
+            stroke-linecap="round"
           />
+          <circle cx="12.6" cy="6.5" r="2.2" />
+          <circle cx="16.6" cy="12" r="2.2" />
+          <circle cx="9.6" cy="17.5" r="2.2" />
         </svg>
         <svg
           v-else
@@ -235,18 +249,53 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <!-- 复制提示 -->
-      <div v-show="tab === 'copyhint'" class="set-panel">
-        <h2 class="set-title">复制提示</h2>
-        <p class="set-desc">
-          在其他程序里复制 JSON、JWT、http(s) 链接或 host:port 时，在光标旁弹出快捷操作。
-        </p>
+      <!-- 偏好设置：外观主题 + 复制提示 -->
+      <div v-show="tab === 'preferences'" class="set-panel">
+        <h2 class="set-title">偏好设置</h2>
+        <p class="set-desc">外观与复制提示。改一项存一项，立即生效。</p>
         <div class="pref-card">
+          <div class="pref-text">
+            <b>外观主题</b>
+            <span>切换整个应用的亮暗配色，复制提示小窗也会跟着变；默认亮色。</span>
+          </div>
+          <div class="style-opts theme-opts" role="group" aria-label="外观主题">
+            <button
+              v-for="option in THEME_OPTIONS"
+              :key="option.id"
+              class="style-opt theme-opt"
+              :class="['theme-' + option.id, { on: settings.theme === option.id }]"
+              type="button"
+              :disabled="saving"
+              :aria-pressed="settings.theme === option.id"
+              @click="pickTheme(option.id)"
+            >
+              <div class="style-stage theme-stage" aria-hidden="true">
+                <div class="theme-mock">
+                  <div class="tm-top"><i /><i /><i /></div>
+                  <div class="tm-body">
+                    <div class="tm-side"><i /><i /><i /></div>
+                    <div class="tm-main"><i /><i /><i /><i /></div>
+                  </div>
+                </div>
+              </div>
+              <div class="style-meta">
+                <span class="radio-dot" aria-hidden="true"><i /></span>
+                <div>
+                  <b>{{ option.name }}</b>
+                  <span>{{ option.desc }}</span>
+                </div>
+              </div>
+            </button>
+          </div>
+
+          <div class="pref-divider" />
+
           <div class="pref-row">
             <div class="pref-text">
               <b>复制后快捷提示</b>
               <span>
-                普通文本和密码类内容不会出现；本工具集面板在最前面时也不弹。JWT
+                在其他程序里复制 JSON、JWT、http(s) 链接或 host:port
+                时，在光标旁弹出快捷操作。普通文本和密码类内容不会出现；本工具集面板在最前面时也不弹。JWT
                 只放内存，不进剪贴板历史。
               </span>
             </div>
@@ -263,7 +312,9 @@ onUnmounted(() => {
               <i />
             </button>
           </div>
+
           <div class="pref-divider" />
+
           <div class="pref-text">
             <b>提示样式</b>
             <span>点一下立即生效，下一次复制就按新样式出现。</span>
@@ -468,7 +519,7 @@ onUnmounted(() => {
 .settings-layout .feat-bar input.feat-search[type='search']:focus {
   padding: 0 9px;
   border: 1px solid var(--accent);
-  box-shadow: 0 0 0 2px rgba(0, 95, 184, 0.12);
+  box-shadow: 0 0 0 2px var(--accent-track);
 }
 
 .feat-bar .stat {
@@ -542,7 +593,7 @@ onUnmounted(() => {
 }
 
 .feat-row:hover {
-  background: #fbfcfd;
+  background: var(--row-hover);
 }
 
 .feat-ico {
@@ -757,9 +808,9 @@ onUnmounted(() => {
   width: 100%;
   max-width: 270px;
   overflow: hidden;
-  border: 1px solid rgba(0, 0, 0, 0.1);
+  border: 1px solid var(--line-1);
   border-radius: 8px;
-  background: #ffffff;
+  background: var(--bg-2);
   box-shadow:
     0 8px 18px rgba(15, 28, 48, 0.18),
     0 1px 3px rgba(15, 28, 48, 0.08);
@@ -837,7 +888,7 @@ onUnmounted(() => {
 
 .mock-timer {
   height: 2px;
-  background: rgba(0, 95, 184, 0.12);
+  background: var(--accent-track);
 }
 
 .mock-timer i {
@@ -852,9 +903,9 @@ onUnmounted(() => {
   align-items: center;
   gap: 6px;
   padding: 4px 5px 4px 6px;
-  border: 1px solid rgba(0, 0, 0, 0.1);
+  border: 1px solid var(--line-1);
   border-radius: 7px;
-  background: #ffffff;
+  background: var(--bg-2);
   box-shadow:
     0 8px 18px rgba(15, 28, 48, 0.18),
     0 1px 3px rgba(15, 28, 48, 0.08);
@@ -990,11 +1041,132 @@ onUnmounted(() => {
   z-index: 30;
   padding: 6px 12px;
   border-radius: 6px;
-  background: rgba(26, 26, 26, 0.88);
-  color: #ffffff;
+  background: var(--toast-bg);
+  color: var(--toast-ink);
   font-size: var(--fs-meta);
   line-height: 16px;
   pointer-events: none;
   transform: translateX(-50%);
+}
+
+/* ---------- 外观主题预览：亮 / 暗两套固定配色，方便对比，不随当前主题变化 ---------- */
+.theme-stage {
+  background: linear-gradient(135deg, #e6eef8 0%, #e8f2f2 100%);
+}
+
+.theme-opt.theme-dark .theme-stage {
+  background: linear-gradient(135deg, #141a23 0%, #1c252f 100%);
+}
+
+.theme-mock {
+  width: 100%;
+  max-width: 168px;
+  overflow: hidden;
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  border-radius: 7px;
+  background: #ffffff;
+  box-shadow: 0 6px 14px rgba(15, 28, 48, 0.16);
+}
+
+.theme-dark .theme-mock {
+  border-color: rgba(255, 255, 255, 0.12);
+  background: #2a2a2a;
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.4);
+}
+
+.tm-top {
+  display: flex;
+  gap: 4px;
+  padding: 6px 7px;
+  background: #f3f3f3;
+}
+
+.theme-dark .tm-top {
+  background: #1b1b1b;
+}
+
+.tm-top i,
+.tm-side i,
+.tm-main i {
+  display: block;
+  border-radius: 2px;
+  background: #d9d9d9;
+  transition: background 0.12s;
+}
+
+.tm-top i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+}
+
+.tm-top i:first-child {
+  background: #005fb8;
+}
+
+.theme-dark .tm-top i {
+  background: #4a4a4a;
+}
+
+.theme-dark .tm-top i:first-child {
+  background: #3f8fdf;
+}
+
+.tm-body {
+  display: flex;
+  gap: 6px;
+  padding: 7px;
+}
+
+.tm-side {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 30px;
+}
+
+.tm-side i {
+  height: 5px;
+  background: #e2e2e2;
+}
+
+.tm-side i:first-child {
+  background: #b9d6f2;
+}
+
+.theme-dark .tm-side i {
+  background: #3a3a3a;
+}
+
+.theme-dark .tm-side i:first-child {
+  background: #2c5a8a;
+}
+
+.tm-main {
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.tm-main i {
+  height: 14px;
+  border: 1px solid #e3e3e3;
+  background: #ececec;
+}
+
+.tm-main i:first-child {
+  border-color: #b7d2ee;
+  background: #e8f1fb;
+}
+
+.theme-dark .tm-main i {
+  border-color: #3d3d3d;
+  background: #333333;
+}
+
+.theme-dark .tm-main i:first-child {
+  border-color: #2f6ba5;
+  background: #1b3a58;
 }
 </style>

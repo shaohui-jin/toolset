@@ -10,28 +10,40 @@ import {
 } from './settings.ts'
 import type { Settings } from '../shared/contract.ts'
 
-const DEFAULTS: Settings = { copyHint: true, copyHintStyle: 'card', disabledTools: [] }
+const DEFAULTS: Settings = {
+  theme: 'light',
+  copyHint: true,
+  copyHintStyle: 'card',
+  disabledTools: []
+}
 
-test('默认所有开关都是开的：复制提示开、卡片样式、没有关掉的功能', () => {
+test('默认亮色主题、所有开关都是开的：复制提示开、卡片样式、没有关掉的功能', () => {
   assert.deepEqual(DEFAULT_SETTINGS, DEFAULTS)
   assert.deepEqual(sanitizeSettings(null), DEFAULTS)
   assert.deepEqual(sanitizeSettings(undefined), DEFAULTS)
   assert.deepEqual(sanitizeSettings('oops'), DEFAULTS)
-  // 旧版本配置文件里没有 disabledTools：按「全部开启」处理
+  // 旧版本配置文件里没有 disabledTools / theme：按「全部开启、亮色」处理
   assert.deepEqual(sanitizeSettings({ copyHint: true, copyHintStyle: 'card' }), DEFAULTS)
 })
 
 test('非法字段与非法样式回落到默认值', () => {
   assert.deepEqual(
-    sanitizeSettings({ copyHint: 'yes', copyHintStyle: 'fancy', disabledTools: 'all' }),
+    sanitizeSettings({
+      theme: 'neon',
+      copyHint: 'yes',
+      copyHintStyle: 'fancy',
+      disabledTools: 'all'
+    }),
     DEFAULTS
   )
   assert.deepEqual(sanitizeSettings({ copyHint: false, copyHintStyle: 'pill' }), {
+    theme: 'light',
     copyHint: false,
     copyHintStyle: 'pill',
     disabledTools: []
   })
-  assert.deepEqual(sanitizeSettings({ copyHint: false, extra: 1 }), {
+  assert.deepEqual(sanitizeSettings({ theme: 'dark', copyHint: false, extra: 1 }), {
+    theme: 'dark',
     copyHint: false,
     copyHintStyle: 'card',
     disabledTools: []
@@ -63,16 +75,34 @@ test('update 只合并认识的字段并落盘；读回损坏文件用默认值'
   assert.deepEqual(await load(), DEFAULTS)
 
   const next = await update({ copyHintStyle: 'pill', unknown: 'x' })
-  assert.deepEqual(next, { copyHint: true, copyHintStyle: 'pill', disabledTools: [] })
-  assert.deepEqual(saved.at(-1), { copyHint: true, copyHintStyle: 'pill', disabledTools: [] })
-  assert.deepEqual(get(), { copyHint: true, copyHintStyle: 'pill', disabledTools: [] })
-
-  // 非法的 patch 不改变当前值
-  assert.deepEqual(await update({ copyHintStyle: 'bad', copyHint: 'no', disabledTools: 'bad' }), {
+  assert.deepEqual(next, {
+    theme: 'light',
     copyHint: true,
     copyHintStyle: 'pill',
     disabledTools: []
   })
+  assert.deepEqual(saved.at(-1), {
+    theme: 'light',
+    copyHint: true,
+    copyHintStyle: 'pill',
+    disabledTools: []
+  })
+  assert.deepEqual(get(), {
+    theme: 'light',
+    copyHint: true,
+    copyHintStyle: 'pill',
+    disabledTools: []
+  })
+
+  // 非法的 patch 不改变当前值
+  assert.deepEqual(
+    await update({ theme: 'sepia', copyHintStyle: 'bad', copyHint: 'no', disabledTools: 'bad' }),
+    { theme: 'light', copyHint: true, copyHintStyle: 'pill', disabledTools: [] }
+  )
+
+  // 切到暗色并落盘
+  assert.deepEqual((await update({ theme: 'dark' })).theme, 'dark')
+  assert.equal(saved.at(-1)?.theme, 'dark')
 
   // 关掉几个功能：去重后保存，返回的数组不与内部状态共用引用
   const disabled = await update({ disabledTools: ['docker', 'docker', ' image '] })
@@ -84,8 +114,9 @@ test('update 只合并认识的字段并落盘；读回损坏文件用默认值'
   // 全部开启：清空列表
   assert.deepEqual((await update({ disabledTools: [] })).disabledTools, [])
 
-  // 关闭提示
-  assert.deepEqual(await update({ copyHint: false }), {
+  // 切回亮色与关闭提示
+  assert.deepEqual(await update({ theme: 'light', copyHint: false }), {
+    theme: 'light',
     copyHint: false,
     copyHintStyle: 'pill',
     disabledTools: []
@@ -101,7 +132,8 @@ test('update 只合并认识的字段并落盘；读回损坏文件用默认值'
     }
   })
   assert.deepEqual(await load(), DEFAULTS)
-  assert.deepEqual(await update({ copyHint: false, disabledTools: ['docker'] }), {
+  assert.deepEqual(await update({ theme: 'dark', copyHint: false, disabledTools: ['docker'] }), {
+    theme: 'dark',
     copyHint: false,
     copyHintStyle: 'card',
     disabledTools: ['docker']

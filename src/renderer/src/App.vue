@@ -6,7 +6,7 @@ import UpdateButton from './components/UpdateButton.vue'
 import SettingsPage from './pages/SettingsPage.vue'
 import { installSelectAllGuard } from './select-all'
 import { detectClipboard, type ClipAction, type ClipHint } from '../../shared/clipboard-detect'
-import type { Result, Settings } from '../../shared/contract'
+import type { Result, Settings, ThemeMode } from '../../shared/contract'
 import { OpenToolKey, ToolPayloadKey, type ToolPayload } from './tools/nav'
 import { OpenSettingsKey, SettingsKey, SettingsTabKey, type SettingsTab } from './settings-context'
 import { DEFAULT_TOOL, entries, groupColor, groupTools, type ToolEntry } from './tools'
@@ -20,10 +20,44 @@ const page = ref(DEFAULT_TOOL)
 /** 跳到工具页时携带的参数；普通打开时为 null。 */
 const payload = ref<ToolPayload | null>(null)
 
-/* ---------------- 偏好与功能开关 ---------------- */
-/** 所有开关默认都是开的：Settings 的默认值就是全开，读盘失败也按全开跑。 */
-const settings = ref<Settings>({ copyHint: true, copyHintStyle: 'card', disabledTools: [] })
+/* ---------------- 主题与偏好 ---------------- */
+const THEME_CACHE_KEY = 'toolset.theme'
+
+/** 首帧先用上次的主题，避免暗色用户启动时闪一下亮色；真正的偏好仍以 settings.json 为准。 */
+function cachedTheme(): ThemeMode {
+  try {
+    return localStorage.getItem(THEME_CACHE_KEY) === 'dark' ? 'dark' : 'light'
+  } catch {
+    return 'light'
+  }
+}
+
+const initialTheme = cachedTheme()
+document.documentElement.dataset.theme = initialTheme
+
+/**
+ * 所有开关默认都是开的：Settings 的默认值就是全开，读盘失败也按全开跑。
+ * 主题默认亮色，可在「设置 → 偏好设置」里切到暗色。
+ */
+const settings = ref<Settings>({
+  theme: initialTheme,
+  copyHint: true,
+  copyHintStyle: 'card',
+  disabledTools: []
+})
 const settingsTab = ref<SettingsTab>('features')
+
+watch(
+  () => settings.value.theme,
+  (theme) => {
+    document.documentElement.dataset.theme = theme
+    try {
+      localStorage.setItem(THEME_CACHE_KEY, theme)
+    } catch {
+      /* 缓存写不了只影响下次启动的首帧，不影响主题本身 */
+    }
+  }
+)
 
 const disabledSet = computed(() => new Set(settings.value.disabledTools))
 const enabledTools = computed(() => all.filter((tool) => !disabledSet.value.has(tool.id)))

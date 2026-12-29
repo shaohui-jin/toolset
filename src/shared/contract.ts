@@ -991,8 +991,13 @@ export interface FileHashResult {
 /** 复制后光标旁提示的样式：卡片带预览，胶囊最简。 */
 export type CopyHintStyle = 'card' | 'pill'
 
+/** 界面主题：亮色（默认）或暗色。 */
+export type ThemeMode = 'light' | 'dark'
+
 /** 用户偏好，存在 userData/settings.json，只在本机。 */
 export interface Settings {
+  /** 界面与复制提示小窗的主题，默认亮色。 */
+  theme: ThemeMode
   /** 复制后在光标旁显示快捷提示。 */
   copyHint: boolean
   copyHintStyle: CopyHintStyle
@@ -1012,6 +1017,8 @@ export interface CopyHintPayload {
   /** 动作文案，第 0 个为主操作。 */
   actions: string[]
   style: CopyHintStyle
+  /** 跟随主界面的亮 / 暗主题。 */
+  theme: ThemeMode
   timeoutMs: number
 }
 

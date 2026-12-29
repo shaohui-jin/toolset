@@ -246,3 +246,76 @@ body {
   height: 24px;
   padding: 0 9px;
 }
+
+/* 暗色主题：跟随主界面「偏好设置 → 外观主题」，只改配色不动布局 */
+.hint-card[data-theme='dark'] {
+  border-color: rgba(255, 255, 255, 0.12);
+  background: #2a2a2a;
+  box-shadow:
+    0 10px 24px rgba(0, 0, 0, 0.5),
+    0 2px 6px rgba(0, 0, 0, 0.35);
+}
+
+.hint-card[data-theme='dark'] .hint-title {
+  color: #f2f2f2;
+}
+
+.hint-card[data-theme='dark'] .hint-preview {
+  color: #a3a3a3;
+}
+
+.hint-card[data-theme='dark'] .hint-badge {
+  background: rgba(63, 143, 223, 0.18);
+  color: #8bc0ff;
+}
+
+.hint-card[data-theme='dark'][data-kind='jwt'] .hint-badge {
+  background: rgba(155, 118, 235, 0.2);
+  color: #cbb4ff;
+}
+
+.hint-card[data-theme='dark'][data-kind='url'] .hint-badge {
+  background: rgba(45, 178, 166, 0.18);
+  color: #83e0d6;
+}
+
+.hint-card[data-theme='dark'][data-kind='target'] .hint-badge {
+  background: rgba(224, 164, 74, 0.18);
+  color: #f0c37a;
+}
+
+.hint-card[data-theme='dark'] .hint-act.primary {
+  background: #3f8fdf;
+  color: #ffffff;
+}
+
+.hint-card[data-theme='dark'] .hint-act.primary:hover {
+  background: #5aa1e8;
+}
+
+.hint-card[data-theme='dark'] .hint-act.secondary {
+  border-color: #4f4f4f;
+  background: #333333;
+  color: #f2f2f2;
+}
+
+.hint-card[data-theme='dark'] .hint-act.secondary:hover {
+  background: #3d3d3d;
+}
+
+.hint-card[data-theme='dark'] .hint-close {
+  color: #8a8a8a;
+}
+
+.hint-card[data-theme='dark'] .hint-close:hover {
+  background: #383838;
+  color: #f2f2f2;
+}
+
+.hint-card[data-theme='dark'] .hint-timer {
+  background: rgba(63, 143, 223, 0.22);
+}
+
+.hint-card[data-theme='dark'] .hint-timer i {
+  background: #5aa1e8;
+}

@@ -69,6 +69,7 @@ function close(): void {
       class="hint-card"
       :class="payload.style"
       :data-kind="payload.kind"
+      :data-theme="payload.theme"
       @pointerenter="onEnter"
       @pointerleave="onLeave"
     >

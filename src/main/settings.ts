@@ -1,4 +1,4 @@
-import type { CopyHintStyle, Settings } from '../shared/contract'
+import type { CopyHintStyle, Settings, ThemeMode } from '../shared/contract'
 
 /**
  * 本机用户偏好。
@@ -7,8 +7,9 @@ import type { CopyHintStyle, Settings } from '../shared/contract'
  * 这样 sanitizeSettings 能被 node --test 直接测。
  */
 
-/** 默认所有开关都是开的：复制提示开、卡片样式、没有关掉任何功能。 */
+/** 默认：亮色主题、复制提示开、卡片样式、没有关掉任何功能（所有开关都是开的）。 */
 export const DEFAULT_SETTINGS: Settings = {
+  theme: 'light',
   copyHint: true,
   copyHintStyle: 'card',
   disabledTools: []
@@ -45,14 +46,28 @@ function sanitizeDisabledTools(input: unknown): string[] {
   return list
 }
 
-/** 容错：缺字段、类型不对、值不认识都回落到默认值（全开），不因为坏配置起不来。 */
+function sanitizeTheme(input: unknown): ThemeMode {
+  return input === 'dark' ? 'dark' : 'light'
+}
+
+/** 容错：缺字段、类型不对、值不认识都回落到默认值（亮色 / 全开），不因为坏配置起不来。 */
 export function sanitizeSettings(input: unknown): Settings {
   const value = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>
+  const theme = sanitizeTheme(value.theme)
   const copyHint = typeof value.copyHint === 'boolean' ? value.copyHint : DEFAULT_SETTINGS.copyHint
   const style = value.copyHintStyle
   const copyHintStyle: CopyHintStyle =
     style === 'card' || style === 'pill' ? style : DEFAULT_SETTINGS.copyHintStyle
-  return { copyHint, copyHintStyle, disabledTools: sanitizeDisabledTools(value.disabledTools) }
+  return {
+    theme,
+    copyHint,
+    copyHintStyle,
+    disabledTools: sanitizeDisabledTools(value.disabledTools)
+  }
+}
+
+function snapshot(value: Settings): Settings {
+  return { ...value, disabledTools: [...value.disabledTools] }
 }
 
 /** 启动时读一次；文件不存在或损坏都回到默认值。 */
@@ -62,17 +77,18 @@ export async function load(): Promise<Settings> {
   } catch {
     current = { ...DEFAULT_SETTINGS, disabledTools: [] }
   }
-  return { ...current, disabledTools: [...current.disabledTools] }
+  return snapshot(current)
 }
 
 export function get(): Settings {
-  return { ...current, disabledTools: [...current.disabledTools] }
+  return snapshot(current)
 }
 
 /** 合并 patch 并落盘；只接受认识的字段。 */
 export async function update(patch: unknown): Promise<Settings> {
   const change = (patch && typeof patch === 'object' ? patch : {}) as Record<string, unknown>
   const next: Record<string, unknown> = { ...current }
+  if (change.theme === 'light' || change.theme === 'dark') next.theme = change.theme
   if (typeof change.copyHint === 'boolean') next.copyHint = change.copyHint
   if (change.copyHintStyle === 'card' || change.copyHintStyle === 'pill') {
     next.copyHintStyle = change.copyHintStyle
@@ -83,10 +99,10 @@ export async function update(patch: unknown): Promise<Settings> {
   current = sanitizeSettings(next)
   if (store) {
     try {
-      await store.write({ ...current, disabledTools: [...current.disabledTools] })
+      await store.write(snapshot(current))
     } catch {
       // 存不下不影响本次会话，内存里的偏好继续生效。
     }
   }
-  return { ...current, disabledTools: [...current.disabledTools] }
+  return snapshot(current)
 }

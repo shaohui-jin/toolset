@@ -1,6 +1,6 @@
 import { BrowserWindow, screen, type Point } from 'electron'
 import { join } from 'node:path'
-import { IPC, type CopyHintPayload, type CopyHintStyle } from '../shared/contract'
+import { IPC, type CopyHintPayload, type CopyHintStyle, type ThemeMode } from '../shared/contract'
 import type { ClipAction, ClipHint } from '../shared/clipboard-detect'
 import { placeHintWindow, type HintSize } from './copy-hint-pos'
 
@@ -18,7 +18,7 @@ const DEFAULT_TIMEOUT = 6000
 
 let win: BrowserWindow | null = null
 let loaded = false
-let pending: { hint: ClipHint; style: CopyHintStyle; cursor: Point } | null = null
+let pending: { hint: ClipHint; style: CopyHintStyle; theme: ThemeMode; cursor: Point } | null = null
 let current: { payload: CopyHintPayload; actions: ClipAction[]; cursor: Point } | null = null
 let onAction: ((action: ClipAction) => void) | null = null
 
@@ -89,7 +89,7 @@ function ensureWindow(): void {
 
 function deliver(): void {
   if (!pending || !win || win.isDestroyed() || !loaded) return
-  const { hint, style, cursor } = pending
+  const { hint, style, theme, cursor } = pending
   pending = null
   clearTimer()
   hovering = false
@@ -99,6 +99,7 @@ function deliver(): void {
     preview: hint.preview,
     actions: hint.actions.map((action) => action.label),
     style,
+    theme,
     timeoutMs: DEFAULT_TIMEOUT
   }
   current = { payload, actions: hint.actions, cursor }
@@ -107,9 +108,9 @@ function deliver(): void {
 }
 
 /** 复制命中后调用：把内容交给小窗渲染，等它上报尺寸再定位显示。 */
-export function show(hint: ClipHint, style: CopyHintStyle, cursor: Point): void {
+export function show(hint: ClipHint, style: CopyHintStyle, cursor: Point, theme: ThemeMode): void {
   ensureWindow()
-  pending = { hint, style, cursor }
+  pending = { hint, style, theme, cursor }
   if (loaded) deliver()
 }
 
