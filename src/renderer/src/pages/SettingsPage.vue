@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, inject, onMounted, onUnmounted, ref } from 'vue'
-import type { CopyHintStyle, Settings, ThemeMode } from '../../../shared/contract'
+import type { CopyHintKind, CopyHintStyle, Settings, ThemeMode } from '../../../shared/contract'
 import ToolIcon from '../components/ToolIcon.vue'
 import UpdateButton from '../components/UpdateButton.vue'
 import { OpenSettingsKey, SettingsKey, SettingsTabKey, type SettingsTab } from '../settings-context'
@@ -41,8 +41,17 @@ const STYLE_OPTIONS: { id: CopyHintStyle; name: string; desc: string }[] = [
   { id: 'pill', name: '胶囊', desc: '只留类型与主动作，最轻' }
 ]
 
+/** 复制提示支持的内容类型；界面逐项列出，默认全部勾选开启。 */
+const HINT_KINDS: { id: CopyHintKind; name: string; desc: string }[] = [
+  { id: 'json', name: 'JSON', desc: '弹出「格式化 JSON」' },
+  { id: 'jwt', name: 'JWT', desc: '弹出「解码 JWT」，只显示前缀' },
+  { id: 'url', name: 'http(s) 链接', desc: '网络诊断；含编码时加「解码 URL」' },
+  { id: 'target', name: 'host:port', desc: '弹出「网络诊断」' }
+]
+
 const disabled = computed(() => new Set(settings.value.disabledTools))
 const enabledCount = computed(() => tools.filter((tool) => !disabled.value.has(tool.id)).length)
+const anyKindEnabled = computed(() => Object.values(settings.value.copyHintKinds).some(Boolean))
 
 const featureGroups = computed(() => {
   const q = featureQuery.value.trim().toLowerCase()
@@ -106,6 +115,16 @@ async function pickTheme(theme: ThemeMode): Promise<void> {
 async function toggleHint(): Promise<void> {
   const next = !settings.value.copyHint
   await persist({ copyHint: next }, next ? '已开启复制提示' : '已关闭复制提示')
+}
+
+async function toggleKind(kind: CopyHintKind): Promise<void> {
+  const current = settings.value.copyHintKinds
+  const next = !current[kind]
+  const name = HINT_KINDS.find((item) => item.id === kind)?.name ?? kind
+  await persist(
+    { copyHintKinds: { ...current, [kind]: next } },
+    `${next ? '已开启' : '已关闭'}「${name}」复制提示`
+  )
 }
 
 async function pickStyle(style: CopyHintStyle): Promise<void> {
@@ -312,6 +331,49 @@ onUnmounted(() => {
               <i />
             </button>
           </div>
+
+          <div class="pref-divider" />
+
+          <div class="pref-text">
+            <b>支持的内容</b>
+            <span> 勾选哪些内容在复制后弹出提示；默认全部开启，取消勾选后这类内容不再提醒。 </span>
+          </div>
+          <div
+            class="kind-opts"
+            :class="{ off: !settings.copyHint }"
+            role="group"
+            aria-label="支持的内容"
+          >
+            <button
+              v-for="kind in HINT_KINDS"
+              :key="kind.id"
+              class="kind-opt"
+              :class="{ on: settings.copyHintKinds[kind.id] }"
+              type="button"
+              role="checkbox"
+              :aria-checked="settings.copyHintKinds[kind.id]"
+              :disabled="saving"
+              @click="toggleKind(kind.id)"
+            >
+              <span class="kind-check" aria-hidden="true">
+                <svg
+                  viewBox="0 0 12 12"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M2.6 6.3 5 8.7l4.5-5" />
+                </svg>
+              </span>
+              <span class="kind-text">
+                <b>{{ kind.name }}</b>
+                <span>{{ kind.desc }}</span>
+              </span>
+            </button>
+          </div>
+          <p v-if="!anyKindEnabled" class="kind-note">四项都没勾选：复制时不会弹出快捷提示。</p>
 
           <div class="pref-divider" />
 
@@ -1032,6 +1094,103 @@ onUnmounted(() => {
 .about-note {
   margin-top: 12px;
   margin-bottom: 0;
+}
+
+/* 支持的内容：默认全选的复选卡 */
+.kind-opts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+  transition: opacity 0.15s;
+}
+
+.kind-opts.off {
+  opacity: 0.55;
+}
+
+.kind-opt {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 9px 10px;
+  border: 1px solid var(--line-1);
+  border-radius: 8px;
+  background: var(--bg-2);
+  text-align: left;
+  transition:
+    border-color 0.12s,
+    background 0.12s,
+    box-shadow 0.12s;
+}
+
+.kind-opt:hover:not(:disabled) {
+  border-color: var(--line-2);
+  background: var(--row-hover);
+}
+
+.kind-opt:disabled {
+  opacity: 1;
+}
+
+.kind-opt.on {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.kind-check {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  border: 1px solid var(--line-2);
+  border-radius: 4px;
+  background: var(--bg-2);
+  color: transparent;
+  transition:
+    background 0.12s,
+    border-color 0.12s,
+    color 0.12s;
+}
+
+.kind-check svg {
+  width: 11px;
+  height: 11px;
+}
+
+.kind-opt.on .kind-check {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.kind-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.kind-text b {
+  color: var(--ink);
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+}
+
+.kind-text span {
+  color: var(--faint);
+  font-size: 10px;
+  line-height: 15px;
+}
+
+.kind-note {
+  margin: 8px 2px 0;
+  color: var(--warn);
+  font-size: 10px;
+  line-height: 15px;
 }
 
 .set-toast {

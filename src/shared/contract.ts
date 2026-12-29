@@ -991,6 +991,9 @@ export interface FileHashResult {
 /** 复制后光标旁提示的样式：卡片带预览，胶囊最简。 */
 export type CopyHintStyle = 'card' | 'pill'
 
+/** 复制提示支持的内容类型，与 clipboard-detect 识别出的 kind 一一对应。 */
+export type CopyHintKind = 'json' | 'jwt' | 'url' | 'target'
+
 /** 界面主题：亮色（默认）或暗色。 */
 export type ThemeMode = 'light' | 'dark'
 
@@ -1001,6 +1004,8 @@ export interface Settings {
   /** 复制后在光标旁显示快捷提示。 */
   copyHint: boolean
   copyHintStyle: CopyHintStyle
+  /** 哪些内容类型弹出复制提示；默认四项全部勾选开启，新加类型缺省也按开启处理。 */
+  copyHintKinds: Record<CopyHintKind, boolean>
   /**
    * 被关掉的功能 id。
    *
@@ -1011,7 +1016,7 @@ export interface Settings {
 
 /** 推给提示小窗的内容。动作只给文案，点击时按序号回传，由主进程校验后执行。 */
 export interface CopyHintPayload {
-  kind: 'json' | 'jwt' | 'url' | 'target'
+  kind: CopyHintKind
   title: string
   preview: string
   /** 动作文案，第 0 个为主操作。 */

@@ -1,4 +1,4 @@
-import type { CopyHintStyle, Settings, ThemeMode } from '../shared/contract'
+import type { CopyHintKind, CopyHintStyle, Settings, ThemeMode } from '../shared/contract'
 
 /**
  * 本机用户偏好。
@@ -7,11 +7,19 @@ import type { CopyHintStyle, Settings, ThemeMode } from '../shared/contract'
  * 这样 sanitizeSettings 能被 node --test 直接测。
  */
 
-/** 默认：亮色主题、复制提示开、卡片样式、没有关掉任何功能（所有开关都是开的）。 */
+/** 复制提示支持的内容类型；默认全部勾选开启。 */
+const HINT_KINDS: CopyHintKind[] = ['json', 'jwt', 'url', 'target']
+
+function allHintKinds(): Record<CopyHintKind, boolean> {
+  return { json: true, jwt: true, url: true, target: true }
+}
+
+/** 默认：亮色主题、复制提示开、卡片样式、支持内容全选、没有关掉任何功能（所有开关都是开的）。 */
 export const DEFAULT_SETTINGS: Settings = {
   theme: 'light',
   copyHint: true,
   copyHintStyle: 'card',
+  copyHintKinds: allHintKinds(),
   disabledTools: []
 }
 
@@ -24,7 +32,7 @@ export interface SettingsStore {
 }
 
 let store: SettingsStore | null = null
-let current: Settings = { ...DEFAULT_SETTINGS, disabledTools: [] }
+let current: Settings = snapshot(DEFAULT_SETTINGS)
 
 export function useSettingsStore(next: SettingsStore): void {
   store = next
@@ -50,6 +58,20 @@ function sanitizeTheme(input: unknown): ThemeMode {
   return input === 'dark' ? 'dark' : 'light'
 }
 
+/**
+ * 支持的内容类型：逐项只认 boolean，缺字段、类型不对都按「勾选开启」处理。
+ *
+ * 这样旧配置文件和以后新增的类型默认都是开启的，不会因为漏字段把提醒关掉。
+ */
+function sanitizeHintKinds(input: unknown): Record<CopyHintKind, boolean> {
+  const value = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>
+  const out = allHintKinds()
+  for (const kind of HINT_KINDS) {
+    if (typeof value[kind] === 'boolean') out[kind] = value[kind]
+  }
+  return out
+}
+
 /** 容错：缺字段、类型不对、值不认识都回落到默认值（亮色 / 全开），不因为坏配置起不来。 */
 export function sanitizeSettings(input: unknown): Settings {
   const value = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>
@@ -62,12 +84,17 @@ export function sanitizeSettings(input: unknown): Settings {
     theme,
     copyHint,
     copyHintStyle,
+    copyHintKinds: sanitizeHintKinds(value.copyHintKinds),
     disabledTools: sanitizeDisabledTools(value.disabledTools)
   }
 }
 
 function snapshot(value: Settings): Settings {
-  return { ...value, disabledTools: [...value.disabledTools] }
+  return {
+    ...value,
+    copyHintKinds: { ...value.copyHintKinds },
+    disabledTools: [...value.disabledTools]
+  }
 }
 
 /** 启动时读一次；文件不存在或损坏都回到默认值。 */
@@ -75,7 +102,7 @@ export async function load(): Promise<Settings> {
   try {
     current = sanitizeSettings(store ? await store.read() : null)
   } catch {
-    current = { ...DEFAULT_SETTINGS, disabledTools: [] }
+    current = snapshot(DEFAULT_SETTINGS)
   }
   return snapshot(current)
 }
@@ -87,11 +114,23 @@ export function get(): Settings {
 /** 合并 patch 并落盘；只接受认识的字段。 */
 export async function update(patch: unknown): Promise<Settings> {
   const change = (patch && typeof patch === 'object' ? patch : {}) as Record<string, unknown>
-  const next: Record<string, unknown> = { ...current }
+  const next: Record<string, unknown> = { ...current, copyHintKinds: { ...current.copyHintKinds } }
   if (change.theme === 'light' || change.theme === 'dark') next.theme = change.theme
   if (typeof change.copyHint === 'boolean') next.copyHint = change.copyHint
   if (change.copyHintStyle === 'card' || change.copyHintStyle === 'pill') {
     next.copyHintStyle = change.copyHintStyle
+  }
+  if (
+    change.copyHintKinds &&
+    typeof change.copyHintKinds === 'object' &&
+    !Array.isArray(change.copyHintKinds)
+  ) {
+    const patchKinds = change.copyHintKinds as Record<string, unknown>
+    const merged: Record<string, unknown> = { ...current.copyHintKinds }
+    for (const kind of HINT_KINDS) {
+      if (typeof patchKinds[kind] === 'boolean') merged[kind] = patchKinds[kind]
+    }
+    next.copyHintKinds = merged
   }
   if (Array.isArray(change.disabledTools)) {
     next.disabledTools = sanitizeDisabledTools(change.disabledTools)

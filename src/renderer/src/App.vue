@@ -43,6 +43,7 @@ const settings = ref<Settings>({
   theme: initialTheme,
   copyHint: true,
   copyHintStyle: 'card',
+  copyHintKinds: { json: true, jwt: true, url: true, target: true },
   disabledTools: []
 })
 const settingsTab = ref<SettingsTab>('features')
