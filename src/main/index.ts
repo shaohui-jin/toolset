@@ -1,6 +1,7 @@
 import {
   app,
   BrowserWindow,
+  clipboard,
   dialog,
   Menu,
   ipcMain,
@@ -38,6 +39,7 @@ import * as repoCheck from './repo-check-io'
 import * as clip from './clipboard-watch'
 import * as archive from './archive'
 import * as index from './file-index'
+import { assertExistingFile, assertFilePath } from './file-actions'
 import * as sysview from './sysview'
 import { buildPidMap } from './sys-map'
 import {
@@ -791,6 +793,22 @@ function registerIpc(): void {
     })
   })
 
+  /* ---- 文件动作：打开、定位、复制路径 ---- */
+  handle(IPC.fileOpen, async (payload) => {
+    const path = assertExistingFile(payload)
+    const message = await shell.openPath(path)
+    if (message) throw new Error(`打开失败：${message}`)
+    return null
+  })
+  handle(IPC.fileReveal, async (payload) => {
+    shell.showItemInFolder(assertExistingFile(payload))
+    return null
+  })
+  handle(IPC.fileCopyPath, async (payload) => {
+    clipboard.writeText(assertFilePath(payload))
+    return null
+  })
+
   /* ---- 系统视图：列表只读；已装软件可启动官方卸载程序 ---- */
   handle(IPC.sysServices, async () => sysview.services())
   handle(IPC.sysStartup, async () => sysview.startup())
@@ -974,7 +992,7 @@ function registerIpc(): void {
   })
 }
 
-const windowRadius = 22
+const windowRadius = 8
 
 function roundedWindowShape(width: number, height: number, radius: number): Rectangle[] {
   const rects: Rectangle[] = []

@@ -709,7 +709,7 @@ onMounted(() => {
   flex: none;
   height: var(--env-row-h);
   min-height: var(--env-row-h);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+  border-bottom: 1px solid rgba(0, 0, 0, 0.035);
   cursor: default;
 }
 
@@ -718,19 +718,19 @@ onMounted(() => {
 }
 
 .env-row:hover {
-  background: rgba(255, 255, 255, 0.025);
+  background: rgba(0, 0, 0, 0.02);
 }
 
 /* 正在编辑：整行高亮，输入框嵌在行里 */
 .env-row.editing {
-  background: rgba(34, 211, 238, 0.07);
+  background: rgba(0, 95, 184, 0.07);
   box-shadow: inset 2px 0 0 var(--ok);
 }
 
 /* 刚改过：绿色左条 */
 .env-row.changed {
-  background: rgba(52, 211, 153, 0.06);
-  box-shadow: inset 2px 0 0 rgba(52, 211, 153, 0.7);
+  background: rgba(15, 123, 15, 0.06);
+  box-shadow: inset 2px 0 0 rgba(15, 123, 15, 0.7);
 }
 
 .env-row .name {
@@ -785,7 +785,7 @@ onMounted(() => {
  * 换一个专属类名 unset，和全局语义类彻底分开。
  */
 .env-row .cur.unset {
-  color: #3d4658;
+  color: var(--dim);
   font-style: italic;
 }
 
@@ -810,8 +810,8 @@ onMounted(() => {
   padding: 0 8px;
   border: 0;
   border-radius: 5px;
-  background: rgba(34, 211, 238, 0.9);
-  color: #05131a;
+  background: rgba(0, 95, 184, 0.9);
+  color: #ffffff;
   font-size: var(--fs-caption);
   font-weight: 700;
 }
@@ -830,7 +830,7 @@ onMounted(() => {
 }
 
 .env-cancel:hover {
-  background: rgba(255, 255, 255, 0.07);
+  background: rgba(0, 0, 0, 0.05);
   color: var(--ink);
 }
 
@@ -853,9 +853,9 @@ onMounted(() => {
   width: 100%;
   min-height: 86px;
   padding: 5px var(--ctl-pad-x-sm);
-  border: 1px solid rgba(34, 211, 238, 0.5);
+  border: 1px solid var(--accent-line);
   border-radius: 6px;
-  background: rgba(0, 0, 0, 0.3);
+  background: var(--bg-2);
   color: var(--ink);
   font-family: 'Cascadia Mono', Consolas, monospace;
   font-size: var(--fs-meta);
@@ -865,7 +865,7 @@ onMounted(() => {
 }
 
 .env-textarea:focus {
-  box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.12);
+  box-shadow: 0 0 0 3px rgba(0, 95, 184, 0.12);
 }
 
 .env-textarea::placeholder {
@@ -893,9 +893,9 @@ onMounted(() => {
   width: 100%;
   height: var(--ctl-h);
   padding: 0 var(--ctl-pad-x-sm);
-  border: 1px solid rgba(34, 211, 238, 0.5);
+  border: 1px solid var(--accent-line);
   border-radius: 6px;
-  background: rgba(0, 0, 0, 0.3);
+  background: var(--bg-2);
   color: var(--ink);
   font-family: 'Cascadia Mono', Consolas, monospace;
   font-size: var(--fs-meta);
@@ -904,7 +904,7 @@ onMounted(() => {
 }
 
 .env-input:focus {
-  box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.12);
+  box-shadow: 0 0 0 3px rgba(0, 95, 184, 0.12);
 }
 
 /* npm 源那行的小标记：说明它是「挑」而不是「填」 */
@@ -914,7 +914,7 @@ onMounted(() => {
   margin-left: 6px;
   padding: 0 5px;
   border-radius: 4px;
-  background: rgba(34, 211, 238, 0.14);
+  background: rgba(0, 95, 184, 0.14);
   color: var(--accent);
   font-family: 'Segoe UI', sans-serif;
   font-size: var(--fs-caption);
@@ -954,7 +954,7 @@ onMounted(() => {
   padding: 0 9px;
   border: 1px solid var(--line);
   border-radius: 6px;
-  background: rgba(255, 255, 255, 0.04);
+  background: rgba(0, 0, 0, 0.035);
   color: var(--muted);
   font-size: var(--fs-ctl);
   font-weight: 600;
@@ -963,13 +963,13 @@ onMounted(() => {
 }
 
 .env-opt:hover {
-  border-color: rgba(34, 211, 238, 0.4);
+  border-color: rgba(0, 95, 184, 0.4);
   color: var(--ink);
 }
 
 .env-opt.on {
-  border-color: rgba(34, 211, 238, 0.5);
-  background: rgba(34, 211, 238, 0.14);
+  border-color: rgba(0, 95, 184, 0.5);
+  background: rgba(0, 95, 184, 0.14);
   color: var(--accent);
 }
 
@@ -981,16 +981,16 @@ onMounted(() => {
 }
 
 .env-opt.on .sp {
-  color: rgba(103, 232, 249, 0.7);
+  color: rgba(0, 95, 184, 0.7);
 }
 
 /* ---------- 差异预览 ---------- */
 .env-plan {
   flex: none;
   overflow: hidden;
-  border: 1px solid rgba(34, 211, 238, 0.24);
+  border: 1px solid rgba(0, 95, 184, 0.24);
   border-radius: var(--radius-card);
-  background: rgba(34, 211, 238, 0.05);
+  background: rgba(0, 95, 184, 0.05);
 }
 
 .env-plan-head {
@@ -998,7 +998,7 @@ onMounted(() => {
   align-items: center;
   gap: 7px;
   padding: 9px 12px;
-  border-bottom: 1px solid rgba(34, 211, 238, 0.16);
+  border-bottom: 1px solid rgba(0, 95, 184, 0.16);
 }
 
 .env-plan-head b {
@@ -1023,7 +1023,7 @@ onMounted(() => {
   align-items: center;
   gap: 10px;
   padding: 6px 0;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+  border-bottom: 1px solid rgba(0, 0, 0, 0.035);
   font-family: 'Cascadia Mono', Consolas, monospace;
   font-size: var(--fs-meta);
 }
@@ -1055,7 +1055,7 @@ onMounted(() => {
 }
 
 .env-change .to {
-  color: #6ee7b7;
+  color: var(--ok);
 }
 
 .env-change.same .to {

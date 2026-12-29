@@ -555,7 +555,7 @@ onUnmounted(() => {
 }
 
 .node-mirror-head b {
-  color: #dbe2ee;
+  color: var(--ink);
   font-size: var(--fs-meta);
   font-weight: 700;
 }
@@ -586,7 +586,7 @@ onUnmounted(() => {
 }
 
 .node-mirror-row:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(0, 0, 0, 0.04);
 }
 
 .node-mirror-row .nm {
@@ -677,12 +677,12 @@ onUnmounted(() => {
 }
 
 .node-item:hover {
-  background: rgba(255, 255, 255, 0.04);
+  background: rgba(0, 0, 0, 0.035);
 }
 
 .node-item.on {
-  border-color: rgba(34, 211, 238, 0.34);
-  background: linear-gradient(100deg, rgba(34, 211, 238, 0.13), rgba(255, 255, 255, 0.02));
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
   color: var(--ink);
 }
 
@@ -699,9 +699,9 @@ onUnmounted(() => {
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
-  border: 1px solid rgba(34, 211, 238, 0.22);
+  border: 1px solid var(--line);
   border-radius: var(--radius-card);
-  background: linear-gradient(165deg, rgba(34, 211, 238, 0.07), rgba(255, 255, 255, 0.015) 42%);
+  background: var(--panel);
 }
 
 .node-dhead {
@@ -774,7 +774,7 @@ onUnmounted(() => {
   padding: 0 9px;
   border: 1px solid var(--line);
   border-radius: 6px;
-  background: rgba(255, 255, 255, 0.04);
+  background: rgba(0, 0, 0, 0.035);
   color: var(--muted);
   font-family: 'Cascadia Mono', Consolas, monospace;
   font-size: var(--fs-ctl);
@@ -783,7 +783,7 @@ onUnmounted(() => {
 }
 
 .node-chip:hover:not(:disabled) {
-  border-color: rgba(34, 211, 238, 0.4);
+  border-color: rgba(0, 95, 184, 0.4);
   color: var(--accent);
 }
 

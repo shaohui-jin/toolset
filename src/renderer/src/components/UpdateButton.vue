@@ -66,7 +66,7 @@ const clickable = computed(() =>
 const spinning = computed(() => phase.value === 'checking')
 const showRing = computed(() => ['downloading', 'downloaded'].includes(phase.value))
 const ringStyle = computed(() => ({
-  background: `conic-gradient(var(--ok) ${phase.value === 'downloaded' ? 360 : percent.value * 3.6}deg, rgba(255, 255, 255, 0.18) 0deg)`
+  background: `conic-gradient(var(--ok) ${phase.value === 'downloaded' ? 360 : percent.value * 3.6}deg, rgba(0, 0, 0, 0.12) 0deg)`
 }))
 
 async function act(): Promise<void> {

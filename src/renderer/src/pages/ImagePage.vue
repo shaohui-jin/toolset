@@ -502,11 +502,9 @@ async function onDrop(event: DragEvent): Promise<void> {
   place-items: center;
   gap: 9px;
   padding: 30px 24px 26px;
-  border: 1.5px dashed rgba(34, 211, 238, 0.32);
+  border: 1.5px dashed var(--accent-line);
   border-radius: var(--radius);
-  background:
-    radial-gradient(360px 200px at 50% -10%, rgba(34, 211, 238, 0.13), transparent 72%),
-    rgba(34, 211, 238, 0.03);
+  background: var(--bg-2);
   text-align: center;
   transition:
     border-color 0.18s,
@@ -514,16 +512,14 @@ async function onDrop(event: DragEvent): Promise<void> {
 }
 
 .dropzone-panel.dragging {
-  border-color: rgba(34, 211, 238, 0.72);
-  background:
-    radial-gradient(360px 200px at 50% -10%, rgba(34, 211, 238, 0.24), transparent 72%),
-    rgba(34, 211, 238, 0.08);
+  border-color: var(--accent);
+  background: var(--accent-soft);
 }
 
 .dropzone-panel.dragging .dz-icon {
-  border-color: rgba(34, 211, 238, 0.62);
+  border-color: rgba(0, 95, 184, 0.62);
   color: var(--accent);
-  box-shadow: 0 0 0 4px rgba(34, 211, 238, 0.13);
+  box-shadow: 0 0 0 4px rgba(0, 95, 184, 0.13);
 }
 
 .dz-icon {
@@ -531,10 +527,10 @@ async function onDrop(event: DragEvent): Promise<void> {
   place-items: center;
   width: 46px;
   height: 46px;
-  border: 1px solid rgba(34, 211, 238, 0.3);
+  border: 1px solid var(--accent-line);
   border-radius: 14px;
-  background: rgba(34, 211, 238, 0.11);
-  color: var(--ok-ink);
+  background: var(--accent-soft);
+  color: var(--accent);
   transition:
     border-color 0.18s,
     color 0.18s,
@@ -574,7 +570,7 @@ async function onDrop(event: DragEvent): Promise<void> {
   width: 100%;
   margin-top: 5px;
   padding-top: 12px;
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  border-top: 1px solid rgba(0, 0, 0, 0.05);
 }
 
 .dz-pill {
@@ -583,7 +579,7 @@ async function onDrop(event: DragEvent): Promise<void> {
   height: 22px;
   padding: 0 9px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.06);
+  background: rgba(0, 0, 0, 0.05);
   color: var(--muted);
   font-size: var(--fs-caption);
   font-weight: 700;
@@ -591,7 +587,7 @@ async function onDrop(event: DragEvent): Promise<void> {
 }
 
 .dz-pill.accent {
-  background: rgba(34, 211, 238, 0.14);
+  background: rgba(0, 95, 184, 0.14);
   color: var(--accent);
 }
 
@@ -608,9 +604,9 @@ async function onDrop(event: DragEvent): Promise<void> {
   gap: 12px;
   margin-top: 10px;
   padding: 11px 13px;
-  border: 1px solid rgba(34, 211, 238, 0.22);
+  border: 1px solid rgba(0, 95, 184, 0.22);
   border-radius: var(--radius-card);
-  background: rgba(34, 211, 238, 0.05);
+  background: rgba(0, 95, 184, 0.05);
 }
 
 .settings-panel .field {
@@ -649,7 +645,7 @@ async function onDrop(event: DragEvent): Promise<void> {
 
 /* ---------- 统计 ---------- */
 .img-page .facts .gain {
-  color: #6ee7b7;
+  color: var(--ok);
 }
 
 /* ---------- 列表 + 抽屉 ---------- */
@@ -669,13 +665,13 @@ async function onDrop(event: DragEvent): Promise<void> {
   align-items: center;
   gap: 10px;
   padding: var(--row-pad-y) 6px;
-  border-top: 1px solid rgba(255, 255, 255, 0.045);
+  border-top: 1px solid rgba(0, 0, 0, 0.035);
   border-radius: 8px;
   transition: background 0.12s;
 }
 
 .img-row:hover {
-  background: rgba(255, 255, 255, 0.035);
+  background: rgba(0, 0, 0, 0.03);
 }
 
 .img-row.clickable {
@@ -683,7 +679,7 @@ async function onDrop(event: DragEvent): Promise<void> {
 }
 
 .img-row.on {
-  background: linear-gradient(100deg, rgba(34, 211, 238, 0.12), rgba(255, 255, 255, 0.02));
+  background: linear-gradient(100deg, rgba(0, 95, 184, 0.12), rgba(0, 0, 0, 0.015));
   box-shadow: inset 2px 0 0 var(--ok);
 }
 
@@ -708,7 +704,7 @@ async function onDrop(event: DragEvent): Promise<void> {
 }
 
 .rowmeta .gain {
-  color: #6ee7b7;
+  color: var(--ok);
 }
 
 .rowmeta.danger-text {
@@ -732,9 +728,7 @@ async function onDrop(event: DragEvent): Promise<void> {
   height: 30px;
   border: 1px solid var(--line);
   border-radius: 6px;
-  background:
-    linear-gradient(135deg, rgba(34, 211, 238, 0.34), rgba(168, 85, 247, 0.3)),
-    rgba(255, 255, 255, 0.04);
+  background: var(--bg-1);
 }
 
 /* ---------- 预览抽屉 ---------- */
@@ -742,9 +736,9 @@ async function onDrop(event: DragEvent): Promise<void> {
   position: sticky;
   top: 0;
   padding: 12px 13px 13px;
-  border: 1px solid rgba(34, 211, 238, 0.28);
+  border: 1px solid var(--line);
   border-radius: var(--radius-card);
-  background: linear-gradient(165deg, rgba(34, 211, 238, 0.09), rgba(255, 255, 255, 0.015));
+  background: var(--panel);
 }
 
 .drawer-head {
@@ -775,9 +769,9 @@ async function onDrop(event: DragEvent): Promise<void> {
   border: 1px solid var(--line);
   border-radius: var(--radius-ctl);
   background:
-    linear-gradient(45deg, rgba(255, 255, 255, 0.022) 25%, transparent 25%) 0 0 / 16px 16px,
-    linear-gradient(-45deg, rgba(255, 255, 255, 0.022) 25%, transparent 25%) 0 0 / 16px 16px,
-    rgba(0, 0, 0, 0.34);
+    linear-gradient(45deg, rgba(0, 0, 0, 0.035) 25%, transparent 25%) 0 0 / 16px 16px,
+    linear-gradient(-45deg, rgba(0, 0, 0, 0.035) 25%, transparent 25%) 0 0 / 16px 16px,
+    var(--bg-1);
   color: var(--faint);
   font-size: var(--fs-caption);
 }
@@ -803,15 +797,16 @@ async function onDrop(event: DragEvent): Promise<void> {
   left: 50%;
   z-index: 1;
   padding: 3px 8px;
+  border: 1px solid var(--line-1);
   border-radius: 999px;
-  background: rgba(0, 0, 0, 0.62);
+  background: rgba(255, 255, 255, 0.92);
   color: var(--ink);
   font-size: var(--fs-caption);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
   transform: translateX(-50%);
-  backdrop-filter: blur(6px);
 }
 
 .preview-toggle {
@@ -821,7 +816,7 @@ async function onDrop(event: DragEvent): Promise<void> {
   padding: 3px;
   border: 1px solid var(--line);
   border-radius: 9px;
-  background: rgba(255, 255, 255, 0.03);
+  background: rgba(0, 0, 0, 0.025);
 }
 
 .preview-toggle button {
@@ -834,7 +829,7 @@ async function onDrop(event: DragEvent): Promise<void> {
 }
 
 .preview-toggle button[aria-pressed='true'] {
-  background: rgba(34, 211, 238, 0.16);
+  background: rgba(0, 95, 184, 0.16);
   color: var(--accent);
 }
 
@@ -849,7 +844,7 @@ async function onDrop(event: DragEvent): Promise<void> {
   padding: 8px 10px;
   border: 1px solid var(--line);
   border-radius: var(--radius-ctl);
-  background: rgba(0, 0, 0, 0.18);
+  background: var(--bg-1);
 }
 
 .compare-cell .k {
@@ -877,7 +872,7 @@ async function onDrop(event: DragEvent): Promise<void> {
 }
 
 .compare-cell.after .v {
-  color: #6ee7b7;
+  color: var(--ok);
 }
 
 .preview-drawer .toolbar {

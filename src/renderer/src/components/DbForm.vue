@@ -181,8 +181,8 @@ function changeKind(value: string): void {
   flex-direction: column;
   gap: 10px;
   padding: 11px 13px 12px;
-  border-top: 1px solid rgba(34, 211, 238, 0.16);
-  background: rgba(34, 211, 238, 0.035);
+  border-top: 1px solid rgba(0, 95, 184, 0.16);
+  background: rgba(0, 95, 184, 0.035);
 }
 
 /*

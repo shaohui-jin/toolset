@@ -162,7 +162,7 @@ watch(storeId, () => {
             <p><b>指纹</b>{{ current.thumbprint }}</p>
             <p><b>私钥</b>{{ current.hasPrivateKey ? '有' : '无' }}</p>
           </div>
-          <div v-else class="split-empty">
+          <div v-else-if="!loading" class="split-empty">
             <p>未选择证书</p>
             <span>选中列表里的证书后显示详情</span>
           </div>

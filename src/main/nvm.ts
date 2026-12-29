@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
-import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { copyFileSync, existsSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
 import type {
   InstallableVersion,
   MirrorOption,
@@ -190,6 +190,31 @@ export function parseList(output: string): NvmInstalled[] {
   return installed
 }
 
+/**
+ * 找当前版本。
+ *
+ * 优先用 `nvm list` 的星号标记，但 nvm-windows 判断当前版本时会看 PATH 里的
+ * `node -v`：机器上另有 Node（比如 IDE 自带的运行时）排在软链接前面时，星号会
+ * 落在没装过的版本上甚至直接消失，页面就显示「—」。
+ * 所以星号缺失时回退到读 nvm 软链接（junction）指向的目录名，这才是 nvm use 真正改的东西。
+ */
+export function resolveCurrentVersion(
+  symlink: string | null,
+  installed: NvmInstalled[]
+): string | null {
+  const marked = installed.find((item) => item.current)?.version
+  if (marked) return marked
+  if (!symlink) return null
+  try {
+    const target = readlinkSync(symlink).replace(/^\\\\\?\\/, '')
+    const version = basename(target).replace(/^v/i, '')
+    if (!VERSION.test(version)) return null
+    return installed.some((item) => item.version === version) ? version : null
+  } catch {
+    return null
+  }
+}
+
 /** 解析 `nvm list available` 的表格。只认整格就是版本号的行，alpha 之类的非正式版直接跳过。 */
 export function parseAvailable(output: string): string[] {
   const seen = new Set<string>()
@@ -233,13 +258,16 @@ export async function readSnapshot(onLine?: LineSink): Promise<NvmSnapshot> {
 
   const listed = await runNvm(exePath, ['list'], onLine)
   const installed = parseList(listed.output)
+  const current = resolveCurrentVersion(settings.symlink, installed)
+  // 星号缺失时用软链接补出当前版本，列表里的「当前」徽标也要跟着标上
+  for (const item of installed) item.current = item.version === current
   return {
     exePath,
     root: settings.root,
     symlink: settings.symlink,
     mirror: settings.mirror,
     npmMirror: settings.npmMirror,
-    current: installed.find((item) => item.current)?.version ?? null,
+    current,
     installed
   }
 }

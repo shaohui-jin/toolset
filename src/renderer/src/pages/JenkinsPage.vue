@@ -1367,7 +1367,7 @@ onUnmounted(() => {
 }
 
 .jinst-block + .jinst-block {
-  border-top: 1px solid rgba(255, 255, 255, 0.05);
+  border-top: 1px solid rgba(0, 0, 0, 0.04);
 }
 
 .jinst {
@@ -1381,18 +1381,18 @@ onUnmounted(() => {
 }
 
 .jinst:hover {
-  background: rgba(255, 255, 255, 0.03);
+  background: rgba(0, 0, 0, 0.025);
 }
 
 /* 正在编辑的那一行：左侧青色竖条，和展开的表单连成一块 */
 .jinst.editing {
-  background: rgba(34, 211, 238, 0.07);
+  background: rgba(0, 95, 184, 0.07);
   box-shadow: inset 2px 0 0 var(--ok);
 }
 
 /* 新增时的草稿行：压暗 + 斜体，表示还没落盘 */
 .jinst.draft {
-  background: rgba(255, 255, 255, 0.02);
+  background: rgba(0, 0, 0, 0.015);
 }
 
 .jinst.draft .jinst-name {
@@ -1410,7 +1410,7 @@ onUnmounted(() => {
   flex: none;
   padding: 0 5px;
   border-radius: 4px;
-  background: rgba(34, 211, 238, 0.16);
+  background: rgba(0, 95, 184, 0.16);
   color: var(--accent);
   font-size: var(--fs-caption);
   font-weight: 700;
@@ -1490,7 +1490,7 @@ onUnmounted(() => {
   gap: 1px;
   flex: none;
   padding: 7px 10px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  border-bottom: 1px solid rgba(0, 0, 0, 0.04);
   font-size: var(--fs-meta);
   line-height: 1.4;
 }
@@ -1532,11 +1532,11 @@ onUnmounted(() => {
 }
 
 .jitem:hover {
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(0, 0, 0, 0.04);
 }
 
 .jitem.active {
-  background: rgba(34, 211, 238, 0.1);
+  background: rgba(0, 95, 184, 0.1);
   color: var(--ink);
 }
 
@@ -1589,7 +1589,7 @@ onUnmounted(() => {
   flex: none;
   padding: 1px 6px;
   border-radius: 5px;
-  background: rgba(34, 211, 238, 0.14);
+  background: rgba(0, 95, 184, 0.14);
   color: var(--accent);
   font-size: var(--fs-caption);
   font-weight: 600;
@@ -1680,7 +1680,7 @@ onUnmounted(() => {
   padding: 8px 12px;
   border: 1px solid var(--line);
   border-radius: var(--radius-ctl);
-  background: rgba(255, 255, 255, 0.035);
+  background: rgba(0, 0, 0, 0.03);
   font-size: var(--fs-meta);
 }
 
@@ -1729,11 +1729,11 @@ onUnmounted(() => {
 
 .jlog-tab:hover {
   color: var(--muted);
-  background: rgba(255, 255, 255, 0.04);
+  background: rgba(0, 0, 0, 0.035);
 }
 
 .jlog-tab.on {
-  background: rgba(34, 211, 238, 0.12);
+  background: rgba(0, 95, 184, 0.12);
   color: var(--accent);
 }
 
@@ -1750,7 +1750,7 @@ onUnmounted(() => {
   margin-bottom: 8px;
   border: 1px solid var(--line);
   border-radius: var(--radius-ctl);
-  background: rgba(0, 0, 0, 0.22);
+  background: var(--bg-1);
 }
 
 .jbuild-row {
@@ -1760,7 +1760,7 @@ onUnmounted(() => {
   gap: 8px;
   width: 100%;
   padding: 6px 10px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+  border-bottom: 1px solid rgba(0, 0, 0, 0.035);
   color: var(--muted);
   font-size: var(--fs-body);
   text-align: left;
@@ -1772,11 +1772,11 @@ onUnmounted(() => {
 }
 
 .jbuild-row:hover {
-  background: rgba(255, 255, 255, 0.04);
+  background: rgba(0, 0, 0, 0.035);
 }
 
 .jbuild-row.on {
-  background: rgba(34, 211, 238, 0.1);
+  background: rgba(0, 95, 184, 0.1);
 }
 
 .jbuild-no {
@@ -1863,23 +1863,23 @@ onUnmounted(() => {
 }
 
 .jdot.ok {
-  background: #22d3ee;
-  box-shadow: 0 0 7px rgba(34, 211, 238, 0.55);
+  background: #005fb8;
+  box-shadow: 0 0 7px rgba(0, 95, 184, 0.55);
 }
 
 .jdot.danger {
   background: #f43f5e;
-  box-shadow: 0 0 7px rgba(244, 63, 94, 0.45);
+  box-shadow: 0 0 7px rgba(196, 43, 28, 0.45);
 }
 
 .jdot.warn {
-  background: #f59e0b;
+  background: var(--warn);
 }
 
 /* 正在构建：圆点自己脉动，和「构建中」徽标同步 */
 .jdot.busy {
-  background: #22d3ee;
-  box-shadow: 0 0 9px rgba(34, 211, 238, 0.8);
+  background: #005fb8;
+  box-shadow: 0 0 9px rgba(0, 95, 184, 0.8);
   animation: jpulse 1.4s ease-in-out infinite;
 }
 </style>

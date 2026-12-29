@@ -148,11 +148,12 @@ defineExpose({ panelRef })
   max-height: 200px;
   overflow-y: auto;
   padding: 4px;
-  border: 1px solid rgba(34, 211, 238, 0.26);
-  border-radius: var(--radius-ctl);
-  background: rgba(14, 18, 26, 0.98);
-  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.6);
-  backdrop-filter: blur(18px);
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
+  background: var(--bg-2);
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.14),
+    0 0 0 1px rgba(0, 0, 0, 0.03);
 }
 
 .cp-item {
@@ -161,8 +162,8 @@ defineExpose({ panelRef })
   gap: 7px;
   width: 100%;
   padding: 5px 8px;
-  border-radius: 6px;
-  color: var(--muted);
+  border-radius: 4px;
+  color: var(--ink);
   font-family: 'Cascadia Mono', Consolas, monospace;
   font-size: var(--fs-caption);
   line-height: var(--lh-tight);
@@ -171,7 +172,7 @@ defineExpose({ panelRef })
 }
 
 .cp-item.on {
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--bg-hover);
   color: var(--ink);
 }
 
@@ -188,13 +189,13 @@ defineExpose({ panelRef })
   font-size: var(--fs-caption);
 }
 
-/* 表名用青色、列名用紫、关键字用灰 —— 一眼分得出候选来源 */
+/* 表名用主色、列名用紫、关键字用灰 —— 一眼分得出候选来源 */
 .cp-hint.k-table {
   color: var(--accent);
 }
 
 .cp-hint.k-column {
-  color: #c4b5fd;
+  color: #8764b8;
 }
 
 .cp-hint.k-keyword {

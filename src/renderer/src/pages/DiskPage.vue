@@ -1177,10 +1177,10 @@ onUnmounted(() => {
   background: var(--panel);
 }
 
-/* 推荐清理那栏用青色描边，和右栏区分开 */
+/* 推荐清理那栏用主色描边，和右栏区分开 */
 .disk-col-sug {
-  border-color: rgba(34, 211, 238, 0.22);
-  background: linear-gradient(165deg, rgba(34, 211, 238, 0.06), rgba(255, 255, 255, 0.015));
+  border-color: var(--accent-line);
+  background: var(--bg-2);
 }
 
 .col-head {
@@ -1193,7 +1193,7 @@ onUnmounted(() => {
 }
 
 .col-head b {
-  color: #dbe2ee;
+  color: var(--ink);
   font-size: var(--fs-title);
   font-weight: 700;
   line-height: var(--lh-tight);
@@ -1244,6 +1244,29 @@ onUnmounted(() => {
 
 .disk-col-sug .sug-size {
   width: 62px;
+}
+
+/* 窄栏里把「名称+标签」「影响」「路径」拆成独立行，避免挤成一段 */
+.disk-col-sug .sug-row .rowtext {
+  overflow: visible;
+  line-height: 17px;
+  text-overflow: clip;
+}
+
+.disk-col-sug .sug-row .rowtext b {
+  margin-right: 4px;
+}
+
+.disk-col-sug .sug-row .rowmeta {
+  display: block;
+  margin-left: 0;
+  margin-top: 2px;
+}
+
+.disk-col-sug .sug-row .rowmeta:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /*

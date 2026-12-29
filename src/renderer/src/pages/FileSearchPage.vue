@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import type { FileHit, IndexStatus } from '../../../shared/contract'
 import PageHead from '../components/PageHead.vue'
 
@@ -8,8 +8,12 @@ import PageHead from '../components/PageHead.vue'
  *
  * 索引在主进程后台建，这里只发查询。
  * 不能每次现扫：一个大盘现扫要几十秒，那不叫搜索。
+ *
+ * 结果行支持：单击选中、双击/Enter 打开、Ctrl+Enter 在资源管理器定位、
+ * 行内按钮复制路径。所有文件动作都走主进程校验，这里只处理反馈。
  */
 
+const rootRef = ref<HTMLElement | null>(null)
 const status = ref<IndexStatus | null>(null)
 const hits = ref<FileHit[]>([])
 const keyword = ref('')
@@ -17,6 +21,14 @@ const extInput = ref('')
 const error = ref<string | null>(null)
 const busy = ref(false)
 const building = ref(false)
+
+/** 当前选中的结果下标，-1 表示没有结果。 */
+const activeIndex = ref(-1)
+const actionError = ref<string | null>(null)
+const actionNotice = ref<string | null>(null)
+let noticeTimer: ReturnType<typeof setTimeout> | null = null
+
+const activeHit = computed(() => hits.value[activeIndex.value] ?? null)
 
 /** 输入停顿后再搜，避免每敲一个字母都发一次 IPC。 */
 let debounce: ReturnType<typeof setTimeout> | null = null
@@ -40,6 +52,9 @@ async function search(): Promise<void> {
   // 空关键词 + 无扩展名筛选时不搜：那样会把几十万条全倒出来，没意义。
   if (!q && extList.value.length === 0) {
     hits.value = []
+    activeIndex.value = -1
+    actionError.value = null
+    clearNotice()
     return
   }
 
@@ -52,7 +67,10 @@ async function search(): Promise<void> {
   busy.value = false
   if (result.ok) {
     hits.value = result.data
+    activeIndex.value = result.data.length > 0 ? 0 : -1
     error.value = null
+    actionError.value = null
+    clearNotice()
   } else {
     error.value = result.error
   }
@@ -68,6 +86,8 @@ function onInput(): void {
 async function rebuild(): Promise<void> {
   building.value = true
   error.value = null
+  actionError.value = null
+  clearNotice()
   const result = await window.toolset.indexBuild()
   building.value = false
   if (result.ok) {
@@ -75,6 +95,87 @@ async function rebuild(): Promise<void> {
     if (keyword.value.trim() || extList.value.length > 0) await search()
   } else {
     error.value = result.error
+  }
+}
+
+/* ---------- 文件动作 ---------- */
+
+function clearNotice(): void {
+  actionNotice.value = null
+  if (noticeTimer) {
+    clearTimeout(noticeTimer)
+    noticeTimer = null
+  }
+}
+
+function showNotice(text: string): void {
+  if (noticeTimer) clearTimeout(noticeTimer)
+  actionNotice.value = text
+  noticeTimer = setTimeout(() => {
+    actionNotice.value = null
+    noticeTimer = null
+  }, 1600)
+}
+
+async function openHit(hit: FileHit): Promise<void> {
+  actionError.value = null
+  clearNotice()
+  const result = await window.toolset.fileOpen(hit.path)
+  if (!result.ok) actionError.value = result.error
+}
+
+async function revealHit(hit: FileHit): Promise<void> {
+  actionError.value = null
+  clearNotice()
+  const result = await window.toolset.fileReveal(hit.path)
+  if (!result.ok) actionError.value = result.error
+}
+
+async function copyPath(hit: FileHit): Promise<void> {
+  actionError.value = null
+  const result = await window.toolset.fileCopyPath(hit.path)
+  if (result.ok) showNotice('已复制路径')
+  else actionError.value = result.error
+}
+
+/* ---------- 键盘选择 ---------- */
+
+function moveActive(delta: number): void {
+  if (hits.value.length === 0) return
+  const next = activeIndex.value + delta
+  if (next < 0 || next >= hits.value.length) return
+  activeIndex.value = next
+  void nextTick(() => {
+    document.querySelector('.fs-row.is-on')?.scrollIntoView({ block: 'nearest' })
+  })
+}
+
+function onKeydown(event: KeyboardEvent): void {
+  // 页面切回首页后组件仍挂载（v-show），此时不接管按键
+  if (!rootRef.value || rootRef.value.offsetParent === null) return
+  if (event.isComposing || hits.value.length === 0) return
+  const target = event.target as HTMLElement | null
+  // 命令面板等浮层里的按键交给浮层
+  if (target?.closest?.('.overlay')) return
+
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
+      if (!target.closest('.fs-page')) return
+    }
+    event.preventDefault()
+    if (activeIndex.value < 0) activeIndex.value = 0
+    else moveActive(event.key === 'ArrowDown' ? 1 : -1)
+    return
+  }
+
+  if (event.key === 'Enter') {
+    // 焦点在行内按钮上时，回车应触发那个按钮本身
+    if (target?.closest('button')) return
+    const hit = activeHit.value ?? hits.value[0]
+    if (!hit) return
+    event.preventDefault()
+    if (event.ctrlKey || event.metaKey) void revealHit(hit)
+    else void openHit(hit)
   }
 }
 
@@ -108,16 +209,19 @@ onMounted(() => {
   stopProgress = window.toolset.onIndexProgress((next) => {
     status.value = next
   })
+  window.addEventListener('keydown', onKeydown)
 })
 
 onUnmounted(() => {
   stopProgress?.()
   if (debounce) clearTimeout(debounce)
+  clearNotice()
+  window.removeEventListener('keydown', onKeydown)
 })
 </script>
 
 <template>
-  <section class="page">
+  <section ref="rootRef" class="page fs-page">
     <PageHead
       icon="search"
       title="文件搜索"
@@ -165,19 +269,131 @@ onUnmounted(() => {
           @input="onInput"
         />
         <span class="rowmeta">{{ busy ? '搜索中' : `${hits.length} 条` }}</span>
+        <span v-if="hits.length > 0 && !busy" class="fs-tip">双击打开 · ↑↓ 选择</span>
       </div>
+
+      <p v-if="actionError" class="notice danger">{{ actionError }}</p>
+      <p v-if="actionNotice" class="notice">{{ actionNotice }}</p>
 
       <p v-if="hits.length === 0" class="empty">
         {{ keyword.trim() || extList.length > 0 ? '没有匹配的文件' : '输入关键词开始搜索' }}
       </p>
 
-      <div v-for="hit in hits" :key="hit.path" class="row" :title="hit.path">
-        <span class="rowtext">
-          <b>{{ hit.name }}</b>
-          <span class="rowmeta">{{ formatSize(hit.size) }}</span>
-          <span class="meta">{{ shortPath(hit.path) }}</span>
-        </span>
+      <div v-else class="fs-list" role="listbox" aria-label="搜索结果">
+        <div
+          v-for="(hit, index) in hits"
+          :key="hit.path"
+          class="row fs-row"
+          :class="{ 'is-on': index === activeIndex }"
+          role="option"
+          :aria-selected="index === activeIndex"
+          :title="hit.path"
+          @click="activeIndex = index"
+          @dblclick="openHit(hit)"
+        >
+          <span class="rowtext">
+            <b>{{ hit.name }}</b>
+            <span class="rowmeta">{{ formatSize(hit.size) }}</span>
+            <span class="meta">{{ shortPath(hit.path) }}</span>
+          </span>
+          <div class="fs-acts" @dblclick.stop>
+            <button
+              class="fs-act"
+              type="button"
+              title="用默认程序打开（Enter）"
+              @click.stop="openHit(hit)"
+            >
+              打开
+            </button>
+            <button
+              class="fs-act"
+              type="button"
+              title="在资源管理器中显示（Ctrl+Enter）"
+              @click.stop="revealHit(hit)"
+            >
+              定位
+            </button>
+            <button class="fs-act" type="button" title="复制完整路径" @click.stop="copyPath(hit)">
+              复制路径
+            </button>
+          </div>
+        </div>
       </div>
     </template>
   </section>
 </template>
+
+<style scoped>
+.fs-tip {
+  flex: none;
+  color: var(--dim);
+  font-size: var(--fs-caption);
+  white-space: nowrap;
+}
+
+.fs-list {
+  overflow: hidden;
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-card);
+  background: var(--bg-2);
+}
+
+.fs-row {
+  gap: 10px;
+  padding: 6px 10px;
+  cursor: default;
+  user-select: none;
+}
+
+.fs-row:last-child {
+  border-bottom: 0;
+}
+
+.fs-row.is-on,
+.fs-row.is-on:hover {
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.fs-acts {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s;
+}
+
+.fs-row:hover .fs-acts,
+.fs-row.is-on .fs-acts,
+.fs-row:focus-within .fs-acts {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.fs-act {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--ctl-line);
+  border-radius: 4px;
+  background: var(--bg-2);
+  color: var(--ink);
+  font-size: var(--fs-meta);
+  line-height: 1;
+  white-space: nowrap;
+  transition:
+    background 0.1s,
+    border-color 0.1s;
+}
+
+.fs-act:hover {
+  background: var(--bg-hover);
+}
+
+.fs-act:active {
+  background: var(--bg-active);
+}
+</style>

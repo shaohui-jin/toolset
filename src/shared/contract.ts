@@ -1360,6 +1360,14 @@ export interface ToolsetApi {
   }) => Promise<Result<FileHit[]>>
   onIndexProgress: (listener: (status: IndexStatus) => void) => () => void
 
+  /* 文件动作：打开、定位、复制路径 */
+  /** 用系统默认程序打开文件。 */
+  fileOpen: (path: string) => Promise<Result<null>>
+  /** 在资源管理器中打开所在目录并选中该文件。 */
+  fileReveal: (path: string) => Promise<Result<null>>
+  /** 把完整路径写入系统剪贴板。 */
+  fileCopyPath: (path: string) => Promise<Result<null>>
+
   /* 系统视图 */
   sysServices: () => Promise<Result<ServiceItem[]>>
   sysStartup: () => Promise<Result<StartupItem[]>>
@@ -1529,6 +1537,9 @@ export const IPC = {
   indexBuild: 'index:build',
   indexSearch: 'index:search',
   indexProgress: 'index:progress',
+  fileOpen: 'file:open',
+  fileReveal: 'file:reveal',
+  fileCopyPath: 'file:copy-path',
   sysServices: 'sys:services',
   sysStartup: 'sys:startup',
   sysTasks: 'sys:tasks',

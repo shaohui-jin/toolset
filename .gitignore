@@ -6,3 +6,5 @@ release/
 *.tsbuildinfo
 .DS_Store
 .idea/
+.workbuddy-ai/
+.shots/

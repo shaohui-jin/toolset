@@ -171,9 +171,9 @@ export function entries(): ToolEntry[] {
 }
 
 /** 按 group 分组，保持声明顺序。 */
-export function groupTools(items: ToolDef[]): { name: string; items: ToolDef[] }[] {
+export function groupTools<T extends ToolDef>(items: T[]): { name: string; items: T[] }[] {
   const order: string[] = []
-  const map = new Map<string, ToolDef[]>()
+  const map = new Map<string, T[]>()
   for (const item of items) {
     if (!map.has(item.group)) {
       map.set(item.group, [])

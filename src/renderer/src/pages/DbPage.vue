@@ -1356,7 +1356,7 @@ const noInstances = computed(() => instances.value.length === 0)
   flex: none;
   margin: 0;
   padding: 9px 13px;
-  border: 1px solid rgba(34, 211, 238, 0.2);
+  border: 1px solid rgba(0, 95, 184, 0.2);
   border-radius: var(--radius-card);
   background: var(--ok-soft);
   color: var(--ok-ink);
@@ -1381,7 +1381,7 @@ const noInstances = computed(() => instances.value.length === 0)
 }
 
 .db-inst-block + .db-inst-block {
-  border-top: 1px solid rgba(255, 255, 255, 0.05);
+  border-top: 1px solid rgba(0, 0, 0, 0.04);
 }
 
 .db-inst {
@@ -1395,18 +1395,18 @@ const noInstances = computed(() => instances.value.length === 0)
 }
 
 .db-inst:hover {
-  background: rgba(255, 255, 255, 0.03);
+  background: rgba(0, 0, 0, 0.025);
 }
 
 /* 正在编辑的那一行：左侧青色竖条，和展开的表单连成一块 */
 .db-inst.editing {
-  background: rgba(34, 211, 238, 0.07);
+  background: rgba(0, 95, 184, 0.07);
   box-shadow: inset 2px 0 0 var(--ok);
 }
 
 /* 新增时的草稿行：虚线感 + 压暗，表示还没落盘 */
 .db-inst.draft {
-  background: rgba(255, 255, 255, 0.02);
+  background: rgba(0, 0, 0, 0.015);
 }
 
 .db-inst.draft .db-inst-name {
@@ -1495,7 +1495,7 @@ const noInstances = computed(() => instances.value.length === 0)
   flex: 1;
   min-width: 0;
   overflow: hidden;
-  color: #dbe2ee;
+  color: var(--ink);
   font-size: var(--fs-title);
   font-weight: 700;
   line-height: var(--lh-tight);
@@ -1519,7 +1519,7 @@ const noInstances = computed(() => instances.value.length === 0)
   position: relative;
   flex: none;
   padding: 6px 8px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  border-bottom: 1px solid rgba(0, 0, 0, 0.04);
 }
 
 .db-search input {
@@ -1528,7 +1528,7 @@ const noInstances = computed(() => instances.value.length === 0)
   padding: 0 var(--ctl-pad-x-sm);
   border: 1px solid var(--line);
   border-radius: 6px;
-  background: rgba(0, 0, 0, 0.24);
+  background: var(--bg-1);
   color: var(--ink);
   font-size: var(--fs-meta);
   outline: none;
@@ -1555,7 +1555,7 @@ const noInstances = computed(() => instances.value.length === 0)
 }
 
 .db-search-clear:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(0, 0, 0, 0.06);
   color: var(--ink);
 }
 
@@ -1593,11 +1593,11 @@ const noInstances = computed(() => instances.value.length === 0)
 }
 
 .db-row:hover {
-  background: rgba(255, 255, 255, 0.04);
+  background: rgba(0, 0, 0, 0.035);
 }
 
 .db-row.on {
-  background: linear-gradient(100deg, rgba(34, 211, 238, 0.14), rgba(255, 255, 255, 0.02));
+  background: linear-gradient(100deg, rgba(0, 95, 184, 0.14), rgba(0, 0, 0, 0.015));
   box-shadow: inset 2px 0 0 var(--ok);
   color: var(--ink);
 }
@@ -1609,15 +1609,15 @@ const noInstances = computed(() => instances.value.length === 0)
   width: 18px;
   height: 18px;
   border-radius: 5px;
-  background: rgba(34, 211, 238, 0.16);
+  background: rgba(0, 95, 184, 0.16);
   color: var(--accent);
   font-size: var(--fs-caption);
   font-weight: 700;
 }
 
 .db-row-icon.view {
-  background: rgba(168, 85, 247, 0.18);
-  color: #d8b4fe;
+  background: rgba(0, 95, 184, 0.18);
+  color: var(--accent);
 }
 
 .db-row-name {
@@ -1678,7 +1678,7 @@ const noInstances = computed(() => instances.value.length === 0)
   padding: 0 8px;
   border: 1px solid var(--line);
   border-radius: var(--radius-ctl);
-  background: rgba(255, 255, 255, 0.03);
+  background: rgba(0, 0, 0, 0.025);
   color: var(--muted);
   font-family: 'Cascadia Mono', Consolas, monospace;
   font-size: var(--fs-caption);
@@ -1692,8 +1692,8 @@ const noInstances = computed(() => instances.value.length === 0)
 }
 
 .db-tab.on {
-  border-color: rgba(34, 211, 238, 0.44);
-  background: rgba(34, 211, 238, 0.13);
+  border-color: rgba(0, 95, 184, 0.44);
+  background: rgba(0, 95, 184, 0.13);
   color: var(--accent);
 }
 
@@ -1731,7 +1731,7 @@ const noInstances = computed(() => instances.value.length === 0)
 }
 
 .db-tab-add:hover {
-  border-color: rgba(34, 211, 238, 0.4);
+  border-color: rgba(0, 95, 184, 0.4);
   color: var(--accent);
 }
 
@@ -1796,7 +1796,7 @@ const noInstances = computed(() => instances.value.length === 0)
   z-index: 1;
   padding: 6px 10px;
   border-bottom: 1px solid var(--line);
-  background: rgba(16, 19, 26, 0.96);
+  background: var(--bg-2);
   text-align: left;
   white-space: nowrap;
   line-height: var(--lh-tight);
@@ -1814,7 +1814,7 @@ const noInstances = computed(() => instances.value.length === 0)
 }
 
 .db-col-type.t-number {
-  color: #6ee7b7;
+  color: var(--ok);
 }
 
 .db-col-type.t-text {
@@ -1826,7 +1826,7 @@ const noInstances = computed(() => instances.value.length === 0)
 }
 
 .db-col-type.t-boolean {
-  color: #d8b4fe;
+  color: var(--accent);
 }
 
 .db-col-type.t-json {
@@ -1841,7 +1841,7 @@ const noInstances = computed(() => instances.value.length === 0)
   max-width: 320px;
   overflow: hidden;
   padding: 5px 10px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+  border-bottom: 1px solid rgba(0, 0, 0, 0.035);
   color: var(--muted);
   line-height: var(--lh-tight);
   text-overflow: ellipsis;
@@ -1854,7 +1854,7 @@ const noInstances = computed(() => instances.value.length === 0)
 }
 
 .db-grid tr:hover td {
-  background: rgba(255, 255, 255, 0.025);
+  background: rgba(0, 0, 0, 0.02);
 }
 
 .db-pager {
@@ -1881,7 +1881,7 @@ const noInstances = computed(() => instances.value.length === 0)
   padding: 9px 11px;
   border: 1px solid var(--line);
   border-radius: var(--radius-card);
-  background: rgba(255, 255, 255, 0.02);
+  background: rgba(0, 0, 0, 0.015);
 }
 
 /*
@@ -1978,7 +1978,7 @@ const noInstances = computed(() => instances.value.length === 0)
   flex-direction: column;
   gap: 6px;
   padding-left: 9px;
-  border-left: 2px solid rgba(34, 211, 238, 0.28);
+  border-left: 2px solid rgba(0, 95, 184, 0.28);
 }
 
 .db-filter-group-foot {
@@ -2001,15 +2001,15 @@ const noInstances = computed(() => instances.value.length === 0)
   height: 1px;
   background: linear-gradient(
     90deg,
-    rgba(244, 63, 94, 0.05),
-    rgba(244, 63, 94, 0.32),
-    rgba(244, 63, 94, 0.05)
+    rgba(196, 43, 28, 0.05),
+    rgba(196, 43, 28, 0.32),
+    rgba(196, 43, 28, 0.05)
   );
 }
 
 .db-filter-or-label {
   flex: none;
-  color: #fda4af;
+  color: var(--danger);
   font-size: var(--fs-caption);
   font-weight: 700;
   letter-spacing: 0.12em;
@@ -2075,7 +2075,7 @@ const noInstances = computed(() => instances.value.length === 0)
 }
 
 .db-filter-chip:hover {
-  border-color: rgba(34, 211, 238, 0.4);
+  border-color: rgba(0, 95, 184, 0.4);
   color: var(--accent);
 }
 
@@ -2091,7 +2091,7 @@ const noInstances = computed(() => instances.value.length === 0)
   margin-bottom: 6px;
   border: 1px solid var(--line);
   border-radius: var(--radius-ctl);
-  background: rgba(0, 0, 0, 0.22);
+  background: var(--bg-1);
 }
 
 .db-doc-head {
@@ -2128,7 +2128,7 @@ const noInstances = computed(() => instances.value.length === 0)
   padding: 7px 11px;
   border: 1px solid var(--line);
   border-radius: var(--radius-ctl);
-  background: rgba(0, 0, 0, 0.22);
+  background: var(--bg-1);
 }
 
 .db-sqlbar-label {
@@ -2156,7 +2156,7 @@ const noInstances = computed(() => instances.value.length === 0)
   flex: none;
   padding: 1px 6px;
   border-radius: 4px;
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(0, 0, 0, 0.04);
   color: var(--dim);
   font-size: var(--fs-caption);
   white-space: nowrap;
@@ -2170,16 +2170,15 @@ const noInstances = computed(() => instances.value.length === 0)
   z-index: 20;
   width: min(520px, calc(100% - 64px));
   padding: 13px 15px;
-  border: 1px solid rgba(244, 63, 94, 0.36);
+  border: 1px solid #f0c4c1;
   border-radius: var(--radius-card);
-  background: rgba(30, 12, 16, 0.97);
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
-  backdrop-filter: blur(16px);
+  background: var(--danger-soft);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
 }
 
 .db-confirm-title {
   margin: 0 0 8px;
-  color: #fecdd3;
+  color: var(--danger);
   font-size: var(--fs-body);
   font-weight: 700;
   line-height: var(--lh-tight);
@@ -2191,9 +2190,10 @@ const noInstances = computed(() => instances.value.length === 0)
   margin-bottom: 10px;
   overflow: auto;
   padding: 8px 10px;
+  border: 1px solid var(--line-1);
   border-radius: 7px;
-  background: rgba(0, 0, 0, 0.4);
-  color: var(--muted);
+  background: var(--bg-2);
+  color: var(--ink);
   font-family: 'Cascadia Mono', Consolas, monospace;
   font-size: var(--fs-caption);
   line-height: var(--lh-tight);

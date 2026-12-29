@@ -299,6 +299,11 @@ const toolset: ToolsetApi = {
     return () => ipcRenderer.removeListener(IPC.indexProgress, handler)
   },
 
+  /* 文件动作：打开、定位、复制路径 */
+  fileOpen: (path: string): Promise<Result<null>> => ipcRenderer.invoke(IPC.fileOpen, path),
+  fileReveal: (path: string): Promise<Result<null>> => ipcRenderer.invoke(IPC.fileReveal, path),
+  fileCopyPath: (path: string): Promise<Result<null>> => ipcRenderer.invoke(IPC.fileCopyPath, path),
+
   /* 系统视图 */
   sysServices: (): Promise<Result<ServiceItem[]>> => ipcRenderer.invoke(IPC.sysServices),
   sysStartup: (): Promise<Result<StartupItem[]>> => ipcRenderer.invoke(IPC.sysStartup),

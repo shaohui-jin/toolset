@@ -638,7 +638,7 @@ onUnmounted(() => {
 .se-layer {
   min-height: 92px;
   overflow: hidden;
-  background: rgba(0, 0, 0, 0.28);
+  background: var(--bg-1);
   border-color: var(--line-strong);
   color: var(--ink);
   pointer-events: none;
@@ -673,7 +673,7 @@ onUnmounted(() => {
 
 /* 选区要看得见，否则选中文字像没反应 */
 .se-input::selection {
-  background: rgba(34, 211, 238, 0.28);
+  background: rgba(0, 95, 184, 0.28);
   color: transparent;
 }
 
@@ -693,7 +693,7 @@ onUnmounted(() => {
 }
 
 .se-layer :deep(.hl-str) {
-  color: #6ee7b7;
+  color: var(--ok);
 }
 
 .se-layer :deep(.hl-quoted) {

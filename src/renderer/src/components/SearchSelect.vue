@@ -379,7 +379,7 @@ onUnmounted(() => {
 }
 
 .ss-trigger:hover:not(:disabled) {
-  border-color: rgba(255, 255, 255, 0.22);
+  border-color: rgba(0, 0, 0, 0.15);
 }
 
 .ss.open .ss-trigger {
@@ -412,8 +412,16 @@ onUnmounted(() => {
 
 .ss-hint {
   flex: none;
-  color: var(--faint);
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
+  padding: 0 5px;
+  border: 1px solid var(--line-1);
+  border-radius: 3px;
+  background: var(--bg-1);
+  color: var(--muted);
   font-size: var(--fs-caption);
+  line-height: 1;
 }
 
 .ss-arrow {
@@ -463,11 +471,12 @@ onUnmounted(() => {
   max-height: calc((var(--ctl-h) + 8px) * 8 + 12px);
   overflow-y: auto;
   padding: 4px;
-  border: 1px solid rgba(34, 211, 238, 0.26);
-  border-radius: var(--radius-ctl);
-  background: rgba(14, 18, 26, 0.98);
-  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.6);
-  backdrop-filter: blur(18px);
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
+  background: var(--bg-2);
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.14),
+    0 0 0 1px rgba(0, 0, 0, 0.03);
   /* 面板自己接收键盘（不可搜索时），不要画默认焦点框 */
   outline: none;
 }
@@ -485,22 +494,23 @@ onUnmounted(() => {
   align-items: center;
   gap: 7px;
   width: 100%;
-  padding: 5px 8px;
-  border-radius: 6px;
-  color: var(--muted);
-  font-size: var(--fs-meta);
+  padding: 6px 8px;
+  border-radius: 4px;
+  color: var(--ink);
+  font-size: var(--fs-ctl);
   line-height: var(--lh-tight);
   text-align: left;
   white-space: nowrap;
 }
 
 .ss-option.on {
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--bg-hover);
   color: var(--ink);
 }
 
 .ss-option.picked {
   color: var(--accent);
+  font-weight: 600;
 }
 
 .ss-option.picked::before {
@@ -509,7 +519,7 @@ onUnmounted(() => {
   width: 3px;
   height: 12px;
   border-radius: 2px;
-  background: var(--ok);
+  background: var(--accent);
 }
 
 .ss-option-label {
