@@ -43,12 +43,12 @@ const STYLE_OPTIONS: { id: CopyHintStyle; name: string; desc: string }[] = [
 
 /** 复制提示支持的内容类型；界面逐项列出，默认全部勾选开启。 */
 const HINT_KINDS: { id: CopyHintKind; name: string; desc: string }[] = [
-  { id: 'json', name: 'JSON', desc: '弹出「格式化 JSON」' },
-  { id: 'jwt', name: 'JWT', desc: '弹出「解码 JWT」，只显示前缀' },
-  { id: 'url', name: 'http(s) 链接', desc: '网络诊断；含编码时加「解码 URL」' },
-  { id: 'target', name: 'host:port', desc: '弹出「网络诊断」' },
-  { id: 'path', name: '文件路径', desc: '打开所在位置 / 复制为 WSL 路径' },
-  { id: 'timestamp', name: '时间戳', desc: '秒或毫秒，转为日期时间' },
+  { id: 'json', name: 'JSON', desc: '格式化 JSON' },
+  { id: 'jwt', name: 'JWT', desc: '解码，只显示前缀' },
+  { id: 'url', name: 'http(s) 链接', desc: '网络诊断，含解码 URL' },
+  { id: 'target', name: 'host:port', desc: '网络诊断' },
+  { id: 'path', name: '文件路径', desc: '打开位置 / 复制 WSL 路径' },
+  { id: 'timestamp', name: '时间戳', desc: '转为日期时间' },
   { id: 'base64', name: 'Base64', desc: '解码为可读文本' },
   { id: 'color', name: '颜色值', desc: 'HEX / RGB 互转' }
 ]
@@ -355,6 +355,7 @@ onUnmounted(() => {
               type="button"
               role="checkbox"
               :aria-checked="settings.copyHintKinds[kind.id]"
+              :title="`${kind.name} · ${kind.desc}`"
               :disabled="saving"
               @click="toggleKind(kind.id)"
             >
@@ -376,7 +377,7 @@ onUnmounted(() => {
               </span>
             </button>
           </div>
-          <p v-if="!anyKindEnabled" class="kind-note">四项都没勾选：复制时不会弹出快捷提示。</p>
+          <p v-if="!anyKindEnabled" class="kind-note">都没有勾选：复制时不会弹出快捷提示。</p>
 
           <div class="pref-divider" />
 
@@ -1088,13 +1089,19 @@ onUnmounted(() => {
   margin-bottom: 0;
 }
 
-/* 支持的内容：默认全选的复选卡 */
+/* 支持的内容：默认全选的复选卡，一行三项，标题与说明同排 */
 .kind-opts {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-  margin-top: 10px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px 8px;
+  margin-top: 8px;
   transition: opacity 0.15s;
+}
+
+@media (max-width: 980px) {
+  .kind-opts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .kind-opts.off {
@@ -1103,11 +1110,12 @@ onUnmounted(() => {
 
 .kind-opt {
   display: flex;
-  align-items: flex-start;
-  gap: 9px;
-  padding: 9px 10px;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 6px 9px;
   border: 1px solid var(--line-1);
-  border-radius: 8px;
+  border-radius: 6px;
   background: var(--bg-2);
   text-align: left;
   transition:
@@ -1135,9 +1143,8 @@ onUnmounted(() => {
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 16px;
-  margin-top: 1px;
+  width: 15px;
+  height: 15px;
   border: 1px solid var(--line-2);
   border-radius: 4px;
   background: var(--bg-2);
@@ -1149,8 +1156,8 @@ onUnmounted(() => {
 }
 
 .kind-check svg {
-  width: 11px;
-  height: 11px;
+  width: 10px;
+  height: 10px;
 }
 
 .kind-opt.on .kind-check {
@@ -1161,21 +1168,29 @@ onUnmounted(() => {
 
 .kind-text {
   display: flex;
-  flex-direction: column;
-  gap: 1px;
+  flex: 1;
+  align-items: baseline;
+  gap: 6px;
   min-width: 0;
 }
 
 .kind-text b {
+  flex: none;
   color: var(--ink);
-  font-size: var(--fs-ctl);
+  font-size: var(--fs-meta);
   font-weight: 600;
+  white-space: nowrap;
 }
 
 .kind-text span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
   color: var(--faint);
   font-size: 10px;
   line-height: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .kind-note {
