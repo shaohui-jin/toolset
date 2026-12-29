@@ -27,13 +27,7 @@ const LEVEL_TEXT: Record<HealthLevel, string> = {
   unknown: '未知'
 }
 
-const checkedLabel = computed(() => {
-  const at = report.value?.checkedAt
-  if (!at) return '—'
-  const date = new Date(at)
-  const pad = (value: number): string => String(value).padStart(2, '0')
-  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
-})
+const checkedLabel = computed(() => (report.value ? timeLabel(report.value.checkedAt, false) : '—'))
 
 function showNotice(text: string): void {
   if (noticeTimer) clearTimeout(noticeTimer)
@@ -61,7 +55,45 @@ async function copyCommand(item: HealthItem): Promise<void> {
 }
 
 function go(item: HealthItem): void {
-  if (item.toolId && openTool) openTool(item.toolId)
+  if (item.toolId && openTool) openTool(item.toolId, item.toolParams ?? undefined)
+}
+
+function timeLabel(at: number, withDate: boolean): string {
+  const date = new Date(at)
+  const pad = (value: number): string => String(value).padStart(2, '0')
+  const time = `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+  if (!withDate) return time
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${time}`
+}
+
+/** 把报告拼成一份能直接贴到群里求助的 Markdown。 */
+function reportMarkdown(value: HealthReport): string {
+  const lines: string[] = []
+  lines.push(`# 环境体检报告（${timeLabel(value.checkedAt, true)}）`, '')
+  lines.push(
+    `通过 ${value.counts.ok} · 警告 ${value.counts.warn} · 问题 ${value.counts.error} · 未知 ${value.counts.unknown}`,
+    ''
+  )
+  for (const item of value.items) {
+    lines.push(`## [${LEVEL_TEXT[item.level]}] ${item.title}`)
+    lines.push(item.summary)
+    if (item.detail) {
+      for (const row of item.detail.split('\n')) lines.push(`- ${row}`)
+    }
+    if (item.command) {
+      lines.push('', '```', item.command, '```')
+    }
+    lines.push('')
+  }
+  return `${lines.join('\n').trimEnd()}\n`
+}
+
+async function copyReport(): Promise<void> {
+  if (!report.value) return
+  error.value = null
+  const result = await window.toolset.copyText(reportMarkdown(report.value))
+  if (result.ok) showNotice('已复制 Markdown 报告')
+  else error.value = result.error
 }
 
 onMounted(() => {
@@ -81,6 +113,9 @@ onUnmounted(() => {
       sub="只读诊断。把 Node、Git、代理、证书、残留、磁盘与索引收成一页，回答这台机器能不能直接干活。"
     >
       <template #actions>
+        <button class="ghost" type="button" :disabled="!report" @click="copyReport">
+          复制报告
+        </button>
         <button class="ghost" type="button" :disabled="loading" @click="run">
           {{ loading ? '检查中' : '重新体检' }}
         </button>

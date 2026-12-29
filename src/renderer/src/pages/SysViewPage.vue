@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, inject, ref, watch } from 'vue'
 import type {
   InstalledApp,
   PidMapData,
@@ -8,6 +8,7 @@ import type {
   StartupItem
 } from '../../../shared/contract'
 import PageHead from '../components/PageHead.vue'
+import { ToolPayloadKey } from '../tools/nav'
 
 /**
  * 本机系统视图。
@@ -24,7 +25,16 @@ const props = defineProps<{ embedded?: boolean }>()
 
 type Tab = 'services' | 'startup' | 'tasks' | 'apps'
 
-const tab = ref<Tab>('startup')
+const payload = inject(ToolPayloadKey, null)
+
+function viewFromPayload(): Tab {
+  const view = payload?.value?.view
+  return view === 'services' || view === 'startup' || view === 'tasks' || view === 'apps'
+    ? view
+    : 'startup'
+}
+
+const tab = ref<Tab>(viewFromPayload())
 const keyword = ref('')
 const error = ref<string | null>(null)
 const notice = ref<string | null>(null)
@@ -178,8 +188,17 @@ function taskResultText(code: number): string {
   return `失败（0x${code.toString(16).toUpperCase()}）`
 }
 
-// 首屏直接加载启动项：残留项是最常见的实际问题。
-void loadTab('startup')
+// 体检页的残留项会带参数跳进来：直接切到有残留的那个子标签；普通打开回到启动项。
+watch(
+  () => payload?.value,
+  () => {
+    const next = viewFromPayload()
+    if (next !== tab.value) void switchTab(next)
+  }
+)
+
+// 首屏直接加载启动项（或跳转参数指定的子标签）：残留项是最常见的实际问题。
+void loadTab(tab.value)
 void loadPidMap()
 </script>
 

@@ -746,6 +746,11 @@ function registerIpc(): void {
     if (!buffer) throw new Error('图片已经不在了')
     return `data:image/png;base64,${buffer.toString('base64')}`
   })
+  handle(IPC.clipReadText, async () => {
+    // 只给首页做即时识别用，不写入历史、不落盘；超长内容直接忽略。
+    const text = await clipboard.readText()
+    return text.length > 200_000 ? '' : text
+  })
 
   /* ---- 压缩包：列内容、提取 ---- */
   handle(IPC.archiveList, async (payload) => archive.list(String(payload ?? '')))

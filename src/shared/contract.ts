@@ -923,6 +923,8 @@ export interface HealthItem {
   detail: string
   /** 对应工具注册表的 id，界面据此跳转处理；没有为 null。 */
   toolId: string | null
+  /** 跳转时带给目标页面的参数，例如证书存储与筛选；没有为 null。 */
+  toolParams: Record<string, string> | null
   /** 可直接复制执行的修复命令；没有为 null。 */
   command: string | null
 }
@@ -1430,6 +1432,8 @@ export interface ToolsetApi {
   clipPaused: () => Promise<Result<boolean>>
   /** 取图片的 data URL，界面直接喂给 img。 */
   clipImage: (thumb: string) => Promise<Result<string>>
+  /** 读当前剪贴板文本，用于首页「识别剪贴板」的快捷动作；不落盘。 */
+  clipReadText: () => Promise<Result<string>>
   onClipChanged: (listener: (items: ClipItem[]) => void) => () => void
 
   /* 压缩包 */
@@ -1630,6 +1634,7 @@ export const IPC = {
   clipTogglePause: 'clip:toggle-pause',
   clipPaused: 'clip:paused',
   clipImage: 'clip:image',
+  clipReadText: 'clip:read',
   clipChanged: 'clip:changed',
   archiveList: 'archive:list',
   archivePick: 'archive:pick',

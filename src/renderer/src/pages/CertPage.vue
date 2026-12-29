@@ -1,25 +1,35 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, inject, onMounted, ref, watch } from 'vue'
 import type { CertItem, CertStore } from '../../../shared/contract'
 import PageHead from '../components/PageHead.vue'
+import { ToolPayloadKey, type ToolPayload } from '../tools/nav'
 
 /**
  * 证书查看。只读。
  * 左边选存储，右边列证书；点一行看详情。按存储加载，不一次拉全机。
+ *
+ * 支持从环境体检带参数跳进来：store 指定存储，attention=1 只看即将过期/已过期。
  */
+
+const payload = inject(ToolPayloadKey, null)
 
 const stores = ref<CertStore[]>([])
 const storeId = ref('')
 const certs = ref<CertItem[]>([])
 const selected = ref('')
 const keyword = ref('')
+const attentionOnly = ref(false)
 const loading = ref(true)
 const error = ref<string | null>(null)
+let certSeq = 0
 
 const visible = computed(() => {
   const q = keyword.value.trim().toLowerCase()
-  if (!q) return certs.value
-  return certs.value.filter((item) =>
+  const list = attentionOnly.value
+    ? certs.value.filter((item) => item.status !== 'ok')
+    : certs.value
+  if (!q) return list
+  return list.filter((item) =>
     [item.friendlyName, item.subject, item.issuer, item.thumbprint]
       .join('\n')
       .toLowerCase()
@@ -60,9 +70,12 @@ async function loadCerts(): Promise<void> {
     loading.value = false
     return
   }
+  // 请求带序号：深链带了 store 时 watcher 与 onMounted 可能各触发一次，只认最后一次。
+  const seq = ++certSeq
   loading.value = true
   error.value = null
   const result = await window.toolset.certList(storeId.value)
+  if (seq !== certSeq) return
   loading.value = false
   if (!result.ok) {
     error.value = result.error
@@ -73,14 +86,33 @@ async function loadCerts(): Promise<void> {
   selected.value = result.data[0]?.thumbprint ?? ''
 }
 
+/** 应用跳转参数：指定存储与「只看需关注」。 */
+function applyPayload(value: ToolPayload | null | undefined): void {
+  attentionOnly.value = value?.attention === '1'
+  const store = value?.store
+  if (store && stores.value.some((item) => item.id === store)) storeId.value = store
+}
+
 onMounted(async () => {
   await loadStores()
-  await loadCerts()
+  const before = storeId.value
+  applyPayload(payload?.value ?? null)
+  // storeId 变了的话下面的 watcher 会负责加载，避免重复拉一次 PowerShell。
+  if (storeId.value === before) await loadCerts()
 })
 
 watch(storeId, () => {
   void loadCerts()
 })
+
+watch(
+  () => payload?.value,
+  (value) => {
+    const before = storeId.value
+    applyPayload(value)
+    if (storeId.value === before) void loadCerts()
+  }
+)
 </script>
 
 <template>
@@ -127,6 +159,10 @@ watch(storeId, () => {
             type="search"
             placeholder="按名称、颁发者、指纹过滤"
           />
+          <label class="checkline cert-attn" title="只显示 30 天内到期或已过期的证书">
+            <input v-model="attentionOnly" type="checkbox" />
+            只看需关注
+          </label>
           <span>{{ visible.length }} 张</span>
         </div>
         <div class="split-cert">
@@ -150,6 +186,10 @@ watch(storeId, () => {
               <p>没有匹配的证书</p>
               <span>换个关键词再试</span>
             </template>
+            <template v-else-if="attentionOnly">
+              <p>没有即将过期或已过期的证书</p>
+              <span>取消「只看需关注」可以查看全部</span>
+            </template>
             <template v-else>
               <p>这个存储里没有证书</p>
             </template>
@@ -171,3 +211,10 @@ watch(storeId, () => {
     </div>
   </section>
 </template>
+
+<style scoped>
+.cert-attn {
+  flex: none;
+  white-space: nowrap;
+}
+</style>

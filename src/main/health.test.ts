@@ -152,6 +152,12 @@ test('证书：30 天内到期是警告，过期是问题', () => {
   assert.equal(byId(expiredItems, 'cert').level, 'error')
   assert.match(byId(expiredItems, 'cert').summary, /1 张证书已过期，另有 1 张 30 天内到期/)
   assert.equal(byId(expiredItems, 'cert').toolId, 'cert')
+  // 带上第一条待处理证书所在存储与「只看需关注」标记，跳到证书页直接定位
+  assert.deepEqual(byId(expiredItems, 'cert').toolParams, {
+    store: 'CurrentUser\\My',
+    attention: '1'
+  })
+  assert.equal(byId(soonItems, 'cert').toolParams?.attention, '1')
 })
 
 test('Git 缺失给出可复制的安装命令', () => {
@@ -219,6 +225,8 @@ test('残留：启动项与已装软件指向不存在的文件时警告', () =>
   assert.match(item.detail, /旧软件/)
   assert.match(item.detail, /OldUpdater/)
   assert.equal(item.toolId, 'local')
+  // 启动项有残留时，跳过去直接停在「服务与自启 → 启动项」
+  assert.deepEqual(item.toolParams, { tab: 'system', view: 'startup' })
 })
 
 test('磁盘：剩余不足 10% 或不足 5 GB 时警告', () => {

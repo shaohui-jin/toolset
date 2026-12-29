@@ -3,7 +3,8 @@ import { computed, nextTick, onMounted, onUnmounted, provide, ref, watch } from 
 import ToolIcon from './components/ToolIcon.vue'
 import UpdateButton from './components/UpdateButton.vue'
 import { installSelectAllGuard } from './select-all'
-import { OpenToolKey } from './tools/nav'
+import { detectClipboard, type ClipAction, type ClipHint } from '../../shared/clipboard-detect'
+import { OpenToolKey, ToolPayloadKey, type ToolPayload } from './tools/nav'
 import { DEFAULT_TOOL, entries, groupTools, type ToolEntry } from './tools'
 
 const all = entries()
@@ -11,6 +12,8 @@ const groups = computed(() => groupTools(all))
 
 const view = ref<'home' | 'tool'>('home')
 const page = ref(DEFAULT_TOOL)
+/** 跳到工具页时携带的参数；普通打开时为 null。 */
+const payload = ref<ToolPayload | null>(null)
 
 /** 当前工具，用于顶部面包屑与页面挂载。 */
 const current = computed<ToolEntry>(() => all.find((item) => item.id === page.value) ?? all[0]!)
@@ -56,15 +59,38 @@ function goHome(): void {
   closePalette()
 }
 
-function openTool(id: string): void {
+function openTool(id: string, next?: ToolPayload): void {
   if (!all.some((item) => item.id === id)) return
   page.value = id
+  payload.value = next ?? null
   view.value = 'tool'
   remember(id)
   closePalette()
 }
 
 provide(OpenToolKey, openTool)
+provide(ToolPayloadKey, payload)
+
+/* ---------------- 剪贴板识别 ---------------- */
+/** 首页的剪贴板快捷条：认出 JSON / JWT / 链接 / host:port 时给一个主动作。 */
+const clipHint = ref<ClipHint | null>(null)
+
+async function refreshClipHint(): Promise<void> {
+  try {
+    const result = await window.toolset.clipReadText()
+    clipHint.value = result.ok ? detectClipboard(result.data) : null
+  } catch {
+    clipHint.value = null
+  }
+}
+
+function runClipAction(action: ClipAction): void {
+  openTool(action.toolId, action.params)
+}
+
+watch(view, (value) => {
+  if (value === 'home') void refreshClipHint()
+})
 
 /* ---------------- 命令面板 ---------------- */
 const paletteOpen = ref(false)
@@ -184,6 +210,7 @@ function closeWindow(): void {
 const maximized = ref(false)
 let stopMaximized: (() => void) | undefined
 let stopSelectAll: (() => void) | undefined
+let stopClip: (() => void) | undefined
 
 onMounted(() => {
   loadRecent()
@@ -191,12 +218,20 @@ onMounted(() => {
   stopMaximized = window.toolset.onWindowMaximized((value) => {
     maximized.value = value
   })
+  // 呼出面板会触发窗口 focus；剪贴板在页面显示期间变了也刷新一次。
+  window.addEventListener('focus', refreshClipHint)
+  stopClip = window.toolset.onClipChanged(() => {
+    if (view.value === 'home') void refreshClipHint()
+  })
+  void refreshClipHint()
   window.addEventListener('keydown', onKeydown)
 })
 
 onUnmounted(() => {
   stopSelectAll?.()
   stopMaximized?.()
+  stopClip?.()
+  window.removeEventListener('focus', refreshClipHint)
   window.removeEventListener('keydown', onKeydown)
 })
 </script>
@@ -256,6 +291,26 @@ onUnmounted(() => {
             <span class="ch-ph">搜索工具或输入命令</span>
             <span class="ch-hint"><span class="kbd">Ctrl</span> <span class="kbd">K</span></span>
           </button>
+
+          <!-- 剪贴板里认出了 JSON / JWT / 链接 / host:port：直接给主动作 -->
+          <div v-if="clipHint" class="clip-hint">
+            <div class="clip-hint-main">
+              <span class="clip-hint-tag">剪贴板</span>
+              <span class="clip-hint-title">{{ clipHint.title }}</span>
+              <span class="clip-hint-preview">{{ clipHint.preview }}</span>
+            </div>
+            <div class="clip-hint-acts">
+              <button
+                v-for="action in clipHint.actions"
+                :key="action.label"
+                class="ghost primary"
+                type="button"
+                @click="runClipAction(action)"
+              >
+                {{ action.label }}
+              </button>
+            </div>
+          </div>
 
           <div class="home-sec">
             <div class="home-sec-h">

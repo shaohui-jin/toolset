@@ -276,6 +276,7 @@ const toolset: ToolsetApi = {
   clipTogglePause: (): Promise<Result<boolean>> => ipcRenderer.invoke(IPC.clipTogglePause),
   clipPaused: (): Promise<Result<boolean>> => ipcRenderer.invoke(IPC.clipPaused),
   clipImage: (thumb: string): Promise<Result<string>> => ipcRenderer.invoke(IPC.clipImage, thumb),
+  clipReadText: (): Promise<Result<string>> => ipcRenderer.invoke(IPC.clipReadText),
   onClipChanged: (listener: (items: ClipItem[]) => void): (() => void) => {
     const handler = (_event: Electron.IpcRendererEvent, items: ClipItem[]): void => listener(items)
     ipcRenderer.on(IPC.clipChanged, handler)

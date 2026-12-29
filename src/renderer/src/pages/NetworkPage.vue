@@ -1,17 +1,22 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, inject, onMounted, ref, watch } from 'vue'
 import type { NetDiagnosis, NetTlsCert } from '../../../shared/contract'
 import PageHead from '../components/PageHead.vue'
+import { ToolPayloadKey, type ToolPayload } from '../tools/nav'
 
 /**
  * 网络诊断。
  *
  * 证书页看「本机装了哪些证书」，这页看「到目标的路上通不通、证书是谁发的」：
  * DNS 解析 → TCP 握手耗时 → TLS 证书与到期时间。全部只探测不改配置。
+ *
+ * 首页剪贴板识别 / 体检页可以带 target 参数跳进来，直接开始诊断。
  */
 
 const RECENT_KEY = 'toolset.net.targets'
 const RECENT_MAX = 6
+
+const payload = inject(ToolPayloadKey, null)
 
 const target = ref('')
 const loading = ref(false)
@@ -91,7 +96,25 @@ const tlsLevel = computed(() => {
   return cert.status === 'ok' ? 'ok' : cert.status === 'soon' ? 'warn' : 'danger'
 })
 
-onMounted(loadRecent)
+function applyPayload(value: ToolPayload): void {
+  const next = typeof value.target === 'string' ? value.target.trim() : ''
+  if (!next) return
+  target.value = next
+  void diagnose(next)
+}
+
+onMounted(() => {
+  loadRecent()
+  const value = payload?.value
+  if (value) applyPayload(value)
+})
+
+watch(
+  () => payload?.value,
+  (value) => {
+    if (value) applyPayload(value)
+  }
+)
 </script>
 
 <template>

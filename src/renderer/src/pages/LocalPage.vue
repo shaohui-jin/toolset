@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { inject, ref, watch } from 'vue'
 import PortsPage from './PortsPage.vue'
 import SysViewPage from './SysViewPage.vue'
 import PageHead from '../components/PageHead.vue'
+import { ToolPayloadKey, type ToolPayload } from '../tools/nav'
 
 /**
  * 端口与服务。
@@ -22,7 +23,21 @@ import PageHead from '../components/PageHead.vue'
 
 type Tab = 'ports' | 'system'
 
-const tab = ref<Tab>('ports')
+const payload = inject(ToolPayloadKey, null)
+
+function tabFromPayload(value: ToolPayload | null): Tab {
+  return value?.tab === 'system' ? 'system' : 'ports'
+}
+
+const tab = ref<Tab>(tabFromPayload(payload?.value ?? null))
+
+// 从体检页的「去处理」跳进来时，按参数切到对应标签；普通打开回到默认的端口页。
+watch(
+  () => payload?.value,
+  (value) => {
+    tab.value = tabFromPayload(value ?? null)
+  }
+)
 
 const tabs: { id: Tab; label: string; hint: string }[] = [
   {

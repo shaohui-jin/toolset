@@ -1,12 +1,18 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, onMounted, ref, watch } from 'vue'
 import { TEXT_TOOLS, runTextTool, type TextToolId } from '../../../shared/text-tools'
 import PageHead from '../components/PageHead.vue'
+import { ToolPayloadKey, type ToolPayload } from '../tools/nav'
 
 /**
  * 文本实验台。纯前端，不走 IPC。
  * 左边选工具，右边输入和结果。
+ *
+ * 首页剪贴板识别会带参数跳进来：tool 指定工具、text 是内容，
+ * 进来直接执行一次，不用再粘贴和点按钮。
  */
+
+const payload = inject(ToolPayloadKey, null)
 
 const toolId = ref<TextToolId>('json-format')
 const keyword = ref('')
@@ -61,9 +67,37 @@ watch(toolId, () => {
   else void focusInput()
 })
 
+/** 应用跳转参数：切到指定工具、填入内容并直接运行。 */
+function applyPayload(value: ToolPayload): void {
+  const nextTool = value.tool
+  if (nextTool && TEXT_TOOLS.some((item) => item.id === nextTool)) {
+    toolId.value = nextTool as TextToolId
+    keyword.value = ''
+  }
+  const hasText = typeof value.text === 'string'
+  if (hasText) input.value = value.text ?? ''
+  extra.value = ''
+  output.value = ''
+  error.value = null
+  if (hasText) {
+    void nextTick(() => run())
+  } else {
+    void focusInput()
+  }
+}
+
 onMounted(() => {
-  void focusInput()
+  const value = payload?.value
+  if (value) applyPayload(value)
+  else void focusInput()
 })
+
+watch(
+  () => payload?.value,
+  (value) => {
+    if (value) applyPayload(value)
+  }
+)
 </script>
 
 <template>

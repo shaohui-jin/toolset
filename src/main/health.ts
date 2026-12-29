@@ -45,9 +45,10 @@ function item(
   summary: string,
   detail = '',
   toolId: string | null = null,
-  command: string | null = null
+  command: string | null = null,
+  toolParams: Record<string, string> | null = null
 ): HealthItem {
-  return { id, title, level, summary, detail, toolId, command }
+  return { id, title, level, summary, detail, toolId, toolParams, command }
 }
 
 function cnOf(subject: string): string {
@@ -174,13 +175,16 @@ function certItem(facts: HealthFacts): HealthItem {
   }
   if (expired.length > 0) {
     const extra = soon.length > 0 ? `，另有 ${soon.length} 张 30 天内到期` : ''
+    const first = [...expired, ...soon][0]!
     return item(
       'cert',
       '个人证书',
       'error',
       `${expired.length} 张证书已过期${extra}`,
       [...expired, ...soon].map(describe).join('\n'),
-      'cert'
+      'cert',
+      null,
+      { store: first.store, attention: '1' }
     )
   }
   if (soon.length > 0) {
@@ -190,7 +194,9 @@ function certItem(facts: HealthFacts): HealthItem {
       'warn',
       `${soon.length} 张证书 30 天内到期`,
       soon.map(describe).join('\n'),
-      'cert'
+      'cert',
+      null,
+      { store: soon[0]!.store, attention: '1' }
     )
   }
   const note = facts.certError ? `\n部分存储读取失败：${facts.certError}` : ''
@@ -236,7 +242,21 @@ function residueItem(facts: HealthFacts): HealthItem {
   if (startup.length > 0) parts.push(`启动项：${startup.map((entry) => entry.name).join('、')}`)
   if (apps.length > 0) parts.push(`已装软件：${apps.map((entry) => entry.name).join('、')}`)
   if (services.length > 0) parts.push(`服务：${services.map((entry) => entry.name).join('、')}`)
-  return item('residue', '卸载残留', 'warn', `发现 ${total} 处卸载残留`, parts.join('\n'), 'local')
+  // 残留分属不同子视图，跳到最靠前的那一个：启动项 → 已装软件 → 服务。
+  const view = startup.length > 0 ? 'startup' : apps.length > 0 ? 'apps' : 'services'
+  return item(
+    'residue',
+    '卸载残留',
+    'warn',
+    `发现 ${total} 处卸载残留`,
+    parts.join('\n'),
+    'local',
+    null,
+    {
+      tab: 'system',
+      view
+    }
+  )
 }
 
 function diskItem(facts: HealthFacts): HealthItem {
