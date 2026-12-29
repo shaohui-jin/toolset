@@ -15,6 +15,15 @@ export default defineConfig({
         '@renderer': resolve('src/renderer/src')
       }
     },
-    plugins: [vue()]
+    plugins: [vue()],
+    build: {
+      rollupOptions: {
+        input: {
+          // 主面板 + 复制提示小窗两个独立入口，小窗不加载整个应用 bundle。
+          index: resolve('src/renderer/index.html'),
+          hint: resolve('src/renderer/hint.html')
+        }
+      }
+    }
   }
 })

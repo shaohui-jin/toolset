@@ -5,6 +5,7 @@ import {
   type CertItem,
   type CertStore,
   type ClipItem,
+  type CopyHintPayload,
   type DockerContainer,
   type DockerLogEvent,
   type DockerStatus,
@@ -17,6 +18,8 @@ import {
   type HealthReport,
   type IndexStatus,
   type NetDiagnosis,
+  type OpenToolRequest,
+  type Settings,
   type InstalledApp,
   type ScheduledTask,
   type ServiceItem,
@@ -318,6 +321,28 @@ const toolset: ToolsetApi = {
   healthCheck: (): Promise<Result<HealthReport>> => ipcRenderer.invoke(IPC.healthCheck),
   netDiag: (target: string): Promise<Result<NetDiagnosis>> =>
     ipcRenderer.invoke(IPC.netDiag, target),
+
+  /* 设置与复制提示 */
+  settingsGet: (): Promise<Result<Settings>> => ipcRenderer.invoke(IPC.settingsGet),
+  settingsSet: (patch: Partial<Settings>): Promise<Result<Settings>> =>
+    ipcRenderer.invoke(IPC.settingsSet, patch),
+  onHintShow: (listener: (payload: CopyHintPayload) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, payload: CopyHintPayload): void =>
+      listener(payload)
+    ipcRenderer.on(IPC.hintShow, handler)
+    return () => ipcRenderer.removeListener(IPC.hintShow, handler)
+  },
+  hintLayout: (size: { width: number; height: number }): Promise<void> =>
+    ipcRenderer.invoke(IPC.hintLayout, size),
+  hintHover: (hovered: boolean): Promise<void> => ipcRenderer.invoke(IPC.hintHover, hovered),
+  hintAction: (index: number): Promise<void> => ipcRenderer.invoke(IPC.hintAction, index),
+  hintDismiss: (): Promise<void> => ipcRenderer.invoke(IPC.hintDismiss),
+  onOpenTool: (listener: (request: OpenToolRequest) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, request: OpenToolRequest): void =>
+      listener(request)
+    ipcRenderer.on(IPC.panelOpenTool, handler)
+    return () => ipcRenderer.removeListener(IPC.panelOpenTool, handler)
+  },
 
   /* 系统视图 */
   sysServices: (): Promise<Result<ServiceItem[]>> => ipcRenderer.invoke(IPC.sysServices),

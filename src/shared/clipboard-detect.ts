@@ -19,6 +19,8 @@ export interface ClipAction {
 export interface ClipHint {
   kind: 'json' | 'jwt' | 'url' | 'target'
   title: string
+  /** 光标旁提示小窗用的短标题，比 title 更简短。 */
+  shortTitle: string
   /** 单行摘要，过长的截断；JWT 只露开头。 */
   preview: string
   actions: ClipAction[]
@@ -113,7 +115,8 @@ export function detectClipboard(raw: string): ClipHint | null {
     return {
       kind: 'jwt',
       title: '剪贴板里是一段 JWT',
-      // Token 不在首页露全文，只留前缀。
+      shortTitle: 'JWT · 可解码',
+      // Token 不在提示里露全文，只留前缀。
       preview: previewOf(text, true),
       actions: [{ label: '解码 JWT', toolId: 'text', params: { tool: 'jwt-decode', text } }]
     }
@@ -123,6 +126,7 @@ export function detectClipboard(raw: string): ClipHint | null {
     return {
       kind: 'json',
       title: '剪贴板里是一段 JSON',
+      shortTitle: 'JSON · 可格式化',
       preview: previewOf(text),
       actions: [{ label: '格式化 JSON', toolId: 'text', params: { tool: 'json-format', text } }]
     }
@@ -139,6 +143,7 @@ export function detectClipboard(raw: string): ClipHint | null {
     return {
       kind: 'url',
       title: `剪贴板里是一个链接（${url.hostname}）`,
+      shortTitle: `链接 · ${url.hostname}`,
       preview: previewOf(text),
       actions
     }
@@ -148,6 +153,7 @@ export function detectClipboard(raw: string): ClipHint | null {
     return {
       kind: 'target',
       title: '剪贴板里是一个主机地址',
+      shortTitle: `主机地址 · ${text}`,
       preview: previewOf(text),
       actions: [{ label: '网络诊断', toolId: 'network', params: { target: text } }]
     }

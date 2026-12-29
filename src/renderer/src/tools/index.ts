@@ -157,6 +157,14 @@ export const tools: ToolDef[] = [
     group: '资源',
     icon: 'image',
     load: () => import('../pages/ImagePage.vue')
+  },
+  {
+    id: 'settings',
+    name: '设置',
+    hint: '复制提示样式等本机偏好',
+    group: '通用',
+    icon: 'settings',
+    load: () => import('../pages/SettingsPage.vue')
   }
 ]
 

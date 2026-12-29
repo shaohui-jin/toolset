@@ -986,6 +986,35 @@ export interface FileHashResult {
   md5: string
 }
 
+/* ---------- 设置与复制提示 ---------- */
+
+/** 复制后光标旁提示的样式：卡片带预览，胶囊最简。 */
+export type CopyHintStyle = 'card' | 'pill'
+
+/** 用户偏好，存在 userData/settings.json，只在本机。 */
+export interface Settings {
+  /** 复制后在光标旁显示快捷提示。 */
+  copyHint: boolean
+  copyHintStyle: CopyHintStyle
+}
+
+/** 推给提示小窗的内容。动作只给文案，点击时按序号回传，由主进程校验后执行。 */
+export interface CopyHintPayload {
+  kind: 'json' | 'jwt' | 'url' | 'target'
+  title: string
+  preview: string
+  /** 动作文案，第 0 个为主操作。 */
+  actions: string[]
+  style: CopyHintStyle
+  timeoutMs: number
+}
+
+/** 主进程通知主窗口切页：对应 App.vue 的 openTool(id, params)。 */
+export interface OpenToolRequest {
+  id: string
+  params?: Record<string, string>
+}
+
 /* ---------- 系统视图 ---------- */
 
 export interface ServiceItem {
@@ -1472,6 +1501,22 @@ export interface ToolsetApi {
   /* 网络诊断：DNS、TCP 连通、远端 TLS 证书 */
   netDiag: (target: string) => Promise<Result<NetDiagnosis>>
 
+  /* 设置与复制提示 */
+  settingsGet: () => Promise<Result<Settings>>
+  /** 只传要改的字段，返回合并后的完整设置。 */
+  settingsSet: (patch: Partial<Settings>) => Promise<Result<Settings>>
+  /** 提示小窗用：收到主进程推来的内容后渲染。 */
+  onHintShow: (listener: (payload: CopyHintPayload) => void) => () => void
+  /** 提示小窗渲染完成后上报自身尺寸，主进程据此定位并显示。 */
+  hintLayout: (size: { width: number; height: number }) => Promise<void>
+  /** 鼠标悬停暂停 / 恢复自动消失计时。 */
+  hintHover: (hovered: boolean) => Promise<void>
+  /** 点击第 index 个动作。 */
+  hintAction: (index: number) => Promise<void>
+  hintDismiss: () => Promise<void>
+  /** 主窗口用：提示小窗点了动作，主进程唤起面板并通知切页。 */
+  onOpenTool: (listener: (request: OpenToolRequest) => void) => () => void
+
   /* 系统视图 */
   sysServices: () => Promise<Result<ServiceItem[]>>
   sysStartup: () => Promise<Result<StartupItem[]>>
@@ -1651,6 +1696,14 @@ export const IPC = {
   copyText: 'clip:write',
   healthCheck: 'health:check',
   netDiag: 'net:diag',
+  settingsGet: 'settings:get',
+  settingsSet: 'settings:set',
+  hintShow: 'hint:show',
+  hintLayout: 'hint:layout',
+  hintHover: 'hint:hover',
+  hintAction: 'hint:action',
+  hintDismiss: 'hint:dismiss',
+  panelOpenTool: 'panel:open-tool',
   sysServices: 'sys:services',
   sysStartup: 'sys:startup',
   sysTasks: 'sys:tasks',

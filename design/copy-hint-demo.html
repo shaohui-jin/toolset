@@ -1,0 +1,1508 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>复制即提示 · 交互 Demo</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --ink: #1a1a1a;
+        --muted: #5c5c5c;
+        --faint: #767676;
+        --dim: #a0a0a0;
+        --line: #e3e5e9;
+        --bg: #f1f3f6;
+        --card: #ffffff;
+        --accent: #005fb8;
+        --accent-hover: #1975c5;
+        --accent-soft: #ebf3fc;
+        --accent-line: #a6c8e8;
+        --ok: #0f7b0f;
+        --ok-soft: #e6f4e6;
+        --warn: #8a5a00;
+        --warn-soft: #fff4ce;
+        --danger: #c42b1c;
+        --danger-soft: #fde7e9;
+        --purple: #5b3a99;
+        --purple-soft: #f1ebfa;
+        --teal: #0d6b63;
+        --teal-soft: #e2f4f1;
+        --mono: 'Cascadia Mono', Consolas, 'Courier New', monospace;
+        --sans: 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', '微软雅黑', sans-serif;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+      }
+
+      body {
+        min-height: 100vh;
+        background:
+          radial-gradient(900px 420px at 8% -10%, #dbe9ff 0%, transparent 62%),
+          radial-gradient(800px 380px at 96% 0%, #e2f4f1 0%, transparent 58%), #f1f3f6;
+        color: var(--ink);
+        font-family: var(--sans);
+        font-size: 13px;
+        line-height: 1.6;
+        -webkit-font-smoothing: antialiased;
+        padding: 26px 24px 40px;
+      }
+
+      .wrap {
+        max-width: 1180px;
+        margin: 0 auto;
+      }
+
+      .top {
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 20px;
+        flex-wrap: wrap;
+        margin-bottom: 14px;
+      }
+
+      .top h1 {
+        margin: 0;
+        font-size: 22px;
+        font-weight: 650;
+        letter-spacing: 0.01em;
+      }
+
+      .top h1 span {
+        display: inline-block;
+        margin-left: 8px;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: var(--accent-soft);
+        color: var(--accent);
+        font-size: 12px;
+        font-weight: 600;
+        vertical-align: 3px;
+      }
+
+      .top p {
+        margin: 4px 0 0;
+        color: var(--muted);
+        max-width: 720px;
+      }
+
+      .style-switch {
+        display: inline-flex;
+        gap: 2px;
+        padding: 3px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: #e9ecf1;
+      }
+
+      .style-switch button {
+        height: 28px;
+        padding: 0 12px;
+        border: 0;
+        border-radius: 6px;
+        background: transparent;
+        color: var(--muted);
+        font: inherit;
+        font-size: 12px;
+        cursor: pointer;
+        transition:
+          background 0.15s,
+          color 0.15s;
+      }
+
+      .style-switch button.on {
+        background: var(--card);
+        color: var(--ink);
+        font-weight: 600;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+      }
+
+      /* ---------- 模拟桌面 ---------- */
+      .desktop {
+        position: relative;
+        height: 580px;
+        overflow: hidden;
+        border-radius: 16px;
+        border: 1px solid rgba(255, 255, 255, 0.7);
+        background:
+          radial-gradient(820px 460px at 12% 8%, #cfe2fb 0%, transparent 60%),
+          radial-gradient(760px 420px at 88% 96%, #d6efea 0%, transparent 55%),
+          linear-gradient(135deg, #e4edf9 0%, #eef3fa 48%, #e3f0f2 100%);
+        box-shadow:
+          0 24px 60px rgba(34, 54, 84, 0.16),
+          inset 0 1px 0 rgba(255, 255, 255, 0.8);
+        cursor: none;
+        user-select: none;
+      }
+
+      .desktop-tag {
+        position: absolute;
+        top: 12px;
+        right: 14px;
+        z-index: 2;
+        padding: 3px 9px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.72);
+        color: var(--muted);
+        font-size: 11px;
+        backdrop-filter: blur(6px);
+        pointer-events: none;
+      }
+
+      .doc {
+        position: absolute;
+        top: 44px;
+        left: 44px;
+        width: 57%;
+        min-width: 430px;
+        max-height: calc(100% - 88px);
+        display: flex;
+        flex-direction: column;
+        border-radius: 12px;
+        border: 1px solid rgba(0, 0, 0, 0.08);
+        background: var(--card);
+        box-shadow: 0 18px 44px rgba(28, 42, 66, 0.16);
+        overflow: hidden;
+        transition:
+          filter 0.2s,
+          opacity 0.2s;
+        user-select: text;
+      }
+
+      .doc.dim {
+        filter: saturate(0.85) brightness(0.97);
+        opacity: 0.72;
+      }
+
+      .doc-title {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        height: 36px;
+        padding: 0 12px;
+        border-bottom: 1px solid #eef0f3;
+        background: #fbfcfd;
+        user-select: none;
+      }
+
+      .doc-dots {
+        display: flex;
+        gap: 6px;
+      }
+
+      .doc-dots i {
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        background: #d7dbe1;
+      }
+
+      .doc-name {
+        color: var(--muted);
+        font-size: 12px;
+        font-weight: 600;
+      }
+
+      .doc-kbd {
+        margin-left: auto;
+        color: var(--dim);
+        font-size: 11px;
+      }
+
+      .doc-body {
+        padding: 10px 6px 12px;
+        overflow: auto;
+      }
+
+      .doc-hint {
+        margin: 0 8px 8px;
+        padding: 6px 8px;
+        border-radius: 6px;
+        background: var(--accent-soft);
+        color: #0f4c8f;
+        font-size: 11px;
+        line-height: 1.5;
+        user-select: none;
+      }
+
+      .doc-line {
+        position: relative;
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        padding: 5px 8px;
+        border-radius: 6px;
+        transition: background 0.12s;
+      }
+
+      .doc-line:hover {
+        background: #f5f7fa;
+      }
+
+      .doc-line.selected,
+      .doc-line::selection {
+        background: transparent;
+      }
+
+      .doc-line .no {
+        flex: none;
+        width: 16px;
+        color: var(--dim);
+        font-family: var(--mono);
+        font-size: 11px;
+        text-align: right;
+        user-select: none;
+      }
+
+      .doc-line code {
+        flex: 1;
+        min-width: 0;
+        color: #1f2328;
+        font-family: var(--mono);
+        font-size: 12px;
+        line-height: 1.55;
+        word-break: break-all;
+      }
+
+      .doc-line.sentence code {
+        font-family: var(--sans);
+        font-size: 13px;
+        word-break: normal;
+      }
+
+      .doc-line .kind {
+        flex: none;
+        padding: 0 5px;
+        border-radius: 4px;
+        background: #f0f2f5;
+        color: var(--muted);
+        font-size: 10px;
+        line-height: 16px;
+        user-select: none;
+      }
+
+      ::selection {
+        background: #005fb8;
+        color: #fff;
+      }
+
+      /* ---------- 假光标 ---------- */
+      .cursor {
+        position: absolute;
+        left: 0;
+        top: 0;
+        z-index: 20;
+        width: 20px;
+        height: 24px;
+        pointer-events: none;
+        filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.32));
+        transition: transform 0.06s linear;
+        will-change: transform;
+      }
+
+      /* ---------- 复制提示卡 ---------- */
+      .copy-hint {
+        position: absolute;
+        z-index: 30;
+        display: flex;
+        flex-direction: column;
+        min-width: 230px;
+        max-width: 420px;
+        border-radius: 11px;
+        border: 1px solid rgba(0, 0, 0, 0.1);
+        background: #ffffff;
+        box-shadow:
+          0 14px 34px rgba(15, 28, 48, 0.22),
+          0 2px 6px rgba(15, 28, 48, 0.1);
+        opacity: 0;
+        transform: translateY(4px) scale(0.96);
+        transform-origin: left top;
+        pointer-events: none;
+        transition:
+          opacity 0.14s ease,
+          transform 0.16s cubic-bezier(0.2, 0.9, 0.3, 1.15);
+        cursor: default;
+        overflow: hidden;
+      }
+
+      .copy-hint.show {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+        pointer-events: auto;
+      }
+
+      .copy-hint.flip-x {
+        transform-origin: right top;
+      }
+
+      .copy-hint.flip-y {
+        transform-origin: left bottom;
+      }
+
+      .hint-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 9px 9px 9px 10px;
+      }
+
+      .hint-badge {
+        flex: none;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 30px;
+        height: 30px;
+        border-radius: 8px;
+        background: var(--accent-soft);
+        color: var(--accent);
+        font-family: var(--mono);
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+      }
+
+      .copy-hint[data-kind='jwt'] .hint-badge {
+        background: var(--purple-soft);
+        color: var(--purple);
+        font-size: 10px;
+      }
+
+      .copy-hint[data-kind='url'] .hint-badge {
+        background: var(--teal-soft);
+        color: var(--teal);
+        font-size: 10px;
+      }
+
+      .copy-hint[data-kind='target'] .hint-badge {
+        background: var(--warn-soft);
+        color: var(--warn);
+        font-size: 10px;
+      }
+
+      .hint-text {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+        flex: 1;
+      }
+
+      .hint-title {
+        color: var(--ink);
+        font-size: 13px;
+        font-weight: 600;
+        line-height: 17px;
+        white-space: nowrap;
+      }
+
+      .hint-preview {
+        max-width: 230px;
+        overflow: hidden;
+        color: var(--faint);
+        font-family: var(--mono);
+        font-size: 11px;
+        line-height: 15px;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .hint-acts {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex: none;
+      }
+
+      .hint-act {
+        height: 28px;
+        padding: 0 11px;
+        border: 1px solid transparent;
+        border-radius: 6px;
+        font: inherit;
+        font-size: 12px;
+        font-weight: 600;
+        white-space: nowrap;
+        cursor: pointer;
+        transition:
+          background 0.12s,
+          border-color 0.12s,
+          color 0.12s;
+      }
+
+      .hint-act.primary {
+        background: var(--accent);
+        color: #fff;
+      }
+
+      .hint-act.primary:hover {
+        background: var(--accent-hover);
+      }
+
+      .hint-act.secondary {
+        background: var(--card);
+        border-color: #d5d9df;
+        color: var(--ink);
+        font-weight: 500;
+      }
+
+      .hint-act.secondary:hover {
+        background: #f3f5f8;
+      }
+
+      .hint-close {
+        flex: none;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 22px;
+        height: 22px;
+        border: 0;
+        border-radius: 5px;
+        background: transparent;
+        color: var(--dim);
+        font-size: 15px;
+        line-height: 1;
+        cursor: pointer;
+      }
+
+      .hint-close:hover {
+        background: #f0f2f5;
+        color: var(--ink);
+      }
+
+      .hint-timer {
+        height: 2px;
+        background: rgba(0, 95, 184, 0.12);
+      }
+
+      .hint-timer i {
+        display: block;
+        height: 100%;
+        background: var(--accent);
+        transform-origin: left center;
+      }
+
+      /* 胶囊模式：去掉预览与次要动作，只留一行 */
+      .copy-hint.pill .hint-preview,
+      .copy-hint.pill .hint-act.secondary {
+        display: none;
+      }
+
+      .copy-hint.pill {
+        min-width: 0;
+      }
+
+      .copy-hint.pill .hint-row {
+        padding: 6px 6px 6px 8px;
+        gap: 8px;
+      }
+
+      .copy-hint.pill .hint-badge {
+        width: 24px;
+        height: 24px;
+        border-radius: 6px;
+        font-size: 10px;
+      }
+
+      .copy-hint.pill .hint-title {
+        font-size: 12px;
+      }
+
+      .copy-hint.pill .hint-act {
+        height: 24px;
+        padding: 0 9px;
+      }
+
+      /* ---------- 模拟工具集面板 ---------- */
+      .panel {
+        position: absolute;
+        top: 16px;
+        right: 16px;
+        bottom: 16px;
+        z-index: 28;
+        width: 410px;
+        max-width: calc(100% - 32px);
+        display: flex;
+        flex-direction: column;
+        border-radius: 12px;
+        border: 1px solid rgba(0, 0, 0, 0.1);
+        background: #fafafa;
+        box-shadow: 0 24px 60px rgba(20, 34, 58, 0.28);
+        overflow: hidden;
+        opacity: 0;
+        transform: translateX(24px) scale(0.985);
+        pointer-events: none;
+        transition:
+          opacity 0.18s ease,
+          transform 0.22s cubic-bezier(0.2, 0.9, 0.3, 1);
+        cursor: default;
+      }
+
+      .panel.open {
+        opacity: 1;
+        transform: translateX(0) scale(1);
+        pointer-events: auto;
+      }
+
+      .panel-head {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 10px 12px;
+        border-bottom: 1px solid #e9ebee;
+        background: #fff;
+        user-select: none;
+      }
+
+      .panel-ico {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 22px;
+        height: 22px;
+        border-radius: 6px;
+        background: var(--accent-soft);
+        color: var(--accent);
+        font-family: var(--mono);
+        font-size: 11px;
+        font-weight: 700;
+      }
+
+      .panel-head b {
+        font-size: 13px;
+        font-weight: 600;
+      }
+
+      .panel-head .crumb {
+        color: var(--dim);
+        font-size: 11px;
+      }
+
+      .panel-close {
+        margin-left: auto;
+        height: 24px;
+        padding: 0 10px;
+        border: 1px solid #d5d9df;
+        border-radius: 5px;
+        background: #fff;
+        color: var(--ink);
+        font: inherit;
+        font-size: 12px;
+        cursor: pointer;
+      }
+
+      .panel-close:hover {
+        background: #f3f5f8;
+      }
+
+      .panel-body {
+        flex: 1;
+        min-height: 0;
+        overflow: auto;
+        padding: 12px;
+        user-select: text;
+      }
+
+      .panel-from {
+        margin: 0 0 10px;
+        color: var(--faint);
+        font-size: 11px;
+        user-select: none;
+      }
+
+      .panel-work {
+        border: 1px solid #e4e7eb;
+        border-radius: 8px;
+        background: #fff;
+        padding: 10px 12px;
+      }
+
+      .panel-work-head {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 8px;
+        user-select: none;
+      }
+
+      .panel-work-head b {
+        font-size: 13px;
+      }
+
+      .panel-work-head span {
+        color: var(--faint);
+        font-size: 11px;
+      }
+
+      .panel-pre {
+        margin: 0;
+        padding: 10px;
+        border-radius: 6px;
+        background: #f7f8fa;
+        border: 1px solid #eef0f3;
+        color: #202020;
+        font-family: var(--mono);
+        font-size: 12px;
+        line-height: 1.6;
+        white-space: pre-wrap;
+        word-break: break-all;
+      }
+
+      .panel-label {
+        margin: 10px 0 4px;
+        color: var(--faint);
+        font-size: 11px;
+        font-weight: 600;
+        user-select: none;
+      }
+
+      .panel-facts {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+        margin-bottom: 10px;
+      }
+
+      .panel-fact {
+        padding: 7px 9px;
+        border: 1px solid #e8eaee;
+        border-radius: 6px;
+        background: #fff;
+        color: var(--muted);
+        font-size: 11px;
+      }
+
+      .panel-fact b {
+        display: block;
+        margin-top: 1px;
+        color: var(--ink);
+        font-size: 13px;
+        font-weight: 600;
+        word-break: break-all;
+      }
+
+      .panel-fact b.ok {
+        color: var(--ok);
+      }
+
+      .panel-fact b.warn {
+        color: var(--warn);
+      }
+
+      .panel-row {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        padding: 4px 0;
+        border-bottom: 1px dashed #eceef1;
+        font-size: 12px;
+      }
+
+      .panel-row:last-child {
+        border-bottom: 0;
+      }
+
+      .panel-row span {
+        flex: none;
+        width: 56px;
+        color: var(--faint);
+        font-size: 11px;
+      }
+
+      .panel-row code {
+        color: var(--ink);
+        font-family: var(--mono);
+        font-size: 12px;
+        word-break: break-all;
+      }
+
+      .panel-foot {
+        margin: 10px 0 0;
+        color: var(--dim);
+        font-size: 11px;
+        line-height: 1.6;
+        user-select: none;
+      }
+
+      /* ---------- toast ---------- */
+      .toast {
+        position: absolute;
+        left: 50%;
+        bottom: 22px;
+        z-index: 35;
+        padding: 7px 14px;
+        border-radius: 999px;
+        background: rgba(28, 32, 38, 0.9);
+        color: #fff;
+        font-size: 12px;
+        white-space: nowrap;
+        opacity: 0;
+        transform: translate(-50%, 8px);
+        pointer-events: none;
+        transition:
+          opacity 0.18s,
+          transform 0.18s;
+        cursor: default;
+      }
+
+      .toast.show {
+        opacity: 1;
+        transform: translate(-50%, 0);
+      }
+
+      /* ---------- 场景按钮 ---------- */
+      .scenarios {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 14px;
+      }
+
+      .scenarios .sc-label {
+        color: var(--muted);
+        font-size: 12px;
+        margin-right: 4px;
+      }
+
+      .sc-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 32px;
+        padding: 0 12px;
+        border: 1px solid #d5d9df;
+        border-radius: 7px;
+        background: #fff;
+        color: var(--ink);
+        font: inherit;
+        font-size: 12px;
+        cursor: pointer;
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+        transition:
+          background 0.12s,
+          border-color 0.12s,
+          transform 0.08s;
+      }
+
+      .sc-btn:hover {
+        background: #f6f8fb;
+        border-color: #b9c0ca;
+      }
+
+      .sc-btn:active {
+        transform: translateY(1px);
+      }
+
+      .sc-btn i {
+        font-style: normal;
+        padding: 1px 6px;
+        border-radius: 4px;
+        background: #f0f2f5;
+        color: var(--muted);
+        font-family: var(--mono);
+        font-size: 10px;
+        font-weight: 600;
+      }
+
+      .sc-btn.quiet i {
+        background: #eef0f3;
+        color: var(--faint);
+      }
+
+      /* ---------- 规则说明 ---------- */
+      .notes {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 12px;
+        margin-top: 18px;
+      }
+
+      .note {
+        padding: 12px 14px;
+        border: 1px solid #e1e4e9;
+        border-radius: 10px;
+        background: rgba(255, 255, 255, 0.82);
+      }
+
+      .note h3 {
+        margin: 0 0 4px;
+        font-size: 13px;
+        font-weight: 650;
+      }
+
+      .note p {
+        margin: 0;
+        color: var(--muted);
+        font-size: 12px;
+        line-height: 1.65;
+      }
+
+      .note code {
+        padding: 0 4px;
+        border-radius: 3px;
+        background: #eef0f3;
+        font-family: var(--mono);
+        font-size: 11px;
+      }
+
+      @media (max-width: 900px) {
+        .notes {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+
+        .doc {
+          width: calc(100% - 88px);
+          min-width: 0;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <header class="top">
+        <div>
+          <h1>复制即提示 <span>交互 Demo</span></h1>
+          <p>
+            在任意程序里复制内容后，鼠标旁边弹出一张小卡片，给出下一步动作。在下面的模拟桌面里移动鼠标选好位置，点场景按钮，或直接选中文字按 Ctrl+C 试试。
+          </p>
+        </div>
+        <div class="style-switch" role="group" aria-label="提示样式">
+          <button type="button" data-style="card" class="on">卡片 · 带预览</button>
+          <button type="button" data-style="pill">胶囊 · 最简</button>
+        </div>
+      </header>
+
+      <main class="desktop" id="desktop">
+        <span class="desktop-tag">模拟桌面 · 只是演示，不是真实系统弹窗</span>
+
+        <div class="doc" id="doc">
+          <div class="doc-title">
+            <div class="doc-dots"><i></i><i></i><i></i></div>
+            <span class="doc-name">周报草稿.md</span>
+            <span class="doc-kbd">选中文字按 Ctrl+C · 或点下方场景按钮</span>
+          </div>
+          <div class="doc-body" id="docBody">
+            <p class="doc-hint">
+              下面几行是「刚从别处复制过的内容」。选中任意一行按 Ctrl+C，提示会出现在你鼠标最后停留的位置。
+            </p>
+          </div>
+        </div>
+
+        <!-- 假光标 -->
+        <div class="cursor" id="cursor" aria-hidden="true">
+          <svg viewBox="0 0 20 24" width="20" height="24">
+            <path
+              d="M2 1.5 17.2 12l-6.4 1.1 3.3 6.9-2.6 1.2-3.3-6.9L3.2 18.6z"
+              fill="#ffffff"
+              stroke="#1b1b1b"
+              stroke-width="1.4"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </div>
+
+        <!-- 复制提示卡 -->
+        <div class="copy-hint" id="copyHint" role="dialog" aria-label="复制后快捷操作"></div>
+
+        <!-- 模拟工具集面板 -->
+        <aside class="panel" id="panel" aria-label="工具集面板（模拟）">
+          <div class="panel-head">
+            <span class="panel-ico" id="panelIco">{ }</span>
+            <b id="panelTitle">文本实验台</b>
+            <span class="crumb" id="panelCrumb">随手 / 文本实验台</span>
+            <button type="button" class="panel-close" id="panelClose">关闭</button>
+          </div>
+          <div class="panel-body" id="panelBody"></div>
+        </aside>
+
+        <div class="toast" id="toast" role="status"></div>
+      </main>
+
+      <div class="scenarios" id="scenarios">
+        <span class="sc-label">模拟一次复制：</span>
+        <button class="sc-btn" type="button" data-key="json"><i>{ }</i>复制 JSON</button>
+        <button class="sc-btn" type="button" data-key="jwt"><i>JWT</i>复制 JWT</button>
+        <button class="sc-btn" type="button" data-key="url"><i>URL</i>复制带编码的链接</button>
+        <button class="sc-btn" type="button" data-key="target"><i>host</i>复制 localhost:3000</button>
+        <button class="sc-btn quiet" type="button" data-key="plain"><i>文本</i>复制普通文本</button>
+        <button class="sc-btn quiet" type="button" data-key="secret"><i>敏感</i>复制密码行</button>
+      </div>
+
+      <section class="notes">
+        <div class="note">
+          <h3>什么时候出现</h3>
+          <p>
+            复制后 0.5 秒内识别，仅当内容是 JSON、JWT、http(s) 链接或
+            <code>host:port</code> 才出现。普通文本、密码类敏感内容不出现；工具集面板自己在最前面时也不弹。
+          </p>
+        </div>
+        <div class="note">
+          <h3>出现在哪里</h3>
+          <p>
+            鼠标位置右下方约 14px；靠近屏幕边缘时自动翻到左侧或上方。小窗不抢焦点，不打断你正在输入的程序；点动作才会唤起主面板。
+          </p>
+        </div>
+        <div class="note">
+          <h3>怎么消失</h3>
+          <p>
+            6 秒自动消失（底部细条显示剩余时间），鼠标停在卡片上暂停计时；<code>×</code>、<code>Esc</code>
+            或下一次复制会替换掉旧的。
+          </p>
+        </div>
+        <div class="note">
+          <h3>隐私与实现</h3>
+          <p>
+            识别只在内存里做，不写历史；JWT 不进剪贴板历史，提示里只露前缀。真实实现是一个无边框、置顶、不抢焦点的小窗口，不是系统 Toast。
+          </p>
+        </div>
+      </section>
+    </div>
+
+    <script>
+      ;(function () {
+        const desktop = document.getElementById('desktop')
+        const doc = document.getElementById('doc')
+        const docBody = document.getElementById('docBody')
+        const cursor = document.getElementById('cursor')
+        const hintEl = document.getElementById('copyHint')
+        const panel = document.getElementById('panel')
+        const panelBody = document.getElementById('panelBody')
+        const panelTitle = document.getElementById('panelTitle')
+        const panelIco = document.getElementById('panelIco')
+        const panelCrumb = document.getElementById('panelCrumb')
+        const toastEl = document.getElementById('toast')
+
+        const HINT_MS = 6000
+        let hintStyle = 'card'
+        let hintState = null
+        let hintInfo = null
+        let anchor = { x: 0, y: 0 }
+        let toastTimer = null
+
+        function b64u(text) {
+          return btoa(unescape(encodeURIComponent(text)))
+            .replace(/\+/g, '-')
+            .replace(/\//g, '_')
+            .replace(/=+$/, '')
+        }
+
+        function decodeB64u(part) {
+          const base = part.replace(/-/g, '+').replace(/_/g, '/')
+          const padded = base + '='.repeat((4 - (base.length % 4)) % 4)
+          const bin = atob(padded)
+          const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0))
+          return new TextDecoder('utf-8').decode(bytes)
+        }
+
+        const JWT_TEXT =
+          b64u(JSON.stringify({ alg: 'HS256', typ: 'JWT' })) +
+          '.' +
+          b64u(JSON.stringify({ sub: '10086', name: '店铺', iat: 1798500000 })) +
+          '.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c'
+
+        const SCENARIOS = {
+          json: { kind: 'json', tag: 'JSON', text: '{"name":"店铺","ok":true,"items":[1,2,3]}' },
+          jwt: { kind: 'jwt', tag: 'JWT', text: JWT_TEXT },
+          url: {
+            kind: 'url',
+            tag: 'URL',
+            text: 'https://api.example.com/orders?q=%E5%BA%97%E9%93%BA&page=2'
+          },
+          target: { kind: 'target', tag: 'host', text: 'localhost:3000' },
+          plain: { kind: 'plain', tag: '普通', text: '明天上午十点开评审会，记得带上周报草稿。' },
+          secret: { kind: 'secret', tag: '密码', text: 'password=MySecret123!' }
+        }
+
+        const HOST_PORT =
+          /^(?:localhost|(?:\d{1,3}\.){3}\d{1,3}|(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}):(\d{1,5})$/i
+
+        function oneLine(text) {
+          return text.replace(/\s+/g, ' ').trim()
+        }
+
+        function isJwt(text) {
+          const parts = text.split('.')
+          if (parts.length !== 3 || !parts[0] || !parts[1]) return false
+          if (!/^[A-Za-z0-9_-]+$/.test(parts[0]) || !/^[A-Za-z0-9_-]+$/.test(parts[1])) return false
+          try {
+            const head = JSON.parse(decodeB64u(parts[0]))
+            const body = JSON.parse(decodeB64u(parts[1]))
+            return Boolean(head && typeof head === 'object' && typeof head.alg === 'string' && body)
+          } catch (err) {
+            return false
+          }
+        }
+
+        function parseUrl(text) {
+          if (!/^https?:\/\/\S+$/i.test(text)) return null
+          try {
+            const url = new URL(text)
+            return url.hostname ? url : null
+          } catch (err) {
+            return null
+          }
+        }
+
+        function detect(raw) {
+          const text = raw.trim()
+          if (!text) return null
+          if (isJwt(text)) {
+            return {
+              kind: 'jwt',
+              badge: 'JWT',
+              title: 'JWT · 可解码',
+              preview: text.slice(0, 16) + '…',
+              actions: [{ label: '解码 JWT', act: 'jwt-decode', primary: true }]
+            }
+          }
+          if (text[0] === '{' || text[0] === '[') {
+            try {
+              const value = JSON.parse(text)
+              if (value && typeof value === 'object') {
+                return {
+                  kind: 'json',
+                  badge: '{ }',
+                  title: 'JSON · 可格式化',
+                  preview: oneLine(text).slice(0, 44) + '…',
+                  actions: [{ label: '格式化 JSON', act: 'json-format', primary: true }]
+                }
+              }
+            } catch (err) {
+              /* 不是 JSON，继续往下认 */
+            }
+          }
+          const url = parseUrl(text)
+          if (url) {
+            const actions = [{ label: '网络诊断', act: 'net', primary: true }]
+            if (/%[0-9a-f]{2}/i.test(text)) {
+              actions.push({ label: '解码 URL', act: 'url-decode', primary: false })
+            }
+            return {
+              kind: 'url',
+              badge: 'URL',
+              title: '链接 · ' + url.hostname,
+              preview: oneLine(text).slice(0, 44) + '…',
+              actions
+            }
+          }
+          if (HOST_PORT.test(text)) {
+            const port = Number(text.split(':').pop())
+            if (port >= 1 && port <= 65535) {
+              return {
+                kind: 'target',
+                badge: '主机',
+                title: '主机地址 · ' + text,
+                preview: 'TCP 端口 ' + port,
+                actions: [{ label: '网络诊断', act: 'net', primary: true }]
+              }
+            }
+          }
+          return null
+        }
+
+        /* ---------- 模拟文档内容 ---------- */
+        const LINES = [
+          { key: 'json', label: 'JSON' },
+          { key: 'jwt', label: 'JWT' },
+          { key: 'url', label: 'URL' },
+          { key: 'target', label: 'host:port' },
+          { key: 'plain', label: '普通文本', sentence: true },
+          { key: 'secret', label: '密码行' }
+        ]
+
+        const frag = document.createDocumentFragment()
+        LINES.forEach(function (line, index) {
+          const scenario = SCENARIOS[line.key]
+          const row = document.createElement('div')
+          row.className = 'doc-line' + (line.sentence ? ' sentence' : '')
+          const no = document.createElement('span')
+          no.className = 'no'
+          no.textContent = String(index + 1)
+          const code = document.createElement('code')
+          code.textContent = scenario.text
+          const kind = document.createElement('span')
+          kind.className = 'kind'
+          kind.textContent = line.label
+          row.appendChild(no)
+          row.appendChild(code)
+          row.appendChild(kind)
+          frag.appendChild(row)
+        })
+        docBody.appendChild(frag)
+
+        /* ---------- 假光标 ---------- */
+        function setAnchor(x, y) {
+          const rect = desktop.getBoundingClientRect()
+          anchor.x = Math.max(8, Math.min(rect.width - 8, x))
+          anchor.y = Math.max(8, Math.min(rect.height - 8, y))
+          cursor.style.transform =
+            'translate(' + (anchor.x - 2) + 'px, ' + (anchor.y - 1) + 'px)'
+        }
+
+        setAnchor(desktop.clientWidth * 0.62, desktop.clientHeight * 0.42)
+
+        desktop.addEventListener('pointermove', function (event) {
+          const rect = desktop.getBoundingClientRect()
+          setAnchor(event.clientX - rect.left, event.clientY - rect.top)
+        })
+
+        desktop.addEventListener('pointerdown', function (event) {
+          if (hintEl.contains(event.target) || panel.contains(event.target)) return
+          const rect = desktop.getBoundingClientRect()
+          setAnchor(event.clientX - rect.left, event.clientY - rect.top)
+        })
+
+        /* ---------- 提示卡 ---------- */
+        function hideHint() {
+          if (hintState && hintState.raf) cancelAnimationFrame(hintState.raf)
+          hintState = null
+          hintEl.classList.remove('show')
+        }
+
+        function placeHint() {
+          const dw = desktop.clientWidth
+          const dh = desktop.clientHeight
+          const w = hintEl.offsetWidth
+          const h = hintEl.offsetHeight
+          let left = anchor.x + 14
+          let top = anchor.y + 18
+          let flipX = false
+          let flipY = false
+          if (left + w > dw - 12) {
+            left = anchor.x - w - 14
+            flipX = true
+          }
+          if (top + h > dh - 12) {
+            top = anchor.y - h - 14
+            flipY = true
+          }
+          left = Math.max(8, Math.min(left, dw - w - 8))
+          top = Math.max(8, Math.min(top, dh - h - 8))
+          hintEl.style.left = left + 'px'
+          hintEl.style.top = top + 'px'
+          hintEl.classList.toggle('flip-x', flipX)
+          hintEl.classList.toggle('flip-y', flipY)
+        }
+
+        function renderHint() {
+          if (!hintInfo) return
+          const info = hintInfo
+          hintEl.dataset.kind = info.kind
+          hintEl.className = 'copy-hint' + (hintStyle === 'pill' ? ' pill' : '') + ' show'
+
+          let html = ''
+          html += '<div class="hint-row">'
+          html += '<span class="hint-badge">' + info.badge + '</span>'
+          html += '<div class="hint-text">'
+          html += '<b class="hint-title">' + info.title + '</b>'
+          html += '<span class="hint-preview">' + escapeHtml(info.preview) + '</span>'
+          html += '</div>'
+          html += '<div class="hint-acts">'
+          info.actions.forEach(function (action, index) {
+            const cls = action.primary ? 'primary' : 'secondary'
+            html +=
+              '<button type="button" class="hint-act ' +
+              cls +
+              '" data-action="' +
+              index +
+              '">' +
+              action.label +
+              '</button>'
+          })
+          html += '</div>'
+          html += '<button type="button" class="hint-close" data-close="1" aria-label="关闭">×</button>'
+          html += '</div>'
+          html +=
+            '<div class="hint-timer"><i style="transform:scaleX(1)"></i></div>'
+
+          hintEl.innerHTML = html
+          placeHint()
+          startTimer()
+        }
+
+        function startTimer() {
+          if (hintState && hintState.raf) cancelAnimationFrame(hintState.raf)
+          const bar = hintEl.querySelector('.hint-timer i')
+          const state = { remaining: HINT_MS, last: performance.now(), paused: false, raf: 0 }
+          hintState = state
+
+          function step(now) {
+            if (hintState !== state) return
+            const dt = now - state.last
+            state.last = now
+            if (!state.paused) state.remaining -= dt
+            const ratio = Math.max(0, state.remaining / HINT_MS)
+            if (bar) bar.style.transform = 'scaleX(' + ratio + ')'
+            if (state.remaining <= 0) {
+              hideHint()
+              return
+            }
+            state.raf = requestAnimationFrame(step)
+          }
+
+          state.raf = requestAnimationFrame(step)
+        }
+
+        hintEl.addEventListener('pointerenter', function () {
+          if (!hintState) return
+          hintState.paused = true
+          hintState.last = performance.now()
+        })
+
+        hintEl.addEventListener('pointerleave', function () {
+          if (!hintState) return
+          hintState.paused = false
+          hintState.last = performance.now()
+        })
+
+        hintEl.addEventListener('click', function (event) {
+          const close = event.target.closest('[data-close]')
+          if (close) {
+            hideHint()
+            return
+          }
+          const act = event.target.closest('[data-action]')
+          if (!act || !hintInfo) return
+          const action = hintInfo.actions[Number(act.dataset.action)]
+          if (!action) return
+          const text = hintInfo.text
+          hideHint()
+          openResult(action, text)
+        })
+
+        function showToast(message) {
+          toastEl.textContent = message
+          toastEl.classList.add('show')
+          if (toastTimer) clearTimeout(toastTimer)
+          toastTimer = setTimeout(function () {
+            toastEl.classList.remove('show')
+          }, 2400)
+        }
+
+        function handleCopied(text) {
+          const trimmed = text.trim()
+          const info = detect(trimmed)
+          if (!info) {
+            hideHint()
+            const secret = /(?:password|passwd|pwd|secret|token)\s*[:=]/i.test(trimmed)
+            showToast(
+              secret
+                ? '命中敏感规则：不提示，也不写入剪贴板历史'
+                : '不是可识别的格式：不打扰'
+            )
+            return
+          }
+          hintInfo = Object.assign({}, info, { text: trimmed })
+          renderHint()
+        }
+
+        /* ---------- 模拟面板结果 ---------- */
+        function escapeHtml(text) {
+          return String(text)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+        }
+
+        function closePanel() {
+          panel.classList.remove('open')
+          doc.classList.remove('dim')
+        }
+
+        function openResult(action, text) {
+          let title = '文本实验台'
+          let crumb = '随手 / 文本实验台'
+          let ico = '{ }'
+          let body = ''
+
+          if (action.act === 'json-format') {
+            let pretty = text
+            try {
+              pretty = JSON.stringify(JSON.parse(text), null, 2)
+            } catch (err) {
+              pretty = text
+            }
+            title = '文本实验台'
+            ico = '{ }'
+            body +=
+              '<p class="panel-from">来自剪贴板识别 · 已自动填入并执行，不用再粘贴和点按钮</p>'
+            body += '<div class="panel-work">'
+            body +=
+              '<div class="panel-work-head"><b>JSON 格式化</b><span>校验并展开，中文保持原文</span></div>'
+            body += '<pre class="panel-pre">' + escapeHtml(pretty) + '</pre>'
+            body += '</div>'
+          } else if (action.act === 'jwt-decode') {
+            const parts = text.split('.')
+            let header = '{}'
+            let payload = '{}'
+            try {
+              header = JSON.stringify(JSON.parse(decodeB64u(parts[0])), null, 2)
+              payload = JSON.stringify(JSON.parse(decodeB64u(parts[1])), null, 2)
+            } catch (err) {
+              /* 示意 */
+            }
+            title = '文本实验台'
+            ico = 'JWT'
+            body +=
+              '<p class="panel-from">来自剪贴板识别 · 只解析 header 和 payload，不校验密钥</p>'
+            body += '<div class="panel-work">'
+            body +=
+              '<div class="panel-work-head"><b>JWT 解码</b><span>不校验签名、不写入剪贴板历史</span></div>'
+            body += '<div class="panel-label">header</div>'
+            body += '<pre class="panel-pre">' + escapeHtml(header) + '</pre>'
+            body += '<div class="panel-label">payload</div>'
+            body += '<pre class="panel-pre">' + escapeHtml(payload) + '</pre>'
+            body += '</div>'
+          } else if (action.act === 'url-decode') {
+            let decoded = text
+            try {
+              decoded = decodeURIComponent(text)
+            } catch (err) {
+              /* 示意 */
+            }
+            title = '文本实验台'
+            ico = 'URL'
+            body += '<p class="panel-from">来自剪贴板识别 · 已自动填入并执行</p>'
+            body += '<div class="panel-work">'
+            body +=
+              '<div class="panel-work-head"><b>URL 解码</b><span>decodeURIComponent</span></div>'
+            body += '<pre class="panel-pre">' + escapeHtml(decoded) + '</pre>'
+            body += '</div>'
+          } else {
+            title = '网络诊断'
+            crumb = '随手 / 网络诊断'
+            ico = 'NET'
+            let host = ''
+            let port = 443
+            let tls = true
+            if (/^https?:\/\//i.test(text)) {
+              const url = new URL(text)
+              host = url.hostname
+              port = Number(url.port) || (url.protocol === 'http:' ? 80 : 443)
+              tls = url.protocol === 'https:'
+            } else {
+              host = text.split(':')[0]
+              port = Number(text.split(':')[1]) || 443
+              tls = port === 443
+            }
+            const local = host === 'localhost' || host === '127.0.0.1'
+            body +=
+              '<p class="panel-from">来自剪贴板识别 · 已带入目标并自动开始诊断（以下为示意数据）</p>'
+            body += '<div class="panel-facts">'
+            body +=
+              '<div class="panel-fact">目标<b>' + escapeHtml(host + ':' + port) + '</b></div>'
+            body +=
+              '<div class="panel-fact">DNS<b>' +
+              (local ? '1 个地址' : '2 个地址') +
+              '</b></div>'
+            body +=
+              '<div class="panel-fact">TCP<b class="ok">' +
+              (local ? '2 ms' : '198 ms') +
+              '</b></div>'
+            body +=
+              '<div class="panel-fact">TLS<b class="' +
+              (tls ? 'ok' : '') +
+              '">' +
+              (tls ? '剩余 56 天' : '未检测') +
+              '</b></div>'
+            body += '</div>'
+            body += '<div class="panel-work">'
+            body += '<div class="panel-label">DNS 解析</div>'
+            body +=
+              '<div class="panel-row"><span>IPv4</span><code>' +
+              (local ? '127.0.0.1' : '104.20.23.154') +
+              '</code></div>'
+            if (!local) {
+              body +=
+                '<div class="panel-row"><span>IPv4</span><code>172.66.147.243</code></div>'
+            }
+            body += '<div class="panel-label">TCP 连通</div>'
+            body +=
+              '<div class="panel-row"><span>结果</span><code>端口可达，' +
+              (local ? '2' : '198') +
+              ' ms</code></div>'
+            body += '<div class="panel-label">TLS 证书</div>'
+            if (tls) {
+              body +=
+                '<div class="panel-row"><span>协议</span><code>TLSv1.3 · TLS_AES_256_GCM_SHA384</code></div>'
+              body +=
+                '<div class="panel-row"><span>主题</span><code>CN=' + escapeHtml(host) + '</code></div>'
+              body +=
+                '<div class="panel-row"><span>颁发者</span><code>CN=Cloudflare TLS Issuing ECC CA 3, O=SSL Corporation</code></div>'
+              body +=
+                '<div class="panel-row"><span>有效期</span><code>剩余 56 天</code></div>'
+            } else {
+              body += '<div class="panel-row"><span>结果</span><code>端口不是 HTTPS，未做 TLS 握手</code></div>'
+            }
+            body += '</div>'
+            body +=
+              '<p class="panel-foot">真实应用会切到「随手 / 网络诊断」并自动执行 DNS、TCP 与 TLS 探测，结果来自本机实测。</p>'
+          }
+
+          panelTitle.textContent = title
+          panelCrumb.textContent = crumb
+          panelIco.textContent = ico
+          panelBody.innerHTML = body
+          doc.classList.add('dim')
+          panel.classList.add('open')
+        }
+
+        document.getElementById('panelClose').addEventListener('click', closePanel)
+
+        /* ---------- 场景按钮与真实 Ctrl+C ---------- */
+        document.getElementById('scenarios').addEventListener('click', function (event) {
+          const btn = event.target.closest('.sc-btn')
+          if (!btn) return
+          const scenario = SCENARIOS[btn.dataset.key]
+          if (!scenario) return
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(scenario.text).catch(function () {})
+          }
+          closePanel()
+          handleCopied(scenario.text)
+        })
+
+        document.addEventListener('copy', function () {
+          const selection = window.getSelection()
+          const text = selection ? selection.toString() : ''
+          if (!text.trim()) return
+          handleCopied(text)
+        })
+
+        document.addEventListener('keydown', function (event) {
+          if (event.key === 'Escape') {
+            hideHint()
+            closePanel()
+          }
+        })
+
+        /* ---------- 样式切换 ---------- */
+        document.querySelectorAll('.style-switch button').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            hintStyle = btn.dataset.style
+            document.querySelectorAll('.style-switch button').forEach(function (item) {
+              item.classList.toggle('on', item === btn)
+            })
+            if (hintInfo && hintEl.classList.contains('show')) renderHint()
+          })
+        })
+
+        /* ---------- 窗口尺寸变化时重新贴边 ---------- */
+        window.addEventListener('resize', function () {
+          if (hintInfo && hintEl.classList.contains('show')) placeHint()
+        })
+      })()
+    </script>
+  </body>
+</html>

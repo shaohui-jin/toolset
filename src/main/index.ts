@@ -6,6 +6,7 @@ import {
   Menu,
   ipcMain,
   Notification,
+  screen,
   shell,
   type Rectangle
 } from 'electron'
@@ -28,7 +29,10 @@ import {
   type ProxyEditInput,
   type Result
 } from '../shared/contract'
+import { detectClipboard } from '../shared/clipboard-detect'
 import * as disk from './disk'
+import * as copyHint from './copy-hint'
+import * as settings from './settings'
 import * as jenkins from './jenkins'
 import * as projects from './projects'
 import * as recommend from './recommend'
@@ -50,6 +54,7 @@ import {
   setupTray,
   teardownTray,
   refreshTrayMenu,
+  showPanel,
   PANEL_WIDTH,
   PANEL_HEIGHT,
   PANEL_MIN_WIDTH,
@@ -345,6 +350,42 @@ function setupIndexStore(): void {
     },
     file: () => file
   })
+}
+
+/** 本机用户偏好落到 userData/settings.json。 */
+function setupSettingsStore(): void {
+  const file = join(app.getPath('userData'), 'settings.json')
+  settings.useSettingsStore({
+    read: async () => JSON.parse(await readFile(file, 'utf8')) as unknown,
+    write: async (value) => {
+      mkdirSync(dirname(file), { recursive: true })
+      await writeFile(file, JSON.stringify(value, null, 2), 'utf8')
+    }
+  })
+}
+
+/** 主面板窗口；复制提示点动作时要靠它唤起面板并通知切页。 */
+let panelWindow: BrowserWindow | null = null
+
+/**
+ * 复制命中快捷提示时调用。
+ *
+ * 面板自己在最前台时不弹：用户在本应用里复制（比如复制哈希）不需要提示。
+ */
+function maybeShowCopyHint(text: string): void {
+  const preference = settings.get()
+  if (!preference.copyHint) return
+  if (
+    panelWindow &&
+    !panelWindow.isDestroyed() &&
+    panelWindow.isVisible() &&
+    panelWindow.isFocused()
+  ) {
+    return
+  }
+  const hint = detectClipboard(text)
+  if (!hint) return
+  copyHint.show(hint, preference.copyHintStyle, screen.getCursorScreenPoint())
 }
 
 function handle<T>(
@@ -1002,6 +1043,22 @@ function registerIpc(): void {
       if (!win.isDestroyed()) win.webContents.send(IPC.updateChanged, state)
     }
   })
+  /* ---- 设置与复制提示小窗 ---- */
+  handle(IPC.settingsGet, async () => settings.get())
+  handle(IPC.settingsSet, async (payload) => settings.update(payload))
+  ipcMain.handle(IPC.hintLayout, (_event, payload: unknown) => {
+    copyHint.layout(payload)
+  })
+  ipcMain.handle(IPC.hintHover, (_event, payload: unknown) => {
+    copyHint.hover(payload)
+  })
+  ipcMain.handle(IPC.hintAction, (_event, payload: unknown) => {
+    copyHint.action(payload)
+  })
+  ipcMain.handle(IPC.hintDismiss, () => {
+    copyHint.hide()
+  })
+
   ipcMain.handle(IPC.windowMinimize, (event) => {
     BrowserWindow.fromWebContents(event.sender)?.minimize()
   })
@@ -1111,7 +1168,7 @@ function createWindow(): BrowserWindow {
   return win
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   // Windows 上不加这句，Notification 根本不弹（任务栏也会显示 electron 而不是应用名）。
   app.setAppUserModelId('com.shaohui.toolset')
   setupMigrateLogStore()
@@ -1121,9 +1178,16 @@ app.whenReady().then(() => {
   setupProxyStore()
   setupClipStore()
   setupIndexStore()
+  setupSettingsStore()
+  // 剪贴板监听在后面启动，先读一次偏好，第一条提示才会用对样式。
+  await settings.load()
   registerIpc()
 
   const win = createWindow()
+  panelWindow = win
+  win.on('closed', () => {
+    if (panelWindow === win) panelWindow = null
+  })
 
   // 托盘与全局快捷键。窗口关掉只是隐藏，只有托盘菜单的「退出」才真退。
   setupTray(win, {
@@ -1146,11 +1210,21 @@ app.whenReady().then(() => {
    * 两件事都异步启动，不挡窗口显示：
    * 索引可能几十万条，同步读会让启动卡好几秒。
    */
-  void clip.start(() => {
-    for (const win of BrowserWindow.getAllWindows()) {
-      if (!win.isDestroyed()) win.webContents.send(IPC.clipChanged, clip.list())
+  // 复制提示点了动作：收起小窗 -> 唤起主面板 -> 通知主窗口切到对应工具页并带上参数。
+  copyHint.setActionHandler((action) => {
+    showPanel()
+    if (panelWindow && !panelWindow.isDestroyed()) {
+      panelWindow.webContents.send(IPC.panelOpenTool, { id: action.toolId, params: action.params })
     }
   })
+  void clip.start(
+    () => {
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (!win.isDestroyed()) win.webContents.send(IPC.clipChanged, clip.list())
+      }
+    },
+    (text) => maybeShowCopyHint(text)
+  )
   void index.load().then(() => {
     refreshTrayMenu()
     // 首次启动（还没有索引）时后台建一次，不打扰用户。
@@ -1178,5 +1252,6 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
   clip.stop()
+  copyHint.destroy()
   teardownTray()
 })

@@ -95,7 +95,7 @@ function trayIcon(): Electron.NativeImage {
   return image
 }
 
-function showPanel(): void {
+export function showPanel(): void {
   if (!panel || panel.isDestroyed()) return
 
   // 按鼠标所在屏幕居中。多显示器下这个差别很明显。

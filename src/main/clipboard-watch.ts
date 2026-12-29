@@ -63,6 +63,15 @@ let generation = 0
  */
 let lastFingerprint = ''
 let onChanged: (() => void) | null = null
+/**
+ * 复制后快捷提示的钩子与去重指纹。
+ *
+ * 和剪贴板历史各算各的：JWT 命中敏感规则、不进历史，
+ * 但仍要能触发「解码 JWT」提示；反过来普通文本识别不上时也不打扰。
+ * 指纹用修复编码后的文本，避免同一个乱码形态反复触发。
+ */
+let onCopyText: ((text: string) => void) | null = null
+let lastCopyFp = ''
 
 export function useClipStore(next: ClipStore): void {
   store = next
@@ -132,11 +141,33 @@ function markSeen(text: string, imageHash = ''): void {
  * 不这么做的话，应用一启动就会把上次复制的东西再记一遍，
  * 每次开机都多出一条重复记录。
  */
+function copyTextOf(raw: string): string {
+  return normalizeClipboardText(raw) ?? raw
+}
+
+function copyFpOf(raw: string): string {
+  return fingerprint(copyTextOf(raw), '')
+}
+
+/**
+ * 通知复制提示钩子。必须在敏感判定之前调用：JWT 属于敏感内容，
+ * 不能记历史，但用户复制 JWT 时恰恰需要「解码」入口。
+ */
+function notifyCopyHint(raw: string): void {
+  if (!onCopyText) return
+  const fp = copyFpOf(raw)
+  if (fp === lastCopyFp) return
+  lastCopyFp = fp
+  onCopyText(copyTextOf(raw))
+}
+
 async function seedFingerprint(): Promise<void> {
   try {
     const text = await clipboard.readText()
     if (text) {
       markSeen(text.slice(0, MAX_TEXT))
+      // 启动时剪贴板里原有的内容不触发提示，当成「已经见过」。
+      lastCopyFp = copyFpOf(text.slice(0, MAX_TEXT))
       return
     }
     const image = await readImageFromClipboard()
@@ -188,7 +219,10 @@ async function pollOnce(): Promise<void> {
   // 有文本时优先按文本处理：很多程序同时写 text 和 image，
   // 文本那份才是用户真正复制的东西。
   if (text) {
-    await handleText(text.slice(0, MAX_TEXT))
+    const sliced = text.slice(0, MAX_TEXT)
+    // 提示钩子放在 handleText 之前：JWT 会被敏感判定拦下不进历史，但提示仍要弹。
+    notifyCopyHint(sliced)
+    await handleText(sliced)
     return
   }
 
@@ -394,8 +428,9 @@ async function trim(list: ClipItem[]): Promise<void> {
 
 /* ---------- 对外接口 ---------- */
 
-export async function start(onChange: () => void): Promise<void> {
+export async function start(onChange: () => void, onCopy?: (text: string) => void): Promise<void> {
   onChanged = onChange
+  onCopyText = onCopy ?? null
   items = await readSaved()
 
   await seedFingerprint()

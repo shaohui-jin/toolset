@@ -211,12 +211,17 @@ const maximized = ref(false)
 let stopMaximized: (() => void) | undefined
 let stopSelectAll: (() => void) | undefined
 let stopClip: (() => void) | undefined
+let stopOpenTool: (() => void) | undefined
 
 onMounted(() => {
   loadRecent()
   stopSelectAll = installSelectAllGuard()
   stopMaximized = window.toolset.onWindowMaximized((value) => {
     maximized.value = value
+  })
+  // 复制提示小窗点了动作：主进程唤起面板并通知切到指定工具页，参数与首页识别共用同一套。
+  stopOpenTool = window.toolset.onOpenTool((request) => {
+    openTool(request.id, request.params)
   })
   // 呼出面板会触发窗口 focus；剪贴板在页面显示期间变了也刷新一次。
   window.addEventListener('focus', refreshClipHint)
@@ -231,6 +236,7 @@ onUnmounted(() => {
   stopSelectAll?.()
   stopMaximized?.()
   stopClip?.()
+  stopOpenTool?.()
   window.removeEventListener('focus', refreshClipHint)
   window.removeEventListener('keydown', onKeydown)
 })

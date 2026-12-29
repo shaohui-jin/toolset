@@ -1,0 +1,248 @@
+/* 复制提示小窗：窗口透明，只有卡片本体可见。内边距与主进程的 HINT_PAD 保持一致。 */
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#hint-root {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  overflow: hidden;
+}
+
+body {
+  color: #1a1a1a;
+  font-family: 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', '微软雅黑', sans-serif;
+  font-size: 13px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+.hint-root {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: max-content;
+  padding: 24px;
+}
+
+.hint-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 230px;
+  max-width: 420px;
+  overflow: hidden;
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  border-radius: 11px;
+  background: #ffffff;
+  box-shadow:
+    0 8px 20px rgba(15, 28, 48, 0.22),
+    0 2px 5px rgba(15, 28, 48, 0.1);
+  cursor: default;
+  animation: hint-in 0.16s cubic-bezier(0.2, 0.9, 0.3, 1.15);
+}
+
+@keyframes hint-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.hint-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 9px 9px 10px;
+}
+
+.hint-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: #ebf3fc;
+  color: #005fb8;
+  font-family: 'Cascadia Mono', Consolas, 'Courier New', monospace;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.hint-card[data-kind='jwt'] .hint-badge {
+  background: #f1ebfa;
+  color: #5b3a99;
+  font-size: 10px;
+}
+
+.hint-card[data-kind='url'] .hint-badge {
+  background: #e2f4f1;
+  color: #0d6b63;
+  font-size: 10px;
+}
+
+.hint-card[data-kind='target'] .hint-badge {
+  background: #fff4ce;
+  color: #8a5a00;
+  font-size: 10px;
+}
+
+.hint-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.hint-title {
+  color: #1a1a1a;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 17px;
+  white-space: nowrap;
+}
+
+.hint-preview {
+  max-width: 230px;
+  overflow: hidden;
+  color: #767676;
+  font-family: 'Cascadia Mono', Consolas, 'Courier New', monospace;
+  font-size: 11px;
+  line-height: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hint-acts {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+
+.hint-act {
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background 0.12s,
+    border-color 0.12s,
+    color 0.12s;
+}
+
+.hint-act.primary {
+  background: #005fb8;
+  color: #ffffff;
+}
+
+.hint-act.primary:hover {
+  background: #1975c5;
+}
+
+.hint-act.secondary {
+  border-color: #d5d9df;
+  background: #ffffff;
+  color: #1a1a1a;
+  font-weight: 500;
+}
+
+.hint-act.secondary:hover {
+  background: #f3f5f8;
+}
+
+.hint-close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #a0a0a0;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.hint-close:hover {
+  background: #f0f2f5;
+  color: #1a1a1a;
+}
+
+.hint-timer {
+  height: 2px;
+  background: rgba(0, 95, 184, 0.12);
+}
+
+.hint-timer i {
+  display: block;
+  height: 100%;
+  background: #005fb8;
+  transform-origin: left center;
+  animation-name: hint-timer;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+
+.hint-timer i.paused {
+  animation-play-state: paused;
+}
+
+@keyframes hint-timer {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+/* 胶囊：只留类型和主动作，去掉预览与次要动作 */
+.hint-card.pill {
+  min-width: 0;
+}
+
+.hint-card.pill .hint-row {
+  gap: 8px;
+  padding: 6px 6px 6px 8px;
+}
+
+.hint-card.pill .hint-badge {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  font-size: 10px;
+}
+
+.hint-card.pill .hint-title {
+  font-size: 12px;
+}
+
+.hint-card.pill .hint-preview,
+.hint-card.pill .hint-act.secondary {
+  display: none;
+}
+
+.hint-card.pill .hint-act {
+  height: 24px;
+  padding: 0 9px;
+}

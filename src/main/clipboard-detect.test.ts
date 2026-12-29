@@ -19,6 +19,7 @@ test('识别 JWT：给出解码动作，预览只留前缀', () => {
   assert.equal(hint.actions[0]!.toolId, 'text')
   assert.equal(hint.actions[0]!.params.tool, 'jwt-decode')
   assert.equal(hint.actions[0]!.params.text, JWT)
+  assert.equal(hint.shortTitle, 'JWT · 可解码')
   assert.ok(hint.preview.endsWith('…'))
   assert.equal(hint.preview.includes(JWT), false)
 })
@@ -45,6 +46,7 @@ test('识别链接：网络诊断；带 %XX 时多一个解码动作', () => {
   assert.equal(plain.actions[0]!.toolId, 'network')
   assert.equal(plain.actions[0]!.params.target, 'https://example.com:8443/api/v1?a=1')
   assert.equal(plain.actions.length, 1)
+  assert.equal(plain.shortTitle, '链接 · example.com')
 
   const encoded = detectClipboard('https://example.com/search?q=%E5%BA%97%E9%93%BA')
   assert.ok(encoded)
