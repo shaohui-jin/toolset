@@ -1,0 +1,2263 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>首页与设置 · 设计稿</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --ink: #1a1a1a;
+        --muted: #5c5c5c;
+        --faint: #6e6e6e;
+        --dim: #a0a0a0;
+        --bg-0: #f3f3f3;
+        --bg-1: #fafafa;
+        --bg-2: #ffffff;
+        --bg-hover: #f0f0f0;
+        --bg-active: #e8e8e8;
+        --line-1: #e5e5e5;
+        --line-2: #c8c8c8;
+        --accent: #005fb8;
+        --accent-hover: #1975c5;
+        --accent-soft: #ebf3fc;
+        --accent-line: #a6c8e8;
+        --ok: #0f7b0f;
+        --warn: #9d5d00;
+        --warn-soft: #fff4ce;
+        --danger: #c42b1c;
+        --sans: 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', '微软雅黑', sans-serif;
+        --mono: 'Cascadia Mono', Consolas, 'Courier New', monospace;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+      }
+
+      [hidden] {
+        display: none !important;
+      }
+
+      body {
+        min-height: 100vh;
+        padding: 24px 22px 40px;
+        background:
+          radial-gradient(900px 420px at 8% -10%, #dbe9ff 0%, transparent 62%),
+          radial-gradient(800px 380px at 96% 0%, #e2f4f1 0%, transparent 58%), #f1f3f6;
+        color: var(--ink);
+        font-family: var(--sans);
+        font-size: 13px;
+        line-height: 1.6;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      .wrap {
+        max-width: 1160px;
+        margin: 0 auto;
+      }
+
+      .doc-head {
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 16px;
+        flex-wrap: wrap;
+        margin-bottom: 14px;
+      }
+
+      .doc-head h1 {
+        margin: 0;
+        font-size: 22px;
+        font-weight: 650;
+      }
+
+      .doc-head h1 span {
+        display: inline-block;
+        margin-left: 8px;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: var(--accent-soft);
+        color: var(--accent);
+        font-size: 12px;
+        font-weight: 600;
+        vertical-align: 3px;
+      }
+
+      .doc-head p {
+        margin: 4px 0 0;
+        color: var(--muted);
+        max-width: 760px;
+      }
+
+      .doc-tips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+
+      .tip-chip {
+        padding: 3px 9px;
+        border: 1px solid #dde2ea;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.7);
+        color: var(--muted);
+        font-size: 11px;
+        white-space: nowrap;
+      }
+
+      /* ============================================================
+         应用窗口外壳（按 1160 × 760 面板 1:1 绘制，窄屏自动缩放）
+         ============================================================ */
+      .stage-wrap {
+        position: relative;
+        width: 100%;
+        overflow: hidden;
+      }
+
+      .app {
+        position: absolute;
+        left: 50%;
+        top: 0;
+        width: 1160px;
+        height: 760px;
+        margin-left: -580px;
+        transform-origin: top center;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+        border-radius: 10px;
+        border: 1px solid rgba(0, 0, 0, 0.1);
+        background: var(--bg-0);
+        box-shadow:
+          0 30px 70px rgba(25, 42, 70, 0.2),
+          0 4px 14px rgba(25, 42, 70, 0.08);
+        font-size: 12px;
+        line-height: 18px;
+      }
+
+      .app button,
+      .app input {
+        font: inherit;
+        color: inherit;
+      }
+
+      .app button {
+        cursor: pointer;
+      }
+
+      .app .titlebar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex: none;
+        height: 32px;
+        background: var(--bg-0);
+      }
+
+      .app .tb-left {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding-left: 12px;
+      }
+
+      .app .tb-appicon {
+        display: flex;
+        color: var(--accent);
+      }
+
+      .app .tb-title {
+        font-size: 12px;
+        color: var(--ink);
+      }
+
+      .app .window-controls {
+        display: flex;
+        height: 100%;
+      }
+
+      .app .window-controls span {
+        display: grid;
+        place-items: center;
+        width: 46px;
+        height: 32px;
+        color: var(--muted);
+      }
+
+      .app .window-controls span:hover {
+        background: var(--bg-hover);
+      }
+
+      .app .window-controls span.close:hover {
+        background: #c42b1c;
+        color: #fff;
+      }
+
+      .app .window-controls svg {
+        width: 12px;
+        height: 12px;
+      }
+
+      .app-body {
+        position: relative;
+        flex: 1;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+      }
+
+      /* ============================================================
+         首页
+         ============================================================ */
+      .view-home {
+        flex: 1;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+        overflow-x: hidden;
+        overflow-y: auto;
+        background: var(--bg-1);
+      }
+
+      .view-home::-webkit-scrollbar,
+      .set-main::-webkit-scrollbar {
+        width: 8px;
+      }
+
+      .view-home::-webkit-scrollbar-thumb,
+      .set-main::-webkit-scrollbar-thumb {
+        border: 2px solid transparent;
+        border-radius: 5px;
+        background-clip: content-box;
+        background-color: #c4c8ce;
+      }
+
+      .home {
+        display: flex;
+        flex: 1;
+        flex-direction: column;
+        align-items: center;
+        padding: 14px 18px 12px;
+      }
+
+      .home-inner {
+        display: flex;
+        flex-direction: column;
+        width: 100%;
+        max-width: 1124px;
+      }
+
+      .home-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        height: 30px;
+        margin-bottom: 10px;
+      }
+
+      .home-brand {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        color: var(--muted);
+        font-size: 14px;
+        font-weight: 650;
+        letter-spacing: 0.06em;
+      }
+
+      .home-brand svg {
+        width: 18px;
+        height: 18px;
+        color: var(--accent);
+      }
+
+      .home-gear {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 28px;
+        height: 28px;
+        border: 0;
+        border-radius: 6px;
+        background: transparent;
+        color: var(--faint);
+        transition:
+          background 0.1s,
+          color 0.1s;
+      }
+
+      .home-gear:hover {
+        background: var(--bg-hover);
+        color: var(--ink);
+      }
+
+      .home-gear svg {
+        width: 17px;
+        height: 17px;
+      }
+
+      .cmd-home {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex: none;
+        align-self: center;
+        width: 640px;
+        max-width: 100%;
+        height: 42px;
+        margin-bottom: 14px;
+        padding: 0 12px;
+        border: 1px solid var(--line-1);
+        border-radius: 8px;
+        background: var(--bg-2);
+        box-shadow: 0 2px 4px rgba(0, 0, 0, 0.06);
+        text-align: left;
+        transition:
+          box-shadow 0.1s,
+          border-color 0.1s;
+      }
+
+      .cmd-home:hover {
+        border-color: var(--line-2);
+        box-shadow: 0 3px 8px rgba(0, 0, 0, 0.1);
+      }
+
+      .cmd-home .ch-ico {
+        display: flex;
+        color: var(--dim);
+      }
+
+      .cmd-home .ch-ph {
+        flex: 1;
+        color: var(--dim);
+        font-size: 12px;
+      }
+
+      .kbd {
+        display: inline-flex;
+        align-items: center;
+        height: 18px;
+        padding: 0 5px;
+        border: 1px solid var(--line-1);
+        border-radius: 4px;
+        background: var(--bg-1);
+        color: var(--muted);
+        font-family: var(--mono);
+        font-size: 10px;
+        line-height: 1;
+      }
+
+      .ch-hint {
+        display: inline-flex;
+        gap: 4px;
+      }
+
+      /* 首页剪贴板识别条（沿用现有能力，只做静态示意） */
+      .clip-strip {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        align-self: center;
+        width: 640px;
+        max-width: 100%;
+        min-height: 32px;
+        margin: -4px 0 14px;
+        padding: 4px 6px 4px 12px;
+        border: 1px solid var(--accent-line);
+        border-radius: 8px;
+        background: var(--accent-soft);
+      }
+
+      .clip-strip .tag {
+        flex: none;
+        padding: 1px 6px;
+        border-radius: 4px;
+        background: var(--accent);
+        color: #fff;
+        font-size: 10px;
+        line-height: 16px;
+      }
+
+      .clip-strip .t {
+        flex: none;
+        font-size: 12px;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+
+      .clip-strip .pv {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        color: var(--muted);
+        font-family: var(--mono);
+        font-size: 10px;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .clip-strip .go {
+        flex: none;
+        height: 22px;
+        padding: 0 9px;
+        border: 0;
+        border-radius: 5px;
+        background: var(--accent);
+        color: #fff;
+        font-size: 11px;
+        font-weight: 600;
+      }
+
+      .clip-strip .x {
+        flex: none;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 20px;
+        height: 20px;
+        border: 0;
+        border-radius: 4px;
+        background: transparent;
+        color: var(--dim);
+        font-size: 14px;
+      }
+
+      .clip-strip .x:hover {
+        background: rgba(0, 0, 0, 0.06);
+        color: var(--ink);
+      }
+
+      .sec-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        min-height: 20px;
+        margin-bottom: 7px;
+      }
+
+      .sec-title {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        color: var(--ink);
+        font-size: 12px;
+        font-weight: 600;
+      }
+
+      .sec-title .cnt {
+        color: var(--faint);
+        font-size: 10px;
+        font-weight: 400;
+      }
+
+      .sec-note {
+        color: var(--dim);
+        font-size: 10px;
+      }
+
+      .tiles {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 10px;
+      }
+
+      .tile {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        height: 84px;
+        padding: 10px 12px;
+        border: 1px solid var(--line-1);
+        border-radius: 8px;
+        background: var(--bg-2);
+        box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
+        text-align: left;
+        cursor: pointer;
+        user-select: none;
+        transition:
+          background 0.1s,
+          border-color 0.1s,
+          box-shadow 0.1s;
+      }
+
+      .tile:hover {
+        border-color: var(--line-2);
+        background: #fcfcfc;
+        box-shadow: 0 3px 8px rgba(0, 0, 0, 0.08);
+      }
+
+      .tile-ico {
+        width: 24px;
+        height: 24px;
+        color: var(--ink);
+      }
+
+      .tile-ico svg {
+        width: 24px;
+        height: 24px;
+      }
+
+      .tile:hover .tile-ico {
+        color: var(--accent);
+      }
+
+      .tile-txt {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+      }
+
+      .tile-name {
+        color: var(--ink);
+        font-size: 12px;
+        line-height: 16px;
+        font-weight: 600;
+      }
+
+      .tile-sub {
+        margin-top: 1px;
+        overflow: hidden;
+        color: var(--muted);
+        font-size: 10px;
+        line-height: 14px;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .tile-badge {
+        position: absolute;
+        top: 9px;
+        right: 9px;
+        padding: 0 5px;
+        border-radius: 4px;
+        background: var(--bg-hover);
+        color: var(--muted);
+        font-size: 10px;
+        line-height: 16px;
+      }
+
+      .empty-state {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        height: 84px;
+        border: 1px dashed var(--line-2);
+        border-radius: 8px;
+        background: rgba(255, 255, 255, 0.5);
+        color: var(--faint);
+        font-size: 11px;
+      }
+
+      .all-wrap {
+        margin-top: 2px;
+      }
+
+      .grp-head {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        margin: 12px 0 7px;
+      }
+
+      .grp-head:first-child {
+        margin-top: 0;
+      }
+
+      .grp-name {
+        color: var(--ink);
+        font-size: 12px;
+        font-weight: 600;
+      }
+
+      .grp-cnt {
+        color: var(--faint);
+        font-size: 10px;
+      }
+
+      .grp-line {
+        flex: 1;
+        height: 1px;
+        background: var(--line-1);
+      }
+
+      .home-foot {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex: none;
+        width: 100%;
+        max-width: 1124px;
+        margin-top: 16px;
+        padding-top: 2px;
+      }
+
+      .foot-stat {
+        color: var(--faint);
+        font-size: 11px;
+      }
+
+      .foot-stat b {
+        color: var(--ink);
+        font-weight: 600;
+      }
+
+      .link-btn {
+        padding: 0;
+        border: 0;
+        background: transparent;
+        color: var(--accent);
+        font-size: 11px;
+      }
+
+      .link-btn:hover {
+        text-decoration: underline;
+      }
+
+      .ghost-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        height: 24px;
+        padding: 0 10px;
+        border: 1px solid var(--line-2);
+        border-radius: 5px;
+        background: var(--bg-2);
+        color: var(--ink);
+        font-size: 11px;
+      }
+
+      .ghost-btn:hover {
+        background: var(--bg-hover);
+      }
+
+      /* ============================================================
+         设置视图（独立于工具页和首页）
+         ============================================================ */
+      .view-settings {
+        flex: 1;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+        background: var(--bg-1);
+      }
+
+      .cmdbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex: none;
+        height: 36px;
+        padding: 0 12px;
+        border-bottom: 1px solid var(--line-1);
+        background: var(--bg-1);
+      }
+
+      .cmd-crumb {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+      }
+
+      .crumb-back {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        height: 24px;
+        padding: 0 6px 0 2px;
+        border: 0;
+        border-radius: 5px;
+        background: transparent;
+        color: var(--muted);
+        font-size: 11px;
+      }
+
+      .crumb-back:hover {
+        background: var(--bg-hover);
+        color: var(--ink);
+      }
+
+      .crumb-back svg {
+        width: 14px;
+        height: 14px;
+      }
+
+      .crumb-sep {
+        color: var(--dim);
+      }
+
+      .crumb-cur {
+        color: var(--ink);
+        font-size: 12px;
+        font-weight: 600;
+      }
+
+      .pal-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        height: 24px;
+        padding: 0 8px;
+        border: 0;
+        border-radius: 5px;
+        background: transparent;
+        color: var(--muted);
+        font-size: 11px;
+      }
+
+      .pal-btn:hover {
+        background: var(--bg-hover);
+        color: var(--ink);
+      }
+
+      .pal-btn svg {
+        width: 13px;
+        height: 13px;
+      }
+
+      .settings-layout {
+        display: flex;
+        flex: 1;
+        gap: 12px;
+        min-height: 0;
+        padding: 12px;
+      }
+
+      .set-nav {
+        display: flex;
+        flex: none;
+        flex-direction: column;
+        gap: 2px;
+        width: 168px;
+        padding: 4px;
+      }
+
+      .set-nav-label {
+        margin: 4px 8px 6px;
+        color: var(--dim);
+        font-size: 10px;
+        letter-spacing: 0.04em;
+      }
+
+      .set-nav-item {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        height: 32px;
+        padding: 0 8px;
+        border: 0;
+        border-radius: 6px;
+        background: transparent;
+        color: var(--muted);
+        font-size: 12px;
+        text-align: left;
+        transition:
+          background 0.1s,
+          color 0.1s;
+      }
+
+      .set-nav-item:hover {
+        background: var(--bg-hover);
+        color: var(--ink);
+      }
+
+      .set-nav-item.on {
+        background: var(--accent-soft);
+        color: var(--accent);
+        font-weight: 600;
+      }
+
+      .set-nav-item svg {
+        width: 15px;
+        height: 15px;
+        flex: none;
+      }
+
+      .set-nav-item .nav-cnt {
+        margin-left: auto;
+        color: var(--faint);
+        font-size: 10px;
+        font-weight: 400;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .set-nav-item.on .nav-cnt {
+        color: var(--accent);
+      }
+
+      .set-nav-foot {
+        margin-top: auto;
+        padding: 8px;
+        color: var(--dim);
+        font-size: 10px;
+        line-height: 15px;
+      }
+
+      .set-main {
+        flex: 1;
+        min-width: 0;
+        overflow-y: auto;
+        padding: 14px 16px 18px;
+        border: 1px solid var(--line-1);
+        border-radius: 10px;
+        background: var(--bg-2);
+      }
+
+      .set-panel {
+        display: none;
+      }
+
+      .set-panel.on {
+        display: block;
+      }
+
+      .set-title {
+        margin: 0;
+        color: var(--ink);
+        font-size: 14px;
+        font-weight: 650;
+      }
+
+      .set-desc {
+        margin: 4px 0 12px;
+        color: var(--muted);
+        font-size: 11px;
+        line-height: 17px;
+      }
+
+      .feat-bar {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 12px;
+      }
+
+      .feat-bar input {
+        flex: 1;
+        min-width: 0;
+        height: 26px;
+        padding: 0 9px;
+        border: 1px solid var(--line-2);
+        border-radius: 5px;
+        background: var(--bg-2);
+        font-size: 11px;
+        outline: none;
+      }
+
+      .feat-bar input:focus {
+        border-color: var(--accent);
+        box-shadow: 0 0 0 2px rgba(0, 95, 184, 0.12);
+      }
+
+      .feat-bar .stat {
+        flex: none;
+        color: var(--faint);
+        font-size: 11px;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .feat-group {
+        margin-bottom: 12px;
+      }
+
+      .feat-group-head {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        margin: 0 2px 5px;
+      }
+
+      .feat-group-head b {
+        color: var(--ink);
+        font-size: 11px;
+        font-weight: 600;
+      }
+
+      .feat-group-head span {
+        color: var(--faint);
+        font-size: 10px;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .feat-group-head .line {
+        flex: 1;
+        height: 1px;
+        background: var(--line-1);
+      }
+
+      .feat-list {
+        overflow: hidden;
+        border: 1px solid var(--line-1);
+        border-radius: 8px;
+        background: var(--bg-2);
+      }
+
+      .feat-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-height: 44px;
+        padding: 6px 10px;
+        border-bottom: 1px solid var(--line-1);
+        transition: background 0.1s;
+      }
+
+      .feat-row:last-child {
+        border-bottom: 0;
+      }
+
+      .feat-row:hover {
+        background: #fbfcfd;
+      }
+
+      .feat-ico {
+        display: inline-flex;
+        flex: none;
+        align-items: center;
+        justify-content: center;
+        width: 28px;
+        height: 28px;
+        border-radius: 6px;
+        background: var(--bg-0);
+        color: var(--ink);
+        transition:
+          opacity 0.12s,
+          color 0.12s;
+      }
+
+      .feat-ico svg {
+        width: 16px;
+        height: 16px;
+      }
+
+      .feat-text {
+        display: flex;
+        flex: 1;
+        flex-direction: column;
+        gap: 1px;
+        min-width: 0;
+        transition: opacity 0.12s;
+      }
+
+      .feat-text .name {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        color: var(--ink);
+        font-size: 12px;
+        font-weight: 600;
+      }
+
+      .feat-text .hint {
+        overflow: hidden;
+        color: var(--faint);
+        font-size: 10px;
+        line-height: 15px;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .mini-badge {
+        padding: 0 5px;
+        border-radius: 4px;
+        background: var(--accent-soft);
+        color: var(--accent);
+        font-size: 9px;
+        line-height: 15px;
+        font-weight: 500;
+      }
+
+      .mini-badge.muted {
+        background: var(--bg-hover);
+        color: var(--muted);
+      }
+
+      .feat-row.off .feat-ico,
+      .feat-row.off .feat-text {
+        opacity: 0.42;
+      }
+
+      /* 开关 */
+      .switch {
+        position: relative;
+        flex: none;
+        width: 38px;
+        height: 20px;
+        padding: 0;
+        border: 1px solid var(--line-2);
+        border-radius: 10px;
+        background: var(--bg-hover);
+        transition:
+          background 0.15s,
+          border-color 0.15s;
+      }
+
+      .switch i {
+        position: absolute;
+        top: 50%;
+        left: 3px;
+        width: 12px;
+        height: 12px;
+        border-radius: 50%;
+        background: var(--muted);
+        transform: translateY(-50%);
+        transition:
+          left 0.15s,
+          background 0.15s;
+      }
+
+      .switch.on {
+        border-color: var(--accent);
+        background: var(--accent);
+      }
+
+      .switch.on i {
+        left: 21px;
+        background: #fff;
+      }
+
+      .feat-empty {
+        padding: 28px 12px;
+        color: var(--muted);
+        font-size: 11px;
+        text-align: center;
+      }
+
+      /* 复制提示面板 */
+      .pref-card {
+        border: 1px solid var(--line-1);
+        border-radius: 9px;
+        background: var(--bg-1);
+        padding: 12px 14px 14px;
+      }
+
+      .pref-row {
+        display: flex;
+        align-items: flex-start;
+        gap: 16px;
+      }
+
+      .pref-text {
+        display: flex;
+        flex: 1;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+      }
+
+      .pref-text b {
+        color: var(--ink);
+        font-size: 12px;
+        font-weight: 600;
+      }
+
+      .pref-text span {
+        color: var(--muted);
+        font-size: 11px;
+        line-height: 17px;
+      }
+
+      .pref-divider {
+        height: 1px;
+        margin: 12px 0;
+        background: var(--line-1);
+      }
+
+      .style-opts {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+        margin-top: 10px;
+      }
+
+      .style-opt {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        padding: 8px;
+        border: 1px solid var(--line-1);
+        border-radius: 9px;
+        background: var(--bg-2);
+        text-align: left;
+        transition:
+          border-color 0.12s,
+          box-shadow 0.12s;
+      }
+
+      .style-opt:hover {
+        border-color: var(--line-2);
+      }
+
+      .style-opt.on {
+        border-color: var(--accent);
+        box-shadow: inset 0 0 0 1px var(--accent);
+      }
+
+      .style-stage {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        height: 92px;
+        padding: 0 10px;
+        overflow: hidden;
+        border-radius: 7px;
+        background:
+          radial-gradient(220px 100px at 12% 0%, #d9e8fb 0%, transparent 70%),
+          linear-gradient(135deg, #e6eef8 0%, #e8f2f2 100%);
+      }
+
+      .mock-card {
+        width: 100%;
+        max-width: 270px;
+        overflow: hidden;
+        border: 1px solid rgba(0, 0, 0, 0.1);
+        border-radius: 8px;
+        background: #fff;
+        box-shadow:
+          0 8px 18px rgba(15, 28, 48, 0.18),
+          0 1px 3px rgba(15, 28, 48, 0.08);
+      }
+
+      .mock-row {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        padding: 6px 6px 6px 7px;
+      }
+
+      .mock-badge {
+        display: inline-flex;
+        flex: none;
+        align-items: center;
+        justify-content: center;
+        width: 22px;
+        height: 22px;
+        border-radius: 5px;
+        background: var(--accent-soft);
+        color: var(--accent);
+        font-family: var(--mono);
+        font-size: 9px;
+        font-weight: 700;
+      }
+
+      .mock-badge.sm {
+        width: 18px;
+        height: 18px;
+        border-radius: 4px;
+      }
+
+      .mock-text {
+        display: flex;
+        flex: 1;
+        flex-direction: column;
+        min-width: 0;
+      }
+
+      .mock-text b,
+      .mock-pill b {
+        color: var(--ink);
+        font-size: 10px;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+
+      .mock-text span {
+        overflow: hidden;
+        color: var(--faint);
+        font-family: var(--mono);
+        font-size: 8px;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .mock-act {
+        flex: none;
+        padding: 3px 6px;
+        border-radius: 4px;
+        background: var(--accent);
+        color: #fff;
+        font-size: 9px;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+
+      .mock-x {
+        flex: none;
+        color: var(--dim);
+        font-size: 11px;
+        line-height: 1;
+      }
+
+      .mock-timer {
+        height: 2px;
+        background: rgba(0, 95, 184, 0.12);
+      }
+
+      .mock-timer i {
+        display: block;
+        width: 62%;
+        height: 100%;
+        background: var(--accent);
+      }
+
+      .mock-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 5px 4px 6px;
+        border: 1px solid rgba(0, 0, 0, 0.1);
+        border-radius: 7px;
+        background: #fff;
+        box-shadow:
+          0 8px 18px rgba(15, 28, 48, 0.18),
+          0 1px 3px rgba(15, 28, 48, 0.08);
+      }
+
+      .mock-pill .mock-act {
+        padding: 2px 5px;
+      }
+
+      .style-meta {
+        display: flex;
+        align-items: flex-start;
+        gap: 7px;
+      }
+
+      .radio-dot {
+        display: inline-flex;
+        flex: none;
+        align-items: center;
+        justify-content: center;
+        width: 14px;
+        height: 14px;
+        margin-top: 2px;
+        border: 1px solid var(--line-2);
+        border-radius: 50%;
+        background: var(--bg-2);
+      }
+
+      .radio-dot i {
+        display: none;
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--accent);
+      }
+
+      .style-opt.on .radio-dot {
+        border-color: var(--accent);
+      }
+
+      .style-opt.on .radio-dot i {
+        display: block;
+      }
+
+      .style-meta b {
+        display: block;
+        color: var(--ink);
+        font-size: 11px;
+        font-weight: 600;
+      }
+
+      .style-meta span {
+        display: block;
+        color: var(--faint);
+        font-size: 10px;
+        line-height: 15px;
+      }
+
+      /* 关于面板 */
+      .about-list {
+        overflow: hidden;
+        border: 1px solid var(--line-1);
+        border-radius: 8px;
+      }
+
+      .about-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-height: 42px;
+        padding: 8px 12px;
+        border-bottom: 1px solid var(--line-1);
+        font-size: 11px;
+      }
+
+      .about-row:last-child {
+        border-bottom: 0;
+      }
+
+      .about-row span {
+        flex: 1;
+        color: var(--muted);
+      }
+
+      .about-row b {
+        color: var(--ink);
+        font-weight: 600;
+      }
+
+      .about-row code {
+        padding: 1px 4px;
+        border-radius: 3px;
+        background: var(--bg-hover);
+        font-family: var(--mono);
+        font-size: 10px;
+      }
+
+      /* ============================================================
+         命令面板 & toast（应用内浮层）
+         ============================================================ */
+      .overlay {
+        position: absolute;
+        inset: 0;
+        z-index: 40;
+        display: flex;
+        align-items: flex-start;
+        justify-content: center;
+        padding-top: 86px;
+        background: rgba(20, 26, 36, 0.28);
+        backdrop-filter: blur(2px);
+      }
+
+      .pal {
+        width: 520px;
+        max-width: calc(100% - 48px);
+        overflow: hidden;
+        border: 1px solid rgba(0, 0, 0, 0.12);
+        border-radius: 10px;
+        background: var(--bg-2);
+        box-shadow: 0 24px 60px rgba(15, 28, 48, 0.3);
+      }
+
+      .pal-in {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        height: 42px;
+        padding: 0 12px;
+        border-bottom: 1px solid var(--line-1);
+      }
+
+      .pal-in svg {
+        width: 15px;
+        height: 15px;
+        flex: none;
+        color: var(--dim);
+      }
+
+      .pal-in input {
+        flex: 1;
+        min-width: 0;
+        height: 100%;
+        border: 0;
+        background: transparent;
+        font-size: 12px;
+        outline: none;
+      }
+
+      .pal-list {
+        max-height: 330px;
+        overflow-y: auto;
+        padding: 4px;
+      }
+
+      .pal-g {
+        padding: 5px 8px 3px;
+        color: var(--dim);
+        font-size: 10px;
+      }
+
+      .pal-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        width: 100%;
+        height: 32px;
+        padding: 0 8px;
+        border: 0;
+        border-radius: 5px;
+        background: transparent;
+        text-align: left;
+      }
+
+      .pal-row:hover,
+      .pal-row.on {
+        background: var(--accent-soft);
+      }
+
+      .pal-row .ico {
+        display: inline-flex;
+        color: var(--ink);
+      }
+
+      .pal-row .ico svg {
+        width: 15px;
+        height: 15px;
+      }
+
+      .pal-row .nm {
+        color: var(--ink);
+        font-size: 12px;
+      }
+
+      .pal-row .path {
+        margin-left: auto;
+        color: var(--faint);
+        font-size: 10px;
+      }
+
+      .pal-foot {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        height: 26px;
+        padding: 0 12px;
+        border-top: 1px solid var(--line-1);
+        color: var(--dim);
+        font-size: 10px;
+      }
+
+      .app-toast {
+        position: absolute;
+        left: 50%;
+        bottom: 22px;
+        z-index: 45;
+        padding: 6px 14px;
+        border-radius: 999px;
+        background: rgba(28, 32, 38, 0.9);
+        color: #fff;
+        font-size: 11px;
+        white-space: nowrap;
+        opacity: 0;
+        transform: translate(-50%, 8px);
+        pointer-events: none;
+        transition:
+          opacity 0.16s,
+          transform 0.16s;
+      }
+
+      .app-toast.show {
+        opacity: 1;
+        transform: translate(-50%, 0);
+      }
+
+      /* ============================================================
+         设计说明
+         ============================================================ */
+      .notes {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 12px;
+        margin-top: 18px;
+      }
+
+      .note {
+        padding: 12px 14px;
+        border: 1px solid #e1e4e9;
+        border-radius: 10px;
+        background: rgba(255, 255, 255, 0.84);
+      }
+
+      .note .no {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 18px;
+        height: 18px;
+        margin-right: 6px;
+        border-radius: 50%;
+        background: var(--accent);
+        color: #fff;
+        font-size: 10px;
+        font-weight: 700;
+        vertical-align: 1px;
+      }
+
+      .note h3 {
+        display: inline;
+        margin: 0;
+        font-size: 13px;
+        font-weight: 650;
+      }
+
+      .note p {
+        margin: 6px 0 0;
+        color: var(--muted);
+        font-size: 12px;
+        line-height: 1.65;
+      }
+
+      .note code {
+        padding: 0 4px;
+        border-radius: 3px;
+        background: #eef0f3;
+        font-family: var(--mono);
+        font-size: 11px;
+      }
+
+      @media (max-width: 880px) {
+        .notes {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <header class="doc-head">
+        <div>
+          <h1>首页与设置 <span>设计稿 v2</span></h1>
+          <p>
+            首页与设置彻底分开：设置不再占工具磁贴，只在首页右上角留一个小齿轮入口；首页按分组只显示已启用的功能；设置里逐项开关功能，关掉的功能立即从首页和命令面板消失。
+          </p>
+        </div>
+        <div class="doc-tips">
+          <span class="tip-chip">点右上角齿轮进设置</span>
+          <span class="tip-chip">设置 → 功能开关 试着关掉几项</span>
+          <span class="tip-chip">首页只展示已启用的功能</span>
+          <span class="tip-chip">Ctrl+K 打开命令面板</span>
+        </div>
+      </header>
+
+      <div class="stage-wrap" id="stageWrap">
+        <div class="app" id="app">
+          <div class="titlebar">
+            <div class="tb-left">
+              <span class="tb-appicon">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+                  <rect x="2.4" y="3" width="11.2" height="10" rx="2" />
+                  <path d="M5.4 6.4h5.2M5.4 9.4h3" stroke-linecap="round" />
+                </svg>
+              </span>
+              <span class="tb-title">工具集</span>
+            </div>
+            <div class="window-controls" aria-hidden="true">
+              <span>
+                <svg viewBox="0 0 12 12"><path d="M2 6h8" stroke="currentColor" stroke-width="1.2" /></svg>
+              </span>
+              <span>
+                <svg viewBox="0 0 12 12">
+                  <rect x="2.2" y="2.2" width="7.6" height="7.6" rx="1" fill="none" stroke="currentColor" stroke-width="1.2" />
+                </svg>
+              </span>
+              <span class="close">
+                <svg viewBox="0 0 12 12">
+                  <path d="M2.4 2.4l7.2 7.2M9.6 2.4l-7.2 7.2" stroke="currentColor" stroke-width="1.2" />
+                </svg>
+              </span>
+            </div>
+          </div>
+
+          <div class="app-body">
+            <!-- ========================= 首页 ========================= -->
+            <section class="view-home" id="viewHome">
+              <div class="home">
+                <div class="home-inner">
+                  <div class="home-top">
+                    <div class="home-brand">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                        <rect x="3.4" y="4.4" width="17.2" height="15.2" rx="3.4" />
+                        <path d="M8 9.4h8M8 13.6h5" stroke-linecap="round" />
+                      </svg>
+                      工具集
+                    </div>
+                    <button class="home-gear" id="openSettings" type="button" title="设置（Ctrl+,）" aria-label="设置">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+                        <circle cx="12" cy="12" r="3.2" />
+                        <path
+                          d="M12 2.8v2.6M12 18.6v2.6M2.8 12h2.6M18.6 12h2.6M5.5 5.5l1.8 1.8M16.7 16.7l1.8 1.8M18.5 5.5l-1.8 1.8M7.3 16.7l-1.8 1.8"
+                          stroke-linecap="round"
+                        />
+                      </svg>
+                    </button>
+                  </div>
+
+                  <button class="cmd-home" id="cmdHome" type="button">
+                    <span class="ch-ico">
+                      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+                        <circle cx="7" cy="7" r="3.9" />
+                        <path d="M10 10 13.4 13.4" stroke-linecap="round" />
+                      </svg>
+                    </span>
+                    <span class="ch-ph">搜索已启用的工具或输入命令</span>
+                    <span class="ch-hint"><span class="kbd">Ctrl</span><span class="kbd">K</span></span>
+                  </button>
+
+                  <div class="clip-strip" id="clipStrip">
+                    <span class="tag">剪贴板</span>
+                    <span class="t">JSON · 可格式化</span>
+                    <span class="pv">{"name":"店铺","ok":true,"items":[1,2,3]}</span>
+                    <button class="go" type="button" data-demo-toast="打开「文本实验台 · JSON 格式化」">格式化 JSON</button>
+                    <button class="x" id="clipClose" type="button" aria-label="关闭">×</button>
+                  </div>
+
+                  <div class="all-wrap">
+                    <div class="sec-head">
+                      <div class="sec-title">全部工具 <span class="cnt" id="allCount"></span></div>
+                      <span class="sec-note">只列出已启用的功能；可在设置 → 功能开关里管理</span>
+                    </div>
+                    <div id="allGroups"></div>
+                  </div>
+
+                  <div class="home-foot">
+                    <span class="foot-stat">
+                      已启用 <b id="enabledStat">16</b> / 16 个功能 ·
+                      <button class="link-btn" type="button" data-open-settings="features">管理功能</button>
+                    </span>
+                    <button class="ghost-btn" type="button" data-demo-toast="检查更新（设计稿演示）">检查更新</button>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- ========================= 设置 ========================= -->
+            <section class="view-settings" id="viewSettings" hidden>
+              <div class="cmdbar">
+                <div class="cmd-crumb">
+                  <button class="crumb-back" id="settingsBack" type="button">
+                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M9.8 3.4 5 8l4.8 4.6" />
+                    </svg>
+                    首页
+                  </button>
+                  <span class="crumb-sep">/</span>
+                  <span class="crumb-cur">设置</span>
+                </div>
+                <button class="pal-btn" id="palBtnSettings" type="button">
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+                    <circle cx="7" cy="7" r="3.9" />
+                    <path d="M10 10 13.4 13.4" stroke-linecap="round" />
+                  </svg>
+                  面板 <span class="kbd">Ctrl</span><span class="kbd">K</span>
+                </button>
+              </div>
+
+              <div class="settings-layout">
+                <aside class="set-nav" aria-label="设置分区">
+                  <div class="set-nav-label">设置</div>
+                  <button class="set-nav-item on" type="button" data-tab="features">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+                      <rect x="3.4" y="5" width="17.2" height="6" rx="1.8" />
+                      <rect x="3.4" y="13" width="17.2" height="6" rx="1.8" />
+                      <circle cx="6.8" cy="8" r="0.8" fill="currentColor" stroke="none" />
+                      <circle cx="6.8" cy="16" r="0.8" fill="currentColor" stroke="none" />
+                    </svg>
+                    功能开关
+                    <span class="nav-cnt" id="navFeatCount">16 / 16</span>
+                  </button>
+                  <button class="set-nav-item" type="button" data-tab="copyhint">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+                      <rect x="7" y="4" width="10" height="4" rx="1.4" />
+                      <path d="M8.6 6H6.4A2.4 2.4 0 0 0 4 8.4v9.2A2.4 2.4 0 0 0 6.4 20h11.2a2.4 2.4 0 0 0 2.4-2.4V8.4A2.4 2.4 0 0 0 17.6 6h-2.2" />
+                    </svg>
+                    复制提示
+                  </button>
+                  <button class="set-nav-item" type="button" data-tab="about">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+                      <circle cx="12" cy="12" r="9" />
+                      <path d="M12 11v5M12 7.6v.4" stroke-linecap="round" />
+                    </svg>
+                    关于
+                  </button>
+                  <div class="set-nav-foot">偏好只保存在这台电脑上，<br />不上传、不需要登录。</div>
+                </aside>
+
+                <div class="set-main">
+                  <!-- 功能开关 -->
+                  <div class="set-panel on" data-panel="features">
+                    <h2 class="set-title">功能开关</h2>
+                    <p class="set-desc">
+                      关掉的功能不会出现在首页和命令面板里，也不能被打开；随时可以再打开。
+                    </p>
+                    <div class="feat-bar">
+                      <input id="featureSearch" type="search" placeholder="搜索功能名称或说明" autocomplete="off" />
+                      <span class="stat" id="featStat">已启用 16 / 16</span>
+                      <button class="link-btn" id="enableAll" type="button">全部开启</button>
+                    </div>
+                    <div id="featGroups"></div>
+                  </div>
+
+                  <!-- 复制提示 -->
+                  <div class="set-panel" data-panel="copyhint">
+                    <h2 class="set-title">复制提示</h2>
+                    <p class="set-desc">在其他程序里复制 JSON、JWT、http(s) 链接或 host:port 时，在光标旁弹出快捷操作。</p>
+                    <div class="pref-card">
+                      <div class="pref-row">
+                        <div class="pref-text">
+                          <b>复制后快捷提示</b>
+                          <span>普通文本和密码类内容不会出现；本工具集面板在最前面时也不弹。JWT 只放内存，不进剪贴板历史。</span>
+                        </div>
+                        <button class="switch on" id="copyHintSwitch" type="button" role="switch" aria-checked="true" aria-label="复制后快捷提示"><i></i></button>
+                      </div>
+                      <div class="pref-divider"></div>
+                      <div class="pref-text">
+                        <b>提示样式</b>
+                        <span>点一下立即生效，下一次复制就按新样式出现。</span>
+                      </div>
+                      <div class="style-opts">
+                        <button class="style-opt on" type="button" data-style="card">
+                          <div class="style-stage">
+                            <div class="mock-card">
+                              <div class="mock-row">
+                                <span class="mock-badge">{ }</span>
+                                <div class="mock-text">
+                                  <b>JSON · 可格式化</b>
+                                  <span>{"name":"店铺","ok":true,…}</span>
+                                </div>
+                                <span class="mock-act">格式化 JSON</span>
+                                <span class="mock-x">×</span>
+                              </div>
+                              <div class="mock-timer"><i></i></div>
+                            </div>
+                          </div>
+                          <div class="style-meta">
+                            <span class="radio-dot"><i></i></span>
+                            <div>
+                              <b>卡片</b>
+                              <span>带内容预览与次要动作，信息更全</span>
+                            </div>
+                          </div>
+                        </button>
+                        <button class="style-opt" type="button" data-style="pill">
+                          <div class="style-stage">
+                            <div class="mock-pill">
+                              <span class="mock-badge sm">{ }</span>
+                              <b>JSON · 可格式化</b>
+                              <span class="mock-act">格式化 JSON</span>
+                              <span class="mock-x">×</span>
+                            </div>
+                          </div>
+                          <div class="style-meta">
+                            <span class="radio-dot"><i></i></span>
+                            <div>
+                              <b>胶囊</b>
+                              <span>只留类型与主动作，最轻</span>
+                            </div>
+                          </div>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- 关于 -->
+                  <div class="set-panel" data-panel="about">
+                    <h2 class="set-title">关于</h2>
+                    <p class="set-desc">Windows 桌面开发工具集，托盘常驻、Alt+Space 随时呼出，所有计算在本机完成。</p>
+                    <div class="about-list">
+                      <div class="about-row"><b>工具集</b><span>版本 0.0.10</span></div>
+                      <div class="about-row"><span>偏好文件</span><code>userData/settings.json</code></div>
+                      <div class="about-row"><span>更新</span><button class="ghost-btn" type="button" data-demo-toast="检查更新（设计稿演示）">检查更新</button></div>
+                    </div>
+                    <p class="set-desc" style="margin-top: 12px">
+                      设置是独立视图：不在工具注册表里、不计入工具数量，首页只留一个小齿轮入口，命令面板也能搜到「设置」。
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- 命令面板 -->
+            <div class="overlay" id="overlay" hidden>
+              <div class="pal" role="dialog" aria-label="命令面板">
+                <div class="pal-in">
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+                    <circle cx="7" cy="7" r="3.9" />
+                    <path d="M10 10 13.4 13.4" stroke-linecap="round" />
+                  </svg>
+                  <input id="palInput" type="text" placeholder="搜索已启用的工具，或输入「设置」" autocomplete="off" spellcheck="false" />
+                  <span class="kbd">ESC</span>
+                </div>
+                <div class="pal-list" id="palList"></div>
+                <div class="pal-foot">
+                  <span>Enter 打开 · Esc 关闭</span>
+                  <span id="palFootCount"></span>
+                </div>
+              </div>
+            </div>
+
+            <div class="app-toast" id="appToast" role="status"></div>
+          </div>
+        </div>
+      </div>
+
+      <section class="notes">
+        <div class="note">
+          <span class="no">1</span>
+          <h3>设置入口小而独立</h3>
+          <p>
+            设置不再是工具磁贴：首页右上角一个小齿轮 + 页脚「已启用 x / y · 管理功能」文字链；设置是独立视图（有自己的返回和左侧分区），不计入工具数量，命令面板也能搜到。
+          </p>
+        </div>
+        <div class="note">
+          <span class="no">2</span>
+          <h3>首页数据驱动</h3>
+          <p>
+            「全部工具」按分组平铺，只渲染已启用的功能；某个分组被关空后整组自动收起。首页内容完全由注册表 + 开关配置决定，不再写死 —— 以后加工具或调整分组只改一处。
+          </p>
+        </div>
+        <div class="note">
+          <span class="no">3</span>
+          <h3>功能开关</h3>
+          <p>
+            设置 → 功能开关按分组列出 16 个工具，每个一行开关 + 一句话说明；关掉后首页、命令面板立刻消失，支持搜索和「全部开启」。
+          </p>
+        </div>
+        <div class="note">
+          <span class="no">4</span>
+          <h3>复制提示收进设置</h3>
+          <p>
+            复制提示的开关与卡片 / 胶囊样式跟着搬进设置，作为独立分区，不再和功能开关挤在一起；样式即时生效，和现有行为一致。
+          </p>
+        </div>
+      </section>
+    </div>
+
+    <script>
+      ;(function () {
+        const ICONS = {
+          clipboard:
+            '<rect x="7" y="4" width="10" height="4" rx="1.4"/><path d="M8.6 6H6.4A2.4 2.4 0 0 0 4 8.4v9.2A2.4 2.4 0 0 0 6.4 20h11.2a2.4 2.4 0 0 0 2.4-2.4V8.4A2.4 2.4 0 0 0 17.6 6h-2.2"/>',
+          search:
+            '<circle cx="10.6" cy="10.6" r="6.4"/><path d="m15.4 15.4 4.4 4.4" stroke-linecap="round"/>',
+          archive:
+            '<path d="M4 7.5A2.5 2.5 0 0 1 6.5 5h11A2.5 2.5 0 0 1 20 7.5v9A2.5 2.5 0 0 1 17.5 19h-11A2.5 2.5 0 0 1 4 16.5z"/><path d="M10 5v4M14 5v4M10 13h4" stroke-linecap="round"/>',
+          system:
+            '<rect x="3.4" y="5" width="17.2" height="6" rx="1.8"/><rect x="3.4" y="13" width="17.2" height="6" rx="1.8"/><circle cx="6.8" cy="8" r="0.8" fill="currentColor" stroke="none"/><circle cx="6.8" cy="16" r="0.8" fill="currentColor" stroke="none"/>',
+          projects:
+            '<path d="M3 7.6A2.6 2.6 0 0 1 5.6 5h3.1a2 2 0 0 1 1.6.8l1 1.4h7.1A2.6 2.6 0 0 1 21 9.8v7.6A2.6 2.6 0 0 1 18.4 20H5.6A2.6 2.6 0 0 1 3 17.4z"/>',
+          jenkins:
+            '<rect x="3.4" y="4.2" width="17.2" height="15.6" rx="2.6"/><path d="M3.4 9.2h17.2"/><circle cx="6.6" cy="6.7" r="0.7" fill="currentColor" stroke="none"/><circle cx="9.2" cy="6.7" r="0.7" fill="currentColor" stroke="none"/><path d="M7.6 13.4h3.4M7.6 16.4h6.6M16.2 12.6l1.6 1.6-1.6 1.6" stroke-linecap="round"/>',
+          node: '<path d="M12 3l7.5 4.3v9.4L12 21l-7.5-4.3V7.3z"/><circle cx="12" cy="12" r="2.6"/>',
+          database:
+            '<circle cx="12" cy="6" r="8"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
+          cert: '<rect x="5" y="3.6" width="14" height="16.8" rx="2"/><path d="M8.2 8.2h7.6M8.2 12h7.6M8.2 15.8h4.4"/>',
+          docker:
+            '<rect x="3.4" y="10.2" width="4.2" height="3.4" rx="0.6"/><rect x="8.2" y="10.2" width="4.2" height="3.4" rx="0.6"/><rect x="13" y="10.2" width="4.2" height="3.4" rx="0.6"/><rect x="8.2" y="6.2" width="4.2" height="3.4" rx="0.6"/><path d="M4 16.4c2.2 2.2 13.8 2.2 16 0"/>',
+          proxy:
+            '<path d="M5.4 8.6h11.2M13.6 5.6l3 3-3 3M18.6 15.4H7.4M10.4 12.4l-3 3 3 3" stroke-linecap="round"/>',
+          disk: '<rect x="3" y="6" width="18" height="12" rx="2.4"/><path d="M3 12.4h18"/><circle cx="16.8" cy="15.2" r="0.9" fill="currentColor" stroke="none"/>',
+          image:
+            '<rect x="3.2" y="4.6" width="17.6" height="14.8" rx="2.4"/><circle cx="8.6" cy="9.4" r="1.5"/><path d="m3.6 16.4 4.2-3.8c.6-.5 1.5-.5 2.1 0l3 2.7 1.6-1.4c.6-.5 1.5-.5 2 .1l2.7 2.6"/>',
+          text: '<path d="M5 6.5h14M5 12h10M5 17.5h7"/>',
+          health: '<rect x="3" y="4.2" width="18" height="15.6" rx="3"/><path d="M5.8 12.2h3l1.8-3.8 2.9 7.4 1.8-3.6h3"/>',
+          network:
+            '<circle cx="12" cy="17.4" r="1.5" fill="currentColor" stroke="none"/><path d="M7.8 13.6a6 6 0 0 1 8.4 0M4.8 10.6a10.2 10.2 0 0 1 14.4 0" stroke-linecap="round"/>',
+          settings:
+            '<circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.6M12 18.6v2.6M2.8 12h2.6M18.6 12h2.6M5.5 5.5l1.8 1.8M16.7 16.7l1.8 1.8M18.5 5.5l-1.8 1.8M7.3 16.7l-1.8 1.8" stroke-linecap="round"/>'
+        }
+
+        const GROUPS = ['随手', '工作', '本机', '环境', '资源']
+
+        const TOOLS = [
+          { id: 'clipboard', name: '剪贴板', hint: '历史记录，关掉窗口也在记', group: '随手', icon: 'clipboard' },
+          { id: 'filesearch', name: '文件搜索', hint: '按文件名搜本机文件', group: '随手', icon: 'search' },
+          { id: 'archive', name: '压缩包', hint: '不解压就能看内部、挑单个文件', group: '随手', icon: 'archive' },
+          { id: 'text', name: '文本实验台', hint: 'JSON、编解码、时间戳，打开就能用', group: '随手', icon: 'text' },
+          { id: 'network', name: '网络诊断', hint: 'DNS 解析、端口连通、远端 HTTPS 证书', group: '随手', icon: 'network' },
+          { id: 'projects', name: '项目', hint: '一屏看各项目状态，直接跑脚本', group: '工作', icon: 'projects' },
+          { id: 'jenkins', name: 'Jenkins', hint: '选 job 填参数直接打包，不用开网页', group: '工作', icon: 'jenkins' },
+          { id: 'database', name: '数据库', hint: '连 PostgreSQL / MySQL / SQLite，浏览表、跑 SQL', group: '工作', icon: 'database' },
+          { id: 'health', name: '环境体检', hint: '一页看这台机器能不能直接干活', group: '本机', icon: 'health' },
+          { id: 'local', name: '端口与服务', hint: '端口、服务、启动项、计划任务、已装软件', group: '本机', icon: 'system' },
+          { id: 'node', name: 'Node 版本', hint: '列出、切换、安装、卸载', group: '本机', icon: 'node' },
+          { id: 'cert', name: '证书查看', hint: '本机证书与到期时间，只读', group: '本机', icon: 'cert' },
+          { id: 'docker', name: 'Docker', hint: '容器列表、启停、看日志。功能未验证', group: '本机', icon: 'docker', badge: '测试' },
+          { id: 'env', name: '代理', hint: '系统 / git / npm 代理、npm 源、hosts', group: '环境', icon: 'proxy' },
+          { id: 'disk', name: '磁盘清理', hint: '缓存与大目录的体积扫描', group: '环境', icon: 'disk' },
+          { id: 'image', name: '图片压缩', hint: '转 webp / 限尺寸', group: '资源', icon: 'image' }
+        ]
+
+        const TOTAL = TOOLS.length
+        const state = {
+          enabled: new Set(TOOLS.map((t) => t.id)),
+          tab: 'features',
+          featureQuery: '',
+          copyHint: true,
+          hintStyle: 'card'
+        }
+
+        const $ = (selector) => document.querySelector(selector)
+        const viewHome = $('#viewHome')
+        const viewSettings = $('#viewSettings')
+        const allGroups = $('#allGroups')
+        const featGroups = $('#featGroups')
+        const overlay = $('#overlay')
+        const palInput = $('#palInput')
+        const palList = $('#palList')
+        const appToast = $('#appToast')
+
+        function esc(text) {
+          return String(text)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+        }
+
+        function svg(icon, size) {
+          return (
+            '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" width="' +
+            (size || 16) +
+            '" height="' +
+            (size || 16) +
+            '">' +
+            (ICONS[icon] || '') +
+            '</svg>'
+          )
+        }
+
+        function toolById(id) {
+          return TOOLS.find((t) => t.id === id)
+        }
+
+        let toastTimer = null
+        function toast(message) {
+          appToast.textContent = message
+          appToast.classList.add('show')
+          if (toastTimer) clearTimeout(toastTimer)
+          toastTimer = setTimeout(() => appToast.classList.remove('show'), 1900)
+        }
+
+        /* ---------- 首页渲染 ---------- */
+        function tileHtml(tool) {
+          let html = ''
+          html += '<div class="tile" role="button" tabindex="0" data-tool="' + tool.id + '" title="' + esc(tool.hint) + '">'
+          html += '<span class="tile-ico">' + svg(tool.icon, 24) + '</span>'
+          if (tool.badge) html += '<span class="tile-badge">' + esc(tool.badge) + '</span>'
+          html += '<span class="tile-txt"><span class="tile-name">' + esc(tool.name) + '</span>'
+          html += '<span class="tile-sub">' + esc(tool.hint) + '</span></span>'
+          html += '</div>'
+          return html
+        }
+
+        function renderHome() {
+          const enabledTools = TOOLS.filter((t) => state.enabled.has(t.id))
+
+          $('#allCount').textContent = enabledTools.length + ' 个'
+          $('#enabledStat').textContent = String(enabledTools.length)
+          $('#navFeatCount').textContent = enabledTools.length + ' / ' + TOTAL
+          $('#featStat').textContent = '已启用 ' + enabledTools.length + ' / ' + TOTAL
+
+          let groupsHtml = ''
+          GROUPS.forEach((group) => {
+            const list = enabledTools.filter((t) => t.group === group)
+            if (list.length === 0) return
+            groupsHtml += '<div class="grp-head"><span class="grp-name">' + group + '</span>'
+            groupsHtml += '<span class="grp-cnt">' + list.length + '</span><span class="grp-line"></span></div>'
+            groupsHtml += '<div class="tiles" style="margin-bottom:2px">' + list.map((t) => tileHtml(t)).join('') + '</div>'
+          })
+          allGroups.innerHTML = groupsHtml || '<div class="empty-state">所有功能都关掉了 · 去设置里重新打开</div>'
+        }
+
+        /* ---------- 功能开关渲染 ---------- */
+        function renderFeatures() {
+          const q = state.featureQuery.trim().toLowerCase()
+          let html = ''
+          let matches = 0
+          GROUPS.forEach((group) => {
+            const list = TOOLS.filter((t) => t.group === group).filter((t) => {
+              if (!q) return true
+              return (t.name + ' ' + t.hint + ' ' + t.group).toLowerCase().includes(q)
+            })
+            if (list.length === 0) return
+            matches += list.length
+            const onCount = list.filter((t) => state.enabled.has(t.id)).length
+            html += '<div class="feat-group">'
+            html +=
+              '<div class="feat-group-head"><b>' +
+              group +
+              '</b><span>' +
+              onCount +
+              ' / ' +
+              list.length +
+              ' 已启用</span><span class="line"></span></div>'
+            html += '<div class="feat-list">'
+            list.forEach((tool) => {
+              const on = state.enabled.has(tool.id)
+              html += '<div class="feat-row' + (on ? '' : ' off') + '">'
+              html += '<span class="feat-ico">' + svg(tool.icon, 16) + '</span>'
+              html += '<div class="feat-text"><span class="name">' + esc(tool.name)
+              if (tool.badge) html += '<span class="mini-badge muted">' + esc(tool.badge) + '</span>'
+              html += '</span><span class="hint">' + esc(tool.hint) + '</span></div>'
+              html +=
+                '<button class="switch' +
+                (on ? ' on' : '') +
+                '" type="button" role="switch" aria-checked="' +
+                on +
+                '" aria-label="' +
+                esc(tool.name) +
+                '" data-feature="' +
+                tool.id +
+                '"><i></i></button>'
+              html += '</div>'
+            })
+            html += '</div></div>'
+          })
+          featGroups.innerHTML = html || '<div class="feat-empty">没有匹配「' + esc(state.featureQuery) + '」的功能</div>'
+          $('#featStat').textContent = '已启用 ' + state.enabled.size + ' / ' + TOTAL
+        }
+
+        /* ---------- 视图切换 ---------- */
+        function openSettings(tab) {
+          state.tab = tab || 'features'
+          viewHome.hidden = true
+          viewSettings.hidden = false
+          applyTab()
+          closePalette()
+        }
+
+        function goHome() {
+          viewSettings.hidden = true
+          viewHome.hidden = false
+          closePalette()
+        }
+
+        function applyTab() {
+          document.querySelectorAll('.set-nav-item').forEach((btn) => {
+            btn.classList.toggle('on', btn.dataset.tab === state.tab)
+          })
+          document.querySelectorAll('.set-panel').forEach((panel) => {
+            panel.classList.toggle('on', panel.dataset.panel === state.tab)
+          })
+          if (state.tab === 'features') renderFeatures()
+        }
+
+        /* ---------- 命令面板 ---------- */
+        function paletteItems() {
+          const q = palInput.value.trim().toLowerCase()
+          const tools = TOOLS.filter((t) => state.enabled.has(t.id)).filter((t) => {
+            if (!q) return true
+            return (t.name + ' ' + t.hint + ' ' + t.group).toLowerCase().includes(q)
+          })
+          const out = []
+          GROUPS.forEach((group) => {
+            const list = tools.filter((t) => t.group === group)
+            if (list.length) out.push({ type: 'group', name: group })
+            list.forEach((t) => out.push({ type: 'tool', tool: t }))
+          })
+          const settingsMatch = !q || '设置 偏好 功能开关'.includes(q) || q.includes('设置')
+          if (settingsMatch) {
+            out.push({ type: 'group', name: '设置' })
+            out.push({ type: 'settings' })
+          }
+          return out
+        }
+
+        function renderPalette() {
+          const items = paletteItems()
+          let html = ''
+          let count = 0
+          items.forEach((item) => {
+            if (item.type === 'group') {
+              html += '<div class="pal-g">' + esc(item.name) + '</div>'
+              return
+            }
+            if (item.type === 'settings') {
+              count += 1
+              html +=
+                '<button class="pal-row" type="button" data-pal="settings"><span class="ico">' +
+                svg('settings', 15) +
+                '</span><span class="nm">设置</span><span class="path">系统 / 设置</span></button>'
+              return
+            }
+            count += 1
+            const t = item.tool
+            html +=
+              '<button class="pal-row" type="button" data-pal="tool" data-id="' +
+              t.id +
+              '"><span class="ico">' +
+              svg(t.icon, 15) +
+              '</span><span class="nm">' +
+              esc(t.name) +
+              '</span><span class="path">' +
+              t.group +
+              ' / ' +
+              esc(t.name) +
+              '</span></button>'
+          })
+          palList.innerHTML = html || '<div class="feat-empty">没有匹配的工具</div>'
+          $('#palFootCount').textContent = count + ' 项 · 仅已启用功能'
+        }
+
+        function openPalette() {
+          overlay.hidden = false
+          palInput.value = ''
+          renderPalette()
+          setTimeout(() => palInput.focus(), 20)
+        }
+
+        function closePalette() {
+          overlay.hidden = true
+        }
+
+        /* ---------- 事件 ---------- */
+        const app = $('#app')
+
+        app.addEventListener('click', (event) => {
+          const target = event.target
+
+          // 演示 toast 按钮
+          const demo = target.closest('[data-demo-toast]')
+          if (demo) {
+            toast(demo.dataset.demoToast)
+            return
+          }
+
+          // 设置入口
+          if (target.closest('#openSettings')) {
+            openSettings('features')
+            return
+          }
+          const manage = target.closest('[data-open-settings]')
+          if (manage) {
+            openSettings(manage.dataset.openSettings)
+            return
+          }
+
+          // 剪贴板条关闭
+          if (target.closest('#clipClose')) {
+            $('#clipStrip').hidden = true
+            return
+          }
+
+          // 点击磁贴
+          const tile = target.closest('.tile[data-tool]')
+          if (tile) {
+            const tool = toolById(tile.dataset.tool)
+            toast('打开「' + tool.name + '」（设计稿演示）')
+            return
+          }
+
+          // 命令面板
+          if (target.closest('#cmdHome') || target.closest('#palBtnSettings')) {
+            openPalette()
+            return
+          }
+          if (target.id === 'overlay') {
+            closePalette()
+            return
+          }
+          const palRow = target.closest('[data-pal]')
+          if (palRow) {
+            if (palRow.dataset.pal === 'settings') openSettings('features')
+            else {
+              const tool = toolById(palRow.dataset.id)
+              closePalette()
+              toast('打开「' + tool.name + '」（设计稿演示）')
+            }
+            return
+          }
+
+          // 设置：返回
+          if (target.closest('#settingsBack')) {
+            goHome()
+            return
+          }
+
+          // 设置：左侧分区
+          const nav = target.closest('.set-nav-item')
+          if (nav) {
+            state.tab = nav.dataset.tab
+            applyTab()
+            return
+          }
+
+          // 功能开关
+          const sw = target.closest('[data-feature]')
+          if (sw) {
+            const id = sw.dataset.feature
+            if (state.enabled.has(id)) state.enabled.delete(id)
+            else state.enabled.add(id)
+            renderFeatures()
+            renderHome()
+            return
+          }
+
+          if (target.id === 'enableAll') {
+            state.enabled = new Set(TOOLS.map((t) => t.id))
+            renderFeatures()
+            renderHome()
+            toast('已开启全部功能')
+            return
+          }
+
+          // 复制提示开关
+          if (target.closest('#copyHintSwitch')) {
+            state.copyHint = !state.copyHint
+            const btn = $('#copyHintSwitch')
+            btn.classList.toggle('on', state.copyHint)
+            btn.setAttribute('aria-checked', String(state.copyHint))
+            document.querySelectorAll('.style-opt').forEach((el) => {
+              el.style.opacity = state.copyHint ? '1' : '0.5'
+            })
+            return
+          }
+
+          // 复制提示样式
+          const style = target.closest('.style-opt')
+          if (style) {
+            state.hintStyle = style.dataset.style
+            document.querySelectorAll('.style-opt').forEach((el) => {
+              el.classList.toggle('on', el.dataset.style === state.hintStyle)
+            })
+            toast('提示样式已切换为「' + (state.hintStyle === 'card' ? '卡片' : '胶囊') + '」')
+            return
+          }
+        })
+
+        $('#featureSearch').addEventListener('input', (event) => {
+          state.featureQuery = event.target.value
+          renderFeatures()
+        })
+
+        palInput.addEventListener('input', renderPalette)
+        palInput.addEventListener('keydown', (event) => {
+          if (event.key === 'Enter') {
+            const first = palList.querySelector('.pal-row')
+            if (first) first.click()
+          }
+        })
+
+        document.addEventListener('keydown', (event) => {
+          const key = (event.key || '').toLowerCase()
+          if ((event.ctrlKey || event.metaKey) && key === 'k') {
+            event.preventDefault()
+            if (overlay.hidden) openPalette()
+            else closePalette()
+            return
+          }
+          if ((event.ctrlKey || event.metaKey) && key === ',') {
+            event.preventDefault()
+            openSettings('features')
+            return
+          }
+          if (key === 'escape') {
+            if (!overlay.hidden) closePalette()
+          }
+        })
+
+        /* ---------- 缩放自适应 ---------- */
+        function fitStage() {
+          const wrap = $('#stageWrap')
+          const el = $('#app')
+          const scale = Math.min(1, wrap.clientWidth / 1160)
+          el.style.transform = 'scale(' + scale + ')'
+          wrap.style.height = Math.round(760 * scale) + 'px'
+        }
+
+        window.addEventListener('resize', fitStage)
+        fitStage()
+        renderHome()
+        renderFeatures()
+      })()
+    </script>
+  </body>
+</html>
