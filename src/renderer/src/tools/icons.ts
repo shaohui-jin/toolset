@@ -96,6 +96,12 @@ export const icons: Record<string, IconShape[]> = {
   ],
   text: [path('M5 6.5h14M5 12h10M5 17.5h7')],
   cert: [rect(5, 3.6, 14, 16.8, 2), path('M8.2 8.2h7.6M8.2 12h7.6M8.2 15.8h4.4')],
+  health: [rect(3, 4.2, 18, 15.6, 3), path('M5.8 12.2h3l1.8-3.8 2.9 7.4 1.8-3.6h3')],
+  network: [
+    dot(12, 17.4, 1.5),
+    round('M7.8 13.6a6 6 0 0 1 8.4 0'),
+    round('M4.8 10.6a10.2 10.2 0 0 1 14.4 0')
+  ],
   docker: [
     rect(3.4, 10.2, 4.2, 3.4, 0.6),
     rect(8.2, 10.2, 4.2, 3.4, 0.6),

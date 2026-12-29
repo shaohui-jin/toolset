@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
-import type { FileHit, IndexStatus } from '../../../shared/contract'
+import type { FileHashResult, FileHit, IndexStatus } from '../../../shared/contract'
 import PageHead from '../components/PageHead.vue'
 
 /**
@@ -29,6 +29,10 @@ const actionNotice = ref<string | null>(null)
 let noticeTimer: ReturnType<typeof setTimeout> | null = null
 
 const activeHit = computed(() => hits.value[activeIndex.value] ?? null)
+
+/** 最近一次「哈希」的结果，显示在结果列表上方。 */
+const hashInfo = ref<(FileHashResult & { name: string }) | null>(null)
+const hashing = ref<string | null>(null)
 
 /** 输入停顿后再搜，避免每敲一个字母都发一次 IPC。 */
 let debounce: ReturnType<typeof setTimeout> | null = null
@@ -68,6 +72,7 @@ async function search(): Promise<void> {
   if (result.ok) {
     hits.value = result.data
     activeIndex.value = result.data.length > 0 ? 0 : -1
+    hashInfo.value = null
     error.value = null
     actionError.value = null
     clearNotice()
@@ -135,6 +140,26 @@ async function copyPath(hit: FileHit): Promise<void> {
   actionError.value = null
   const result = await window.toolset.fileCopyPath(hit.path)
   if (result.ok) showNotice('已复制路径')
+  else actionError.value = result.error
+}
+
+async function hashHit(hit: FileHit): Promise<void> {
+  actionError.value = null
+  clearNotice()
+  hashing.value = hit.path
+  const result = await window.toolset.fileHash(hit.path)
+  hashing.value = null
+  if (!result.ok) {
+    actionError.value = result.error
+    return
+  }
+  hashInfo.value = { ...result.data, name: hit.name }
+}
+
+async function copyHash(text: string, label: string): Promise<void> {
+  actionError.value = null
+  const result = await window.toolset.copyText(text)
+  if (result.ok) showNotice(`已复制 ${label}`)
   else actionError.value = result.error
 }
 
@@ -275,6 +300,27 @@ onUnmounted(() => {
       <p v-if="actionError" class="notice danger">{{ actionError }}</p>
       <p v-if="actionNotice" class="notice">{{ actionNotice }}</p>
 
+      <div v-if="hashInfo" class="fs-hash">
+        <div class="fs-hash-head">
+          <b>{{ hashInfo.name }}</b>
+          <span class="rowmeta">{{ formatSize(hashInfo.size) }}</span>
+          <span class="grow" />
+          <button class="fs-act" type="button" @click="hashInfo = null">关闭</button>
+        </div>
+        <div class="fs-hash-row">
+          <span class="fs-hash-label">SHA-256</span>
+          <code class="fs-hash-code">{{ hashInfo.sha256 }}</code>
+          <button class="fs-act" type="button" @click="copyHash(hashInfo.sha256, 'SHA-256')">
+            复制
+          </button>
+        </div>
+        <div class="fs-hash-row">
+          <span class="fs-hash-label">MD5</span>
+          <code class="fs-hash-code">{{ hashInfo.md5 }}</code>
+          <button class="fs-act" type="button" @click="copyHash(hashInfo.md5, 'MD5')">复制</button>
+        </div>
+      </div>
+
       <p v-if="hits.length === 0" class="empty">
         {{ keyword.trim() || extList.length > 0 ? '没有匹配的文件' : '输入关键词开始搜索' }}
       </p>
@@ -315,6 +361,15 @@ onUnmounted(() => {
             </button>
             <button class="fs-act" type="button" title="复制完整路径" @click.stop="copyPath(hit)">
               复制路径
+            </button>
+            <button
+              class="fs-act"
+              type="button"
+              title="计算 SHA-256 与 MD5"
+              :disabled="hashing === hit.path"
+              @click.stop="hashHit(hit)"
+            >
+              {{ hashing === hit.path ? '计算中' : '哈希' }}
             </button>
           </div>
         </div>
@@ -395,5 +450,59 @@ onUnmounted(() => {
 
 .fs-act:active {
   background: var(--bg-active);
+}
+
+.fs-hash {
+  flex: none;
+  margin: 6px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line-1);
+  border-radius: 8px;
+  background: var(--bg-2);
+}
+
+.fs-hash-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.fs-hash-head b {
+  overflow: hidden;
+  color: var(--ink);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fs-hash-head .rowmeta {
+  flex: none;
+  margin-left: 0;
+}
+
+.fs-hash-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0;
+}
+
+.fs-hash-label {
+  flex: none;
+  width: 56px;
+  color: var(--faint);
+  font-size: var(--fs-meta);
+}
+
+.fs-hash-code {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  color: var(--ink);
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-size: var(--fs-meta);
+  white-space: nowrap;
+  user-select: text;
 }
 </style>

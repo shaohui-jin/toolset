@@ -40,6 +40,9 @@ import * as clip from './clipboard-watch'
 import * as archive from './archive'
 import * as index from './file-index'
 import { assertExistingFile, assertFilePath } from './file-actions'
+import { hashFile } from './file-hash'
+import * as health from './health-collect'
+import * as network from './network'
 import * as sysview from './sysview'
 import { buildPidMap } from './sys-map'
 import {
@@ -815,6 +818,15 @@ function registerIpc(): void {
     clipboard.writeText(assertFilePath(payload))
     return null
   })
+  handle(IPC.fileHash, async (payload) => hashFile(payload))
+  handle(IPC.copyText, async (payload) => {
+    clipboard.writeText(typeof payload === 'string' ? payload : String(payload ?? ''))
+    return null
+  })
+
+  /* ---- 环境体检：只读汇总；网络诊断：DNS / TCP / TLS ---- */
+  handle(IPC.healthCheck, async () => health.check())
+  handle(IPC.netDiag, async (payload) => network.diagnose(payload))
 
   /* ---- 系统视图：列表只读；已装软件可启动官方卸载程序 ---- */
   handle(IPC.sysServices, async () => sysview.services())

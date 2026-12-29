@@ -62,6 +62,14 @@ export const tools: ToolDef[] = [
     load: () => import('../pages/TextPage.vue')
   },
   {
+    id: 'network',
+    name: '网络诊断',
+    hint: 'DNS 解析、端口连通、远端 HTTPS 证书',
+    group: '随手',
+    icon: 'network',
+    load: () => import('../pages/NetworkPage.vue')
+  },
+  {
     id: 'projects',
     name: '项目',
     hint: '一屏看各项目状态，直接跑脚本',
@@ -84,6 +92,14 @@ export const tools: ToolDef[] = [
     group: '工作',
     icon: 'database',
     load: () => import('../pages/DbPage.vue')
+  },
+  {
+    id: 'health',
+    name: '环境体检',
+    hint: '一页看这台机器能不能直接干活',
+    group: '本机',
+    icon: 'health',
+    load: () => import('../pages/HealthPage.vue')
   },
   {
     id: 'local',

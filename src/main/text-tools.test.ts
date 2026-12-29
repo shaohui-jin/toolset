@@ -36,3 +36,28 @@ test('YAML 列表能转回 JSON 数组', () => {
   const result = runTextTool('yaml-json', { text: 'name: 店铺\ntags:\n  - a\n  - b' })
   assert.deepEqual(JSON.parse(result.output), { name: '店铺', tags: ['a', 'b'] })
 })
+
+test('乱码修复：UTF-8 字节被当作 Latin-1 读', () => {
+  const result = runTextTool('encoding-fix', { text: 'æµ‹è¯•' })
+  assert.match(result.output, /UTF-8 字节被当作 Latin-1/)
+  assert.match(result.output, /测试/)
+})
+
+test('乱码修复：UTF-8 字节被当作 GBK 读', () => {
+  const result = runTextTool('encoding-fix', { text: '娴嬭瘯' })
+  assert.match(result.output, /UTF-8 字节被当作 GBK/)
+  assert.match(result.output, /测试/)
+})
+
+test('乱码修复：GBK 字节被当作 Latin-1 读', () => {
+  const result = runTextTool('encoding-fix', { text: '²âÊÔ' })
+  assert.match(result.output, /GBK 字节被当作 Latin-1/)
+  assert.match(result.output, /测试/)
+})
+
+test('乱码修复：正常文本不误报，损坏文本明确提示', () => {
+  assert.match(runTextTool('encoding-fix', { text: '测试' }).output, /没有识别到常见乱码/)
+  assert.match(runTextTool('encoding-fix', { text: '锟斤拷' }).output, /无法还原/)
+  assert.match(runTextTool('encoding-fix', { text: 'text \uFFFD' }).output, /无法还原/)
+  assert.throws(() => runTextTool('encoding-fix', { text: '   ' }), /请输入要修复的文本/)
+})

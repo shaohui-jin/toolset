@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, provide, ref, watch } from 'vue'
 import ToolIcon from './components/ToolIcon.vue'
 import UpdateButton from './components/UpdateButton.vue'
 import { installSelectAllGuard } from './select-all'
+import { OpenToolKey } from './tools/nav'
 import { DEFAULT_TOOL, entries, groupTools, type ToolEntry } from './tools'
 
 const all = entries()
@@ -62,6 +63,8 @@ function openTool(id: string): void {
   remember(id)
   closePalette()
 }
+
+provide(OpenToolKey, openTool)
 
 /* ---------------- 命令面板 ---------------- */
 const paletteOpen = ref(false)

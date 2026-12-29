@@ -909,6 +909,81 @@ export interface IndexStatus {
   error: string | null
 }
 
+/** 环境体检里单项的结论等级。 */
+export type HealthLevel = 'ok' | 'warn' | 'error' | 'unknown'
+
+/** 环境体检里的一项检查。 */
+export interface HealthItem {
+  id: string
+  title: string
+  level: HealthLevel
+  /** 一句话结论，例如「当前 Node 24.9.0」。 */
+  summary: string
+  /** 补充说明，可多行；没有时为空串。 */
+  detail: string
+  /** 对应工具注册表的 id，界面据此跳转处理；没有为 null。 */
+  toolId: string | null
+  /** 可直接复制执行的修复命令；没有为 null。 */
+  command: string | null
+}
+
+export interface HealthReport {
+  checkedAt: number
+  items: HealthItem[]
+  counts: Record<HealthLevel, number>
+}
+
+/* ---------- 网络诊断 ---------- */
+
+export interface NetAddress {
+  address: string
+  family: 'IPv4' | 'IPv6'
+}
+
+/** 远端 TLS 证书信息。字段都是给人看的形式。 */
+export interface NetTlsCert {
+  subject: string
+  issuer: string
+  validFrom: string
+  validTo: string
+  daysLeft: number
+  status: 'ok' | 'soon' | 'expired'
+  serial: string
+  san: string[]
+}
+
+export interface NetTlsInfo {
+  protocol: string | null
+  cipher: string | null
+  cert: NetTlsCert | null
+  /** 证书链，不含叶子证书。 */
+  chain: NetTlsCert[]
+}
+
+/** 到某个 host:port 的诊断结果。某一项失败不影响其他项。 */
+export interface NetDiagnosis {
+  host: string
+  port: number
+  /** 系统解析结果（含 hosts 文件）。 */
+  addresses: NetAddress[]
+  dnsError: string | null
+  /** CNAME 记录，查不到时为空数组。 */
+  cname: string[]
+  tcp: { ok: boolean; ms: number | null; error: string | null }
+  tls: NetTlsInfo | null
+  tlsError: string | null
+  checkedAt: number
+}
+
+/* ---------- 文件哈希 ---------- */
+
+export interface FileHashResult {
+  path: string
+  size: number
+  sha256: string
+  md5: string
+}
+
 /* ---------- 系统视图 ---------- */
 
 export interface ServiceItem {
@@ -1382,6 +1457,16 @@ export interface ToolsetApi {
   fileReveal: (path: string) => Promise<Result<null>>
   /** 把完整路径写入系统剪贴板。 */
   fileCopyPath: (path: string) => Promise<Result<null>>
+  /** 计算文件的 SHA-256 与 MD5（一次读盘同时算两个）。 */
+  fileHash: (path: string) => Promise<Result<FileHashResult>>
+  /** 把任意文本写入系统剪贴板。 */
+  copyText: (text: string) => Promise<Result<null>>
+
+  /* 环境体检：只读汇总，不修任何东西 */
+  healthCheck: () => Promise<Result<HealthReport>>
+
+  /* 网络诊断：DNS、TCP 连通、远端 TLS 证书 */
+  netDiag: (target: string) => Promise<Result<NetDiagnosis>>
 
   /* 系统视图 */
   sysServices: () => Promise<Result<ServiceItem[]>>
@@ -1557,6 +1642,10 @@ export const IPC = {
   fileOpen: 'file:open',
   fileReveal: 'file:reveal',
   fileCopyPath: 'file:copy-path',
+  fileHash: 'file:hash',
+  copyText: 'clip:write',
+  healthCheck: 'health:check',
+  netDiag: 'net:diag',
   sysServices: 'sys:services',
   sysStartup: 'sys:startup',
   sysTasks: 'sys:tasks',

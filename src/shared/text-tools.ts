@@ -19,6 +19,7 @@ export type TextToolId =
   | 'url-decode'
   | 'html-encode'
   | 'html-decode'
+  | 'encoding-fix'
   | 'case-convert'
   | 'text-count'
   | 'width-convert'
@@ -149,6 +150,14 @@ export const TEXT_TOOLS: TextToolDef[] = [
     hint: '实体还原成字符',
     placeholder: '&lt;div&gt;店铺&lt;/div&gt;',
     action: '还原'
+  },
+  {
+    id: 'encoding-fix',
+    group: '编解码',
+    name: '乱码修复',
+    hint: 'UTF-8 / GBK / Latin-1 互转，列出候选结果',
+    placeholder: '粘贴乱码文本，例如 æµ‹è¯• 或 娴嬭瘯',
+    action: '修复'
   },
   {
     id: 'case-convert',
@@ -336,6 +345,149 @@ function htmlDecode(text: string): string {
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&amp;/g, '&')
+}
+
+/* ---------- 乱码修复 ---------- */
+
+/** Windows-1252 在 0x80–0x9F 区间有字符，而 Latin-1 没有；乱码里两种都可能出现。 */
+const CP1252_EXTRA: Record<string, number> = {
+  '\u20ac': 0x80,
+  '\u201a': 0x82,
+  '\u0192': 0x83,
+  '\u201e': 0x84,
+  '\u2026': 0x85,
+  '\u2020': 0x86,
+  '\u2021': 0x87,
+  '\u02c6': 0x88,
+  '\u2030': 0x89,
+  '\u0160': 0x8a,
+  '\u2039': 0x8b,
+  '\u0152': 0x8c,
+  '\u017d': 0x8e,
+  '\u2018': 0x91,
+  '\u2019': 0x92,
+  '\u201c': 0x93,
+  '\u201d': 0x94,
+  '\u2022': 0x95,
+  '\u2013': 0x96,
+  '\u2014': 0x97,
+  '\u02dc': 0x98,
+  '\u2122': 0x99,
+  '\u0161': 0x9a,
+  '\u203a': 0x9b,
+  '\u0153': 0x9c,
+  '\u017e': 0x9e,
+  '\u0178': 0x9f
+}
+
+/** 把字符串按 Latin-1 / Windows-1252 还原成字节；含无法映射的字符时返回 null。 */
+function latin1Bytes(text: string): Uint8Array | null {
+  const bytes = new Uint8Array(text.length)
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index)
+    if (code <= 0xff) {
+      bytes[index] = code
+      continue
+    }
+    const mapped = CP1252_EXTRA[text[index]!]
+    if (mapped === undefined) return null
+    bytes[index] = mapped
+  }
+  return bytes
+}
+
+function decodeStrict(bytes: Uint8Array, encoding: string): string | null {
+  try {
+    return new TextDecoder(encoding, { fatal: true }).decode(bytes)
+  } catch {
+    return null
+  }
+}
+
+/** GBK 双字节到字符的反查表。TextDecoder 只能解码不能编码，这张表懒加载一次。 */
+let gbkPairs: Map<string, number[]> | null = null
+
+function gbkReverse(): Map<string, number[]> | null {
+  if (gbkPairs) return gbkPairs
+  try {
+    const decoder = new TextDecoder('gbk', { fatal: true })
+    const map = new Map<string, number[]>()
+    for (let lead = 0x81; lead <= 0xfe; lead += 1) {
+      for (let trail = 0x40; trail <= 0xfe; trail += 1) {
+        if (trail === 0x7f) continue
+        let char: string
+        try {
+          char = decoder.decode(Uint8Array.of(lead, trail))
+        } catch {
+          continue
+        }
+        if (char.length !== 1) continue
+        const pair = (lead << 8) | trail
+        const list = map.get(char)
+        if (list) list.push(pair)
+        else map.set(char, [pair])
+      }
+    }
+    gbkPairs = map
+    return map
+  } catch {
+    // 没有 GBK 解码器（极少数裁剪过的运行时）时不提供 GBK 相关候选。
+    return null
+  }
+}
+
+function gbkBytes(text: string): Uint8Array | null {
+  const map = gbkReverse()
+  if (!map) return null
+  const out: number[] = []
+  for (const char of text) {
+    const code = char.codePointAt(0) ?? 0
+    if (code <= 0x7f) {
+      out.push(code)
+      continue
+    }
+    const pairs = map.get(char)
+    if (!pairs || pairs.length === 0) return null
+    const pair = pairs[0]!
+    out.push(pair >> 8, pair & 0xff)
+  }
+  return Uint8Array.from(out)
+}
+
+/**
+ * 乱码修复：把常见的几种「字节被按错误编码解读」的文本还原出来，全部列成候选。
+ *
+ * 不做自动判断谁对谁错 —— 有时两种解码都说得通，摆出来让人看最稳。
+ */
+function fixMojibake(text: string): string {
+  if (!text.trim()) fail('请输入要修复的文本')
+  if (text.includes('\uFFFD') || text.includes('锟斤拷')) {
+    return [
+      '文本里有替换字符（\uFFFD 或 锟斤拷），原始字节已经丢失，无法还原。',
+      '只能从原始来源重新拿一份未损坏的文本。'
+    ].join('\n')
+  }
+
+  const candidates: { label: string; value: string }[] = []
+  const add = (label: string, value: string | null): void => {
+    if (!value || value === text) return
+    if (value.includes('\uFFFD')) return
+    if (candidates.some((entry) => entry.value === value)) return
+    candidates.push({ label, value })
+  }
+
+  const raw = latin1Bytes(text)
+  if (raw) {
+    add('UTF-8 字节被当作 Latin-1 / Windows-1252 读', decodeStrict(raw, 'utf-8'))
+    add('GBK 字节被当作 Latin-1 / Windows-1252 读', decodeStrict(raw, 'gbk'))
+  }
+  const gbk = gbkBytes(text)
+  if (gbk) add('UTF-8 字节被当作 GBK 读', decodeStrict(gbk, 'utf-8'))
+
+  if (candidates.length === 0) {
+    return '没有识别到常见乱码。原文可能不是乱码，或者已经损坏到无法恢复。'
+  }
+  return candidates.map((entry) => `【${entry.label}】\n${entry.value}`).join('\n\n')
 }
 
 function splitWords(text: string): string[] {
@@ -935,6 +1087,8 @@ export function runTextTool(id: TextToolId, input: TextToolInput): TextToolResul
       return { output: htmlEncode(text) }
     case 'html-decode':
       return { output: htmlDecode(text) }
+    case 'encoding-fix':
+      return { output: fixMojibake(text) }
     case 'case-convert': {
       const words = splitWords(text)
       if (words.length === 0) fail('请输入要转换的名字')

@@ -13,7 +13,10 @@ import {
   type DiskNodeSize,
   type DiskVolumeInfo,
   type FileHit,
+  type FileHashResult,
+  type HealthReport,
   type IndexStatus,
+  type NetDiagnosis,
   type InstalledApp,
   type ScheduledTask,
   type ServiceItem,
@@ -308,6 +311,12 @@ const toolset: ToolsetApi = {
   fileOpen: (path: string): Promise<Result<null>> => ipcRenderer.invoke(IPC.fileOpen, path),
   fileReveal: (path: string): Promise<Result<null>> => ipcRenderer.invoke(IPC.fileReveal, path),
   fileCopyPath: (path: string): Promise<Result<null>> => ipcRenderer.invoke(IPC.fileCopyPath, path),
+  fileHash: (path: string): Promise<Result<FileHashResult>> =>
+    ipcRenderer.invoke(IPC.fileHash, path),
+  copyText: (text: string): Promise<Result<null>> => ipcRenderer.invoke(IPC.copyText, text),
+  healthCheck: (): Promise<Result<HealthReport>> => ipcRenderer.invoke(IPC.healthCheck),
+  netDiag: (target: string): Promise<Result<NetDiagnosis>> =>
+    ipcRenderer.invoke(IPC.netDiag, target),
 
   /* 系统视图 */
   sysServices: (): Promise<Result<ServiceItem[]>> => ipcRenderer.invoke(IPC.sysServices),
