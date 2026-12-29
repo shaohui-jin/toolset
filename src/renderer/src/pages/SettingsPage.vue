@@ -1,26 +1,55 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { computed, inject, onMounted, onUnmounted, ref } from 'vue'
 import type { CopyHintStyle, Settings } from '../../../shared/contract'
-import PageHead from '../components/PageHead.vue'
+import ToolIcon from '../components/ToolIcon.vue'
+import UpdateButton from '../components/UpdateButton.vue'
+import { OpenSettingsKey, SettingsKey, SettingsTabKey, type SettingsTab } from '../settings-context'
+import { groupTools, tools, type ToolDef } from '../tools'
 
 /**
- * 设置。本机偏好，存在 userData/settings.json。
+ * 设置。独立视图，不占工具磁贴。
  *
- * 目前只有复制提示相关：总开关 + 样式（卡片 / 胶囊，默认卡片）。
- * 改一项存一项，下一次复制立刻生效。
+ * 左侧分区：功能开关 / 复制提示 / 关于。所有开关默认都是开启的；
+ * 改一项存一项，首页与命令面板立刻跟着变。
  */
 
-const current = ref<Settings | null>(null)
-const loading = ref(true)
+const ctx = inject(SettingsKey)!
+const openSettings = inject(OpenSettingsKey)!
+const tab = inject(SettingsTabKey)!
+
+const settings = ctx.settings
 const saving = ref(false)
 const error = ref<string | null>(null)
 const notice = ref<string | null>(null)
+const featureQuery = ref('')
+const version = ref('')
 let noticeTimer: ReturnType<typeof setTimeout> | null = null
+
+const TABS: { id: SettingsTab; name: string }[] = [
+  { id: 'features', name: '功能开关' },
+  { id: 'copyhint', name: '复制提示' },
+  { id: 'about', name: '关于' }
+]
 
 const STYLE_OPTIONS: { id: CopyHintStyle; name: string; desc: string }[] = [
   { id: 'card', name: '卡片', desc: '带内容预览与次要动作，信息更全' },
   { id: 'pill', name: '胶囊', desc: '只留类型与主动作，最轻' }
 ]
+
+const disabled = computed(() => new Set(settings.value.disabledTools))
+const enabledCount = computed(() => tools.filter((tool) => !disabled.value.has(tool.id)).length)
+
+const featureGroups = computed(() => {
+  const q = featureQuery.value.trim().toLowerCase()
+  const matched = tools.filter((tool) =>
+    q ? `${tool.name} ${tool.hint} ${tool.group}`.toLowerCase().includes(q) : true
+  )
+  return groupTools(matched).map((group) => ({
+    name: group.name,
+    items: group.items,
+    onCount: group.items.filter((tool) => !disabled.value.has(tool.id)).length
+  }))
+})
 
 function flash(message: string): void {
   if (noticeTimer) clearTimeout(noticeTimer)
@@ -28,52 +57,59 @@ function flash(message: string): void {
   noticeTimer = setTimeout(() => {
     notice.value = null
     noticeTimer = null
-  }, 1600)
+  }, 1800)
 }
 
-async function load(): Promise<void> {
-  loading.value = true
-  error.value = null
-  const result = await window.toolset.settingsGet()
-  loading.value = false
-  if (result.ok) current.value = result.data
-  else error.value = result.error
+function pickTab(next: SettingsTab): void {
+  openSettings(next)
 }
 
-async function persist(patch: Partial<Settings>): Promise<boolean> {
+async function persist(patch: Partial<Settings>, message?: string): Promise<boolean> {
+  if (saving.value) return false
   saving.value = true
   error.value = null
-  const result = await window.toolset.settingsSet(patch)
+  const result = await ctx.update(patch)
   saving.value = false
   if (!result.ok) {
     error.value = result.error
     return false
   }
-  current.value = result.data
-  flash('已保存')
+  if (message) flash(message)
   return true
 }
 
+async function toggleTool(tool: ToolDef): Promise<void> {
+  const ids = settings.value.disabledTools
+  const next = ids.includes(tool.id) ? ids.filter((id) => id !== tool.id) : [...ids, tool.id]
+  await persist({ disabledTools: next })
+}
+
+async function enableAll(): Promise<void> {
+  if (settings.value.disabledTools.length === 0) {
+    flash('已开启全部功能')
+    return
+  }
+  await persist({ disabledTools: [] }, '已开启全部功能')
+}
+
 async function toggleHint(): Promise<void> {
-  const value = current.value
-  if (!value || saving.value) return
-  const previous = value.copyHint
-  current.value = { ...value, copyHint: !previous }
-  const ok = await persist({ copyHint: !previous })
-  if (!ok && current.value) current.value = { ...current.value, copyHint: previous }
+  const next = !settings.value.copyHint
+  await persist({ copyHint: next }, next ? '已开启复制提示' : '已关闭复制提示')
 }
 
 async function pickStyle(style: CopyHintStyle): Promise<void> {
-  const value = current.value
-  if (!value || saving.value || value.copyHintStyle === style) return
-  const previous = value.copyHintStyle
-  current.value = { ...value, copyHintStyle: style }
-  const ok = await persist({ copyHintStyle: style })
-  if (!ok && current.value) current.value = { ...current.value, copyHintStyle: previous }
+  if (settings.value.copyHintStyle === style) return
+  const name = STYLE_OPTIONS.find((item) => item.id === style)?.name ?? style
+  await persist({ copyHintStyle: style }, `提示样式已切换为「${name}」`)
 }
 
-onMounted(() => {
-  void load()
+onMounted(async () => {
+  try {
+    const result = await window.toolset.updateState()
+    if (result.ok) version.value = result.data.version
+  } catch {
+    // 拿不到版本号就不显示，不影响设置本身。
+  }
 })
 
 onUnmounted(() => {
@@ -82,55 +118,165 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <section class="page settings-page">
-    <PageHead icon="settings" title="设置" sub="本机偏好，只存在这台电脑上，不上传。" />
+  <div class="settings-layout">
+    <aside class="set-nav" aria-label="设置分区">
+      <div class="set-nav-label">设置</div>
+      <button
+        v-for="item in TABS"
+        :key="item.id"
+        class="set-nav-item"
+        :class="{ on: tab === item.id }"
+        type="button"
+        :aria-current="tab === item.id ? 'page' : undefined"
+        @click="pickTab(item.id)"
+      >
+        <svg
+          v-if="item.id === 'features'"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.7"
+          aria-hidden="true"
+        >
+          <rect x="3.4" y="5" width="17.2" height="6" rx="1.8" />
+          <rect x="3.4" y="13" width="17.2" height="6" rx="1.8" />
+          <circle cx="6.8" cy="8" r="0.8" fill="currentColor" stroke="none" />
+          <circle cx="6.8" cy="16" r="0.8" fill="currentColor" stroke="none" />
+        </svg>
+        <svg
+          v-else-if="item.id === 'copyhint'"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.7"
+          aria-hidden="true"
+        >
+          <rect x="7" y="4" width="10" height="4" rx="1.4" />
+          <path
+            d="M8.6 6H6.4A2.4 2.4 0 0 0 4 8.4v9.2A2.4 2.4 0 0 0 6.4 20h11.2a2.4 2.4 0 0 0 2.4-2.4V8.4A2.4 2.4 0 0 0 17.6 6h-2.2"
+          />
+        </svg>
+        <svg
+          v-else
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.7"
+          aria-hidden="true"
+        >
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 11v5M12 7.6v.4" stroke-linecap="round" />
+        </svg>
+        {{ item.name }}
+        <span v-if="item.id === 'features'" class="nav-cnt">
+          {{ enabledCount }} / {{ tools.length }}
+        </span>
+      </button>
+      <div class="set-nav-foot">偏好只保存在这台电脑上，<br />不上传、不需要登录。</div>
+    </aside>
 
-    <p v-if="error" class="notice danger">{{ error }}</p>
-    <p v-if="notice" class="notice">{{ notice }}</p>
+    <div class="set-main">
+      <p v-if="error" class="notice danger">{{ error }}</p>
 
-    <p v-if="loading && !current" class="empty">正在读取设置…</p>
-
-    <template v-else-if="current">
-      <div class="set-card">
-        <div class="set-row">
-          <div class="set-text">
-            <b>复制后快捷提示</b>
-            <span>
-              在其他程序里复制 JSON、JWT、http(s) 链接或 host:port
-              后，在光标旁弹出快捷操作。普通文本和密码类内容不会出现；本应用面板在最前面时也不弹。
-            </span>
-          </div>
-          <button
-            class="switch"
-            type="button"
-            role="switch"
-            :aria-checked="current.copyHint"
-            :class="{ on: current.copyHint }"
-            :disabled="saving"
-            aria-label="复制后快捷提示"
-            @click="toggleHint"
-          >
-            <span class="switch-knob" />
-          </button>
+      <!-- 功能开关 -->
+      <div v-show="tab === 'features'" class="set-panel">
+        <h2 class="set-title">功能开关</h2>
+        <p class="set-desc">关掉的功能不会出现在首页和命令面板里，也不能被打开；随时可以再打开。</p>
+        <div class="feat-bar">
+          <input
+            v-model="featureQuery"
+            class="feat-search"
+            type="search"
+            placeholder="搜索功能名称或说明"
+            autocomplete="off"
+          />
+          <span class="stat">已启用 {{ enabledCount }} / {{ tools.length }}</span>
+          <button class="link-btn" type="button" @click="enableAll">全部开启</button>
         </div>
 
-        <div class="set-divider" />
+        <div v-if="featureGroups.length === 0" class="feat-empty">
+          没有匹配「{{ featureQuery }}」的功能
+        </div>
+        <div v-for="group in featureGroups" :key="group.name" class="feat-group">
+          <div class="feat-group-head">
+            <b>{{ group.name }}</b>
+            <span>{{ group.onCount }} / {{ group.items.length }} 已启用</span>
+            <span class="line" />
+          </div>
+          <div class="feat-list">
+            <div
+              v-for="tool in group.items"
+              :key="tool.id"
+              class="feat-row"
+              :class="{ off: disabled.has(tool.id) }"
+            >
+              <span class="feat-ico"><ToolIcon :id="tool.icon" /></span>
+              <div class="feat-text">
+                <span class="name">
+                  {{ tool.name }}
+                  <span v-if="tool.badge" class="mini-badge muted">{{ tool.badge }}</span>
+                </span>
+                <span class="hint">{{ tool.hint }}</span>
+              </div>
+              <button
+                class="switch"
+                :class="{ on: !disabled.has(tool.id) }"
+                type="button"
+                role="switch"
+                :aria-checked="!disabled.has(tool.id)"
+                :aria-label="tool.name"
+                :disabled="saving"
+                @click="toggleTool(tool)"
+              >
+                <i />
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
 
-        <div class="set-block">
-          <div class="set-text">
+      <!-- 复制提示 -->
+      <div v-show="tab === 'copyhint'" class="set-panel">
+        <h2 class="set-title">复制提示</h2>
+        <p class="set-desc">
+          在其他程序里复制 JSON、JWT、http(s) 链接或 host:port 时，在光标旁弹出快捷操作。
+        </p>
+        <div class="pref-card">
+          <div class="pref-row">
+            <div class="pref-text">
+              <b>复制后快捷提示</b>
+              <span>
+                普通文本和密码类内容不会出现；本工具集面板在最前面时也不弹。JWT
+                只放内存，不进剪贴板历史。
+              </span>
+            </div>
+            <button
+              class="switch"
+              :class="{ on: settings.copyHint }"
+              type="button"
+              role="switch"
+              :aria-checked="settings.copyHint"
+              aria-label="复制后快捷提示"
+              :disabled="saving"
+              @click="toggleHint"
+            >
+              <i />
+            </button>
+          </div>
+          <div class="pref-divider" />
+          <div class="pref-text">
             <b>提示样式</b>
             <span>点一下立即生效，下一次复制就按新样式出现。</span>
           </div>
-
-          <div class="set-styles" :class="{ off: !current.copyHint }">
+          <div class="style-opts" :class="{ off: !settings.copyHint }">
             <button
               v-for="option in STYLE_OPTIONS"
               :key="option.id"
-              class="style-option"
+              class="style-opt"
+              :class="{ on: settings.copyHintStyle === option.id }"
               type="button"
-              :class="{ on: current.copyHintStyle === option.id }"
               :disabled="saving"
-              :aria-pressed="current.copyHintStyle === option.id"
+              :aria-pressed="settings.copyHintStyle === option.id"
               @click="pickStyle(option.id)"
             >
               <div class="style-stage">
@@ -142,20 +288,20 @@ onUnmounted(() => {
                       <span>{"name":"店铺","ok":true,…}</span>
                     </div>
                     <span class="mock-act">格式化 JSON</span>
-                    <span class="mock-close">×</span>
+                    <span class="mock-x">×</span>
                   </div>
                   <div class="mock-timer"><i /></div>
                 </div>
                 <div v-else class="mock-pill">
-                  <span class="mock-badge small">{ }</span>
+                  <span class="mock-badge sm">{ }</span>
                   <b>JSON · 可格式化</b>
                   <span class="mock-act">格式化 JSON</span>
-                  <span class="mock-close">×</span>
+                  <span class="mock-x">×</span>
                 </div>
               </div>
               <div class="style-meta">
-                <span class="style-radio" aria-hidden="true"><i /></span>
-                <div class="style-copy">
+                <span class="radio-dot" aria-hidden="true"><i /></span>
+                <div>
                   <b>{{ option.name }}</b>
                   <span>{{ option.desc }}</span>
                 </div>
@@ -165,85 +311,327 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <p class="settings-foot">更多偏好以后也会收在这一页。</p>
-    </template>
-  </section>
+      <!-- 关于 -->
+      <div v-show="tab === 'about'" class="set-panel">
+        <h2 class="set-title">关于</h2>
+        <p class="set-desc">
+          Windows 桌面开发工具集，托盘常驻、Alt+Space 随时呼出，所有计算在本机完成。
+        </p>
+        <div class="about-list">
+          <div class="about-row">
+            <b>工具集</b><span>{{ version ? `版本 ${version}` : '版本未知' }}</span>
+          </div>
+          <div class="about-row"><span>偏好文件</span><code>userData/settings.json</code></div>
+          <div class="about-row">
+            <span>更新</span>
+            <UpdateButton />
+          </div>
+        </div>
+        <p class="set-desc about-note">
+          设置不占首页工具磁贴；点首页右上角的齿轮，或按 Ctrl+, 随时进来。
+        </p>
+      </div>
+    </div>
+
+    <div v-if="notice" class="set-toast" role="status">{{ notice }}</div>
+  </div>
 </template>
 
 <style scoped>
-.settings-page {
+.settings-layout {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  flex: 1;
+  gap: 12px;
+  min-height: 0;
+  padding: 12px;
 }
 
-.set-card {
-  margin-top: 4px;
-  padding: 14px 16px 16px;
+.set-nav {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 2px;
+  width: 168px;
+  padding: 4px;
+}
+
+.set-nav-label {
+  margin: 4px 8px 6px;
+  color: var(--dim);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+
+.set-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-ctl);
+  text-align: left;
+  transition:
+    background 0.1s,
+    color 0.1s;
+}
+
+.set-nav-item:hover {
+  background: var(--bg-hover);
+  color: var(--ink);
+}
+
+.set-nav-item.on {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.set-nav-item svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
+
+.set-nav-item .nav-cnt {
+  margin-left: auto;
+  color: var(--faint);
+  font-size: 10px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.set-nav-item.on .nav-cnt {
+  color: var(--accent);
+}
+
+.set-nav-foot {
+  margin-top: auto;
+  padding: 8px;
+  color: var(--dim);
+  font-size: 10px;
+  line-height: 15px;
+}
+
+.set-main {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 14px 16px 18px;
   border: 1px solid var(--line-1);
   border-radius: 10px;
   background: var(--bg-2);
 }
 
-.set-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 16px;
+.set-title {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--fs-title);
+  font-weight: 650;
 }
 
-.set-text {
+.set-desc {
+  margin: 4px 0 12px;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  line-height: 17px;
+}
+
+.feat-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+/* 全局 input 基础规则带四个 :not([type=...])，优先级比单个类高，这里用更长选择器压过 */
+.settings-layout .feat-bar input.feat-search[type='search'] {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--line-2);
+  border-radius: 5px;
+  background: var(--bg-2);
+  font-size: var(--fs-meta);
+  outline: none;
+}
+
+.settings-layout .feat-bar input.feat-search[type='search']:hover {
+  background: var(--bg-2);
+}
+
+.settings-layout .feat-bar input.feat-search[type='search']:focus {
+  padding: 0 9px;
+  border: 1px solid var(--accent);
+  box-shadow: 0 0 0 2px rgba(0, 95, 184, 0.12);
+}
+
+.feat-bar .stat {
+  flex: none;
+  color: var(--faint);
+  font-size: var(--fs-meta);
+  font-variant-numeric: tabular-nums;
+}
+
+.link-btn {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: var(--fs-meta);
+}
+
+.link-btn:hover {
+  text-decoration: underline;
+}
+
+.feat-group {
+  margin-bottom: 12px;
+}
+
+.feat-group-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 2px 5px;
+}
+
+.feat-group-head b {
+  color: var(--ink);
+  font-size: var(--fs-meta);
+  font-weight: 600;
+}
+
+.feat-group-head span {
+  color: var(--faint);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.feat-group-head .line {
+  flex: 1;
+  height: 1px;
+  background: var(--line-1);
+}
+
+.feat-list {
+  overflow: hidden;
+  border: 1px solid var(--line-1);
+  border-radius: 8px;
+  background: var(--bg-2);
+}
+
+.feat-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line-1);
+  transition: background 0.1s;
+}
+
+.feat-row:last-child {
+  border-bottom: 0;
+}
+
+.feat-row:hover {
+  background: #fbfcfd;
+}
+
+.feat-ico {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  background: var(--bg-0);
+  color: var(--ink);
+  transition:
+    opacity 0.12s,
+    color 0.12s;
+}
+
+.feat-ico :deep(.nav-icon) {
+  width: 16px;
+  height: 16px;
+}
+
+.feat-text {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 3px;
+  gap: 1px;
   min-width: 0;
+  transition: opacity 0.12s;
 }
 
-.set-text b {
+.feat-text .name {
+  display: flex;
+  align-items: center;
+  gap: 5px;
   color: var(--ink);
   font-size: var(--fs-ctl);
   font-weight: 600;
 }
 
-.set-text span {
+.feat-text .hint {
+  overflow: hidden;
+  color: var(--faint);
+  font-size: 10px;
+  line-height: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mini-badge {
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 9px;
+  line-height: 15px;
+  font-weight: 500;
+}
+
+.mini-badge.muted {
+  background: var(--bg-hover);
   color: var(--muted);
-  font-size: var(--fs-meta);
-  line-height: 18px;
 }
 
-.set-divider {
-  height: 1px;
-  margin: 14px 0;
-  background: var(--line-1);
-}
-
-.set-block {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+.feat-row.off .feat-ico,
+.feat-row.off .feat-text {
+  opacity: 0.42;
 }
 
 .switch {
   position: relative;
   flex: none;
-  width: 40px;
-  height: 22px;
-  margin-top: 2px;
+  width: 38px;
+  height: 20px;
   padding: 0;
   border: 1px solid var(--line-2);
-  border-radius: 11px;
+  border-radius: 10px;
   background: var(--bg-hover);
   transition:
     background 0.15s,
     border-color 0.15s;
 }
 
-.switch-knob {
+.switch i {
   position: absolute;
   top: 50%;
   left: 3px;
-  width: 14px;
-  height: 14px;
+  width: 12px;
+  height: 12px;
   border-radius: 50%;
   background: var(--muted);
   transform: translateY(-50%);
@@ -257,7 +645,7 @@ onUnmounted(() => {
   background: var(--accent);
 }
 
-.switch.on .switch-knob {
+.switch.on i {
   left: 21px;
   background: #ffffff;
 }
@@ -266,40 +654,89 @@ onUnmounted(() => {
   opacity: 0.6;
 }
 
-.set-styles {
+.feat-empty {
+  padding: 28px 12px;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  text-align: center;
+}
+
+/* 复制提示面板 */
+.pref-card {
+  padding: 12px 14px 14px;
+  border: 1px solid var(--line-1);
+  border-radius: 9px;
+  background: var(--bg-1);
+}
+
+.pref-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.pref-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.pref-text b {
+  color: var(--ink);
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+}
+
+.pref-text span {
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  line-height: 17px;
+}
+
+.pref-divider {
+  height: 1px;
+  margin: 12px 0;
+  background: var(--line-1);
+}
+
+.style-opts {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  gap: 10px;
+  margin-top: 10px;
   transition: opacity 0.15s;
 }
 
-.set-styles.off {
+.style-opts.off {
   opacity: 0.55;
 }
 
-.style-option {
+.style-opt {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 10px;
+  gap: 8px;
+  padding: 8px;
   border: 1px solid var(--line-1);
-  border-radius: 10px;
-  background: var(--bg-1);
+  border-radius: 9px;
+  background: var(--bg-2);
   text-align: left;
   transition:
     border-color 0.12s,
-    background 0.12s,
     box-shadow 0.12s;
 }
 
-.style-option:hover:not(:disabled) {
+.style-opt:hover:not(:disabled) {
   border-color: var(--line-2);
-  background: var(--bg-2);
 }
 
-.style-option.on {
+.style-opt:disabled {
+  opacity: 1;
+}
+
+.style-opt.on {
   border-color: var(--accent);
-  background: var(--bg-2);
   box-shadow: inset 0 0 0 1px var(--accent);
 }
 
@@ -307,32 +744,32 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 102px;
-  padding: 0 12px;
+  height: 92px;
+  padding: 0 10px;
   overflow: hidden;
-  border-radius: 8px;
+  border-radius: 7px;
   background:
-    radial-gradient(260px 120px at 12% 0%, #d9e8fb 0%, transparent 70%),
+    radial-gradient(220px 100px at 12% 0%, #d9e8fb 0%, transparent 70%),
     linear-gradient(135deg, #e6eef8 0%, #e8f2f2 100%);
 }
 
 .mock-card {
   width: 100%;
-  max-width: 300px;
+  max-width: 270px;
   overflow: hidden;
   border: 1px solid rgba(0, 0, 0, 0.1);
-  border-radius: 9px;
+  border-radius: 8px;
   background: #ffffff;
   box-shadow:
-    0 10px 22px rgba(15, 28, 48, 0.18),
-    0 1px 4px rgba(15, 28, 48, 0.08);
+    0 8px 18px rgba(15, 28, 48, 0.18),
+    0 1px 3px rgba(15, 28, 48, 0.08);
 }
 
 .mock-row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 7px 7px 7px 8px;
+  gap: 7px;
+  padding: 6px 6px 6px 7px;
 }
 
 .mock-badge {
@@ -340,34 +777,33 @@ onUnmounted(() => {
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 6px;
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
   background: var(--accent-soft);
   color: var(--accent);
   font-family: 'Cascadia Mono', Consolas, monospace;
-  font-size: 10px;
+  font-size: 9px;
   font-weight: 700;
 }
 
-.mock-badge.small {
-  width: 20px;
-  height: 20px;
-  border-radius: 5px;
+.mock-badge.sm {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
 }
 
 .mock-text {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 1px;
   min-width: 0;
 }
 
 .mock-text b,
 .mock-pill b {
   color: var(--ink);
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 600;
   white-space: nowrap;
 }
@@ -376,26 +812,26 @@ onUnmounted(() => {
   overflow: hidden;
   color: var(--faint);
   font-family: 'Cascadia Mono', Consolas, monospace;
-  font-size: 9px;
+  font-size: 8px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .mock-act {
   flex: none;
-  padding: 3px 7px;
-  border-radius: 5px;
+  padding: 3px 6px;
+  border-radius: 4px;
   background: var(--accent);
   color: #ffffff;
-  font-size: 10px;
+  font-size: 9px;
   font-weight: 600;
   white-space: nowrap;
 }
 
-.mock-close {
+.mock-x {
   flex: none;
   color: var(--dim);
-  font-size: 12px;
+  font-size: 11px;
   line-height: 1;
 }
 
@@ -415,76 +851,150 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 6px 5px 7px;
+  padding: 4px 5px 4px 6px;
   border: 1px solid rgba(0, 0, 0, 0.1);
-  border-radius: 8px;
+  border-radius: 7px;
   background: #ffffff;
   box-shadow:
-    0 10px 22px rgba(15, 28, 48, 0.18),
-    0 1px 4px rgba(15, 28, 48, 0.08);
+    0 8px 18px rgba(15, 28, 48, 0.18),
+    0 1px 3px rgba(15, 28, 48, 0.08);
 }
 
 .mock-pill .mock-act {
-  padding: 2px 6px;
+  padding: 2px 5px;
 }
 
 .style-meta {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
+  gap: 7px;
 }
 
-.style-radio {
+.radio-dot {
   display: inline-flex;
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 16px;
-  margin-top: 1px;
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
   border: 1px solid var(--line-2);
   border-radius: 50%;
   background: var(--bg-2);
 }
 
-.style-radio i {
+.radio-dot i {
   display: none;
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   background: var(--accent);
 }
 
-.style-option.on .style-radio {
+.style-opt.on .radio-dot {
   border-color: var(--accent);
 }
 
-.style-option.on .style-radio i {
+.style-opt.on .radio-dot i {
   display: block;
 }
 
-.style-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-}
-
-.style-copy b {
+.style-meta b {
+  display: block;
   color: var(--ink);
-  font-size: var(--fs-ctl);
+  font-size: var(--fs-meta);
   font-weight: 600;
 }
 
-.style-copy span {
-  color: var(--muted);
-  font-size: var(--fs-meta);
-  line-height: 16px;
+.style-meta span {
+  display: block;
+  color: var(--faint);
+  font-size: 10px;
+  line-height: 15px;
 }
 
-.settings-foot {
-  margin: 10px 2px 0;
-  color: var(--faint);
+/* 关于面板 */
+.about-list {
+  overflow: hidden;
+  border: 1px solid var(--line-1);
+  border-radius: 8px;
+}
+
+.about-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line-1);
   font-size: var(--fs-meta);
+}
+
+.about-row:last-child {
+  border-bottom: 0;
+}
+
+.about-row span {
+  flex: 1;
+  color: var(--muted);
+}
+
+.about-row b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.about-row code {
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--bg-hover);
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-size: 10px;
+}
+
+.about-row :deep(.updater) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 0;
+}
+
+.about-row :deep(.updater-error) {
+  margin: 0;
+}
+
+.about-row :deep(.updater-btn) {
+  width: auto;
+  height: 24px;
+  padding: 0 10px;
+  border-color: var(--line-2);
+  border-radius: 5px;
+  background: var(--bg-2);
+  color: var(--ink);
+  font-size: var(--fs-meta);
+}
+
+.about-row :deep(.updater-btn:hover:not(:disabled)) {
+  background: var(--bg-hover);
+}
+
+.about-note {
+  margin-top: 12px;
+  margin-bottom: 0;
+}
+
+.set-toast {
+  position: fixed;
+  bottom: 18px;
+  left: 50%;
+  z-index: 30;
+  padding: 6px 12px;
+  border-radius: 6px;
+  background: rgba(26, 26, 26, 0.88);
+  color: #ffffff;
+  font-size: var(--fs-meta);
+  line-height: 16px;
+  pointer-events: none;
+  transform: translateX(-50%);
 }
 </style>

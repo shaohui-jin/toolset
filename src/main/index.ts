@@ -385,7 +385,10 @@ function maybeShowCopyHint(text: string): void {
   }
   const hint = detectClipboard(text)
   if (!hint) return
-  copyHint.show(hint, preference.copyHintStyle, screen.getCursorScreenPoint())
+  // 动作对应的功能被关掉时不再提示；全部关掉就整个不弹。
+  const actions = hint.actions.filter((action) => !preference.disabledTools.includes(action.toolId))
+  if (actions.length === 0) return
+  copyHint.show({ ...hint, actions }, preference.copyHintStyle, screen.getCursorScreenPoint())
 }
 
 function handle<T>(

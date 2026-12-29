@@ -1,57 +1,56 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, provide, ref, watch } from 'vue'
+import type { CSSProperties } from 'vue'
 import ToolIcon from './components/ToolIcon.vue'
 import UpdateButton from './components/UpdateButton.vue'
+import SettingsPage from './pages/SettingsPage.vue'
 import { installSelectAllGuard } from './select-all'
 import { detectClipboard, type ClipAction, type ClipHint } from '../../shared/clipboard-detect'
+import type { Result, Settings } from '../../shared/contract'
 import { OpenToolKey, ToolPayloadKey, type ToolPayload } from './tools/nav'
-import { DEFAULT_TOOL, entries, groupTools, type ToolEntry } from './tools'
+import { OpenSettingsKey, SettingsKey, SettingsTabKey, type SettingsTab } from './settings-context'
+import { DEFAULT_TOOL, entries, groupColor, groupTools, type ToolEntry } from './tools'
 
 const all = entries()
-const groups = computed(() => groupTools(all))
+const total = all.length
 
-const view = ref<'home' | 'tool'>('home')
+type View = 'home' | 'tool' | 'settings'
+const view = ref<View>('home')
 const page = ref(DEFAULT_TOOL)
 /** 跳到工具页时携带的参数；普通打开时为 null。 */
 const payload = ref<ToolPayload | null>(null)
 
+/* ---------------- 偏好与功能开关 ---------------- */
+/** 所有开关默认都是开的：Settings 的默认值就是全开，读盘失败也按全开跑。 */
+const settings = ref<Settings>({ copyHint: true, copyHintStyle: 'card', disabledTools: [] })
+const settingsTab = ref<SettingsTab>('features')
+
+const disabledSet = computed(() => new Set(settings.value.disabledTools))
+const enabledTools = computed(() => all.filter((tool) => !disabledSet.value.has(tool.id)))
+/** 首页泳道：只留有已启用功能的分组，关空的分组自动收起。 */
+const homeGroups = computed(() => groupTools(enabledTools.value))
+
+async function loadSettings(): Promise<void> {
+  try {
+    const result = await window.toolset.settingsGet()
+    if (result.ok) settings.value = result.data
+  } catch {
+    // 读不到偏好就按「全部开启」跑，不挡启动。
+  }
+}
+
+async function updateSettings(patch: Partial<Settings>): Promise<Result<Settings>> {
+  const result = await window.toolset.settingsSet(patch)
+  if (result.ok) settings.value = result.data
+  return result
+}
+
+function laneStyle(name: string): CSSProperties {
+  return { '--g': groupColor(name) }
+}
+
 /** 当前工具，用于顶部面包屑与页面挂载。 */
 const current = computed<ToolEntry>(() => all.find((item) => item.id === page.value) ?? all[0]!)
-
-/* ---------------- 最近使用 ---------------- */
-const RECENT_KEY = 'toolset.recent.tools'
-const FALLBACK_RECENT = ['clipboard', 'projects', 'database', 'local']
-const recentIds = ref<string[]>([])
-
-function loadRecent(): void {
-  try {
-    const raw = localStorage.getItem(RECENT_KEY)
-    const list = raw ? (JSON.parse(raw) as unknown) : null
-    recentIds.value = Array.isArray(list)
-      ? list.filter((id): id is string => typeof id === 'string' && all.some((t) => t.id === id))
-      : []
-  } catch {
-    recentIds.value = []
-  }
-  if (recentIds.value.length === 0) recentIds.value = [...FALLBACK_RECENT]
-}
-
-const recentTools = computed(() =>
-  recentIds.value
-    .map((id) => all.find((item) => item.id === id))
-    .filter((item): item is ToolEntry => Boolean(item))
-    .slice(0, 4)
-)
-
-function remember(id: string): void {
-  const next = [id, ...recentIds.value.filter((item) => item !== id)].slice(0, 4)
-  recentIds.value = next
-  try {
-    localStorage.setItem(RECENT_KEY, JSON.stringify(next))
-  } catch {
-    /* 存不了就算了，不影响使用 */
-  }
-}
 
 /* ---------------- 视图切换 ---------------- */
 function goHome(): void {
@@ -60,20 +59,37 @@ function goHome(): void {
 }
 
 function openTool(id: string, next?: ToolPayload): void {
-  if (!all.some((item) => item.id === id)) return
+  const tool = all.find((item) => item.id === id)
+  // 关掉的功能不出现在首页和命令面板里，也不允许被跳转打开。
+  if (!tool || disabledSet.value.has(id)) return
   page.value = id
   payload.value = next ?? null
   view.value = 'tool'
-  remember(id)
+  closePalette()
+}
+
+function openSettings(tab: SettingsTab = 'features'): void {
+  settingsTab.value = tab
+  view.value = 'settings'
   closePalette()
 }
 
 provide(OpenToolKey, openTool)
 provide(ToolPayloadKey, payload)
+provide(OpenSettingsKey, openSettings)
+provide(SettingsTabKey, settingsTab)
+provide(SettingsKey, { settings, update: updateSettings })
 
 /* ---------------- 剪贴板识别 ---------------- */
 /** 首页的剪贴板快捷条：认出 JSON / JWT / 链接 / host:port 时给一个主动作。 */
 const clipHint = ref<ClipHint | null>(null)
+const clipDismissed = ref(false)
+/** 动作对应的功能被关掉时不给这个动作；全部关掉就整条不显示。 */
+const clipActions = computed<ClipAction[]>(() => {
+  const hint = clipHint.value
+  if (!hint) return []
+  return hint.actions.filter((action) => !disabledSet.value.has(action.toolId))
+})
 
 async function refreshClipHint(): Promise<void> {
   try {
@@ -98,28 +114,63 @@ const palQuery = ref('')
 const palIndex = ref(0)
 const palInput = ref<HTMLInputElement | null>(null)
 
+interface PalItem {
+  key: string
+  kind: 'tool' | 'settings'
+  id: string
+  name: string
+  hint: string
+  group: string
+  icon: string
+  badge?: string
+}
+
 interface PalGroup {
   name: string
-  items: ToolEntry[]
+  items: PalItem[]
 }
 
 const filteredGroups = computed<PalGroup[]>(() => {
   const q = palQuery.value.trim().toLowerCase()
-  return groups.value
-    .map((group) => ({
-      name: group.name,
-      items: group.items.filter((item) => {
-        if (!q) return true
-        const hay = `${item.name} ${item.id} ${item.group} ${item.hint}`.toLowerCase()
-        return hay.includes(q)
-      })
-    }))
-    .filter((group) => group.items.length > 0)
+  const match = (hay: string): boolean => !q || hay.toLowerCase().includes(q)
+  const out: PalGroup[] = []
+  for (const group of groupTools(enabledTools.value)) {
+    const items = group.items
+      .filter((tool) => match(`${tool.name} ${tool.id} ${tool.group} ${tool.hint}`))
+      .map<PalItem>((tool) => ({
+        key: tool.id,
+        kind: 'tool',
+        id: tool.id,
+        name: tool.name,
+        hint: tool.hint,
+        group: tool.group,
+        icon: tool.icon,
+        badge: tool.badge
+      }))
+    if (items.length > 0) out.push({ name: group.name, items })
+  }
+  // 设置不是工具，但命令面板里能搜到，Enter 直接进设置视图。
+  const settingsWords = '设置 偏好 功能开关'
+  if (!q || settingsWords.includes(q) || q.includes('设置')) {
+    out.push({
+      name: '设置',
+      items: [
+        {
+          key: 'settings',
+          kind: 'settings',
+          id: 'settings',
+          name: '设置',
+          hint: '功能开关、复制提示等本机偏好',
+          group: '系统',
+          icon: 'settings'
+        }
+      ]
+    })
+  }
+  return out
 })
 
-const flatResults = computed<ToolEntry[]>(() =>
-  filteredGroups.value.flatMap((group) => group.items)
-)
+const flatResults = computed<PalItem[]>(() => filteredGroups.value.flatMap((group) => group.items))
 
 const filteredCount = computed(() => flatResults.value.length)
 
@@ -140,14 +191,15 @@ function closePalette(): void {
   palInput.value?.blur()
 }
 
-function pick(id: string): void {
-  openTool(id)
+function pick(item: PalItem): void {
+  if (item.kind === 'settings') openSettings('features')
+  else openTool(item.id)
 }
 
 function moveSel(dir: number): void {
-  const total = flatResults.value.length
-  if (total === 0) return
-  palIndex.value = Math.max(0, Math.min(total - 1, palIndex.value + dir))
+  const count = flatResults.value.length
+  if (count === 0) return
+  palIndex.value = Math.max(0, Math.min(count - 1, palIndex.value + dir))
   void nextTick(() => {
     const el = document.querySelector<HTMLElement>('.pal-row.is-on')
     el?.scrollIntoView({ block: 'nearest' })
@@ -157,6 +209,11 @@ function moveSel(dir: number): void {
 function onKeydown(e: KeyboardEvent): void {
   const key = (e.key || '').toLowerCase()
 
+  if ((e.ctrlKey || e.metaKey) && (key === ',' || e.code === 'Comma')) {
+    e.preventDefault()
+    openSettings('features')
+    return
+  }
   if ((e.ctrlKey || e.metaKey) && key === 'k') {
     e.preventDefault()
     if (paletteOpen.value) closePalette()
@@ -190,7 +247,7 @@ function onKeydown(e: KeyboardEvent): void {
   if (key === 'enter') {
     e.preventDefault()
     const item = flatResults.value[palIndex.value]
-    if (item) openTool(item.id)
+    if (item) pick(item)
   }
 }
 
@@ -214,7 +271,7 @@ let stopClip: (() => void) | undefined
 let stopOpenTool: (() => void) | undefined
 
 onMounted(() => {
-  loadRecent()
+  void loadSettings()
   stopSelectAll = installSelectAllGuard()
   stopMaximized = window.toolset.onWindowMaximized((value) => {
     maximized.value = value
@@ -226,6 +283,8 @@ onMounted(() => {
   // 呼出面板会触发窗口 focus；剪贴板在页面显示期间变了也刷新一次。
   window.addEventListener('focus', refreshClipHint)
   stopClip = window.toolset.onClipChanged(() => {
+    // 新复制的内容重新出现快捷条（之前点过 × 的也恢复）。
+    clipDismissed.value = false
     if (view.value === 'home') void refreshClipHint()
   })
   void refreshClipHint()
@@ -270,102 +329,133 @@ onUnmounted(() => {
     </header>
 
     <div class="body">
-      <!-- 首页态：命令条 + 最近使用 + 全部工具磁贴 -->
+      <!-- 首页：分组泳道，只展示已启用的功能 -->
       <section v-show="view === 'home'" class="view-home">
         <div class="home">
-          <div class="home-brand">工具集</div>
-
-          <button
-            class="cmd-home"
-            type="button"
-            title="打开命令面板（Ctrl+K）"
-            @click="openPalette"
-          >
-            <span class="ch-ico" aria-hidden="true">
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 16 16"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.5"
-              >
-                <circle cx="7" cy="7" r="3.9" />
-                <path d="M10 10 13.4 13.4" stroke-linecap="round" />
-              </svg>
-            </span>
-            <span class="ch-ph">搜索工具或输入命令</span>
-            <span class="ch-hint"><span class="kbd">Ctrl</span> <span class="kbd">K</span></span>
-          </button>
-
-          <!-- 剪贴板里认出了 JSON / JWT / 链接 / host:port：直接给主动作 -->
-          <div v-if="clipHint" class="clip-hint">
-            <div class="clip-hint-main">
-              <span class="clip-hint-tag">剪贴板</span>
-              <span class="clip-hint-title">{{ clipHint.title }}</span>
-              <span class="clip-hint-preview">{{ clipHint.preview }}</span>
-            </div>
-            <div class="clip-hint-acts">
+          <div class="home-inner">
+            <div class="home-top">
+              <div class="home-brand">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <rect x="3.4" y="4.4" width="17.2" height="15.2" rx="3.4" />
+                  <path d="M8 9.4h8M8 13.6h5" stroke-linecap="round" />
+                </svg>
+                工具集
+              </div>
               <button
-                v-for="action in clipHint.actions"
-                :key="action.label"
-                class="ghost primary"
+                class="home-gear"
                 type="button"
-                @click="runClipAction(action)"
+                title="设置（Ctrl+,）"
+                aria-label="设置"
+                @click="openSettings('features')"
               >
-                {{ action.label }}
+                <ToolIcon id="settings" />
               </button>
             </div>
-          </div>
 
-          <div class="home-sec">
-            <div class="home-sec-h">
-              最近使用<span class="count">{{ recentTools.length }}</span>
-            </div>
-            <div class="tiles">
+            <button
+              class="cmd-home"
+              type="button"
+              title="打开命令面板（Ctrl+K）"
+              @click="openPalette"
+            >
+              <span class="ch-ico" aria-hidden="true">
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                >
+                  <circle cx="7" cy="7" r="3.9" />
+                  <path d="M10 10 13.4 13.4" stroke-linecap="round" />
+                </svg>
+              </span>
+              <span class="ch-ph">搜索已启用的工具或输入命令</span>
+              <span class="ch-hint"><span class="kbd">Ctrl</span> <span class="kbd">K</span></span>
+            </button>
+
+            <!-- 剪贴板里认出了 JSON / JWT / 链接 / host:port：直接给主动作 -->
+            <div v-if="clipHint && clipActions.length > 0 && !clipDismissed" class="clip-hint">
+              <div class="clip-hint-main">
+                <span class="clip-hint-tag">剪贴板</span>
+                <span class="clip-hint-title">{{ clipHint.title }}</span>
+                <span class="clip-hint-preview">{{ clipHint.preview }}</span>
+              </div>
+              <div class="clip-hint-acts">
+                <button
+                  v-for="action in clipActions"
+                  :key="action.label"
+                  class="ghost primary"
+                  type="button"
+                  @click="runClipAction(action)"
+                >
+                  {{ action.label }}
+                </button>
+              </div>
               <button
-                v-for="tool in recentTools"
-                :key="tool.id"
-                class="tile"
+                class="clip-hint-x"
                 type="button"
-                :title="tool.hint"
-                @click="openTool(tool.id)"
+                title="关闭"
+                aria-label="关闭"
+                @click="clipDismissed = true"
               >
-                <span class="tile-ico"><ToolIcon :id="tool.icon" /></span>
-                <span v-if="tool.badge" class="badge muted tile-badge">{{ tool.badge }}</span>
-                <span class="tile-txt">
-                  <span class="tile-name">{{ tool.name }}</span>
-                  <span class="tile-sub">{{ tool.hint }}</span>
-                </span>
+                ×
               </button>
             </div>
-          </div>
 
-          <div class="home-sec">
-            <div class="home-sec-h">
-              全部工具<span class="count">{{ groups.length }} 分组 · {{ all.length }} 个</span>
-            </div>
-            <div class="tiles">
-              <button
-                v-for="tool in all"
-                :key="tool.id"
-                class="tile"
-                type="button"
-                :title="tool.hint"
-                @click="openTool(tool.id)"
+            <div class="sec-head">
+              <div class="sec-title">
+                全部工具<span class="cnt">{{ enabledTools.length }} 个</span>
+              </div>
+              <span class="sec-note"
+                >每个分组一行 · 只列出已启用的功能；可在设置 → 功能开关里管理</span
               >
-                <span class="tile-ico"><ToolIcon :id="tool.icon" /></span>
-                <span v-if="tool.badge" class="badge muted tile-badge">{{ tool.badge }}</span>
-                <span class="tile-txt">
-                  <span class="tile-name">{{ tool.name }}</span>
-                  <span class="tile-sub">{{ tool.hint }}</span>
-                </span>
-              </button>
             </div>
-          </div>
 
-          <div class="home-foot">
-            <UpdateButton />
+            <div v-if="enabledTools.length === 0" class="empty-state">
+              所有功能都关掉了 · 去设置里重新打开
+            </div>
+            <div v-else class="ln-list">
+              <div
+                v-for="group in homeGroups"
+                :key="group.name"
+                class="ln-lane"
+                :style="laneStyle(group.name)"
+              >
+                <div class="ln-label">
+                  <span class="ln-name">{{ group.name }}</span>
+                  <span class="ln-cnt">{{ group.items.length }} 个</span>
+                </div>
+                <div class="ln-tools">
+                  <button
+                    v-for="tool in group.items"
+                    :key="tool.id"
+                    class="ln-tile"
+                    type="button"
+                    :title="tool.hint"
+                    @click="openTool(tool.id)"
+                  >
+                    <span class="tile-ico"><ToolIcon :id="tool.icon" /></span>
+                    <span v-if="tool.badge" class="tile-badge">{{ tool.badge }}</span>
+                    <span class="tile-txt">
+                      <span class="tile-name">{{ tool.name }}</span>
+                      <span class="tile-sub">{{ tool.hint }}</span>
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div class="home-foot">
+              <span class="foot-stat">
+                已启用 <b>{{ enabledTools.length }}</b> / {{ total }} 个功能 ·
+                <button class="link-btn" type="button" @click="openSettings('features')">
+                  管理功能
+                </button>
+              </span>
+              <UpdateButton />
+            </div>
           </div>
         </div>
       </section>
@@ -414,6 +504,45 @@ onUnmounted(() => {
         </main>
       </section>
 
+      <!-- 设置视图：独立于工具，不占首页磁贴 -->
+      <section v-show="view === 'settings'" class="view-settings">
+        <div class="cmdbar">
+          <div class="cmd-crumb">
+            <button class="crumb-back" type="button" title="返回首页" @click="goHome">
+              <svg
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M9.6 3.4 5 8l4.6 4.6" />
+              </svg>
+              <span>首页</span>
+            </button>
+            <span class="crumb-sep">/</span>
+            <span class="crumb-cur">设置</span>
+          </div>
+          <button class="pal-btn" type="button" title="命令面板（Ctrl+K）" @click="openPalette">
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+            >
+              <circle cx="7" cy="7" r="3.9" />
+              <path d="M10 10 13.4 13.4" stroke-linecap="round" />
+            </svg>
+            <span>面板</span>
+            <span class="kbd">Ctrl</span><span class="kbd">K</span>
+          </button>
+        </div>
+        <SettingsPage />
+      </section>
+
       <!-- 命令面板浮层 -->
       <div v-if="paletteOpen" class="overlay" @mousedown.self="closePalette">
         <div class="pal" role="dialog" aria-label="命令面板">
@@ -435,7 +564,7 @@ onUnmounted(() => {
               ref="palInput"
               v-model="palQuery"
               type="text"
-              placeholder="输入工具名、分组或说明，Enter 打开"
+              placeholder="搜索已启用的工具，或输入「设置」"
               autocomplete="off"
               spellcheck="false"
             />
@@ -446,12 +575,12 @@ onUnmounted(() => {
               <div class="pal-g">{{ group.name }}</div>
               <button
                 v-for="item in group.items"
-                :key="item.id"
+                :key="item.key"
                 class="pal-row"
-                :class="{ 'is-on': flatResults[palIndex]?.id === item.id }"
+                :class="{ 'is-on': flatResults[palIndex]?.key === item.key }"
                 type="button"
-                @click="pick(item.id)"
-                @mouseenter="palIndex = flatResults.findIndex((entry) => entry.id === item.id)"
+                @click="pick(item)"
+                @mouseenter="palIndex = flatResults.findIndex((entry) => entry.key === item.key)"
               >
                 <span class="pal-ico"><ToolIcon :id="item.icon" /></span>
                 <span class="pal-name">{{ item.name }}</span>
@@ -463,7 +592,7 @@ onUnmounted(() => {
           </div>
           <div class="pal-foot">
             <span>↑↓ 选择 · Enter 打开 · Esc 关闭</span>
-            <span>{{ filteredCount }} 个工具 · {{ groups.length }} 分组</span>
+            <span>{{ filteredCount }} 项 · 仅已启用功能</span>
           </div>
         </div>
       </div>

@@ -7,10 +7,15 @@ import type { CopyHintStyle, Settings } from '../shared/contract'
  * 这样 sanitizeSettings 能被 node --test 直接测。
  */
 
+/** 默认所有开关都是开的：复制提示开、卡片样式、没有关掉任何功能。 */
 export const DEFAULT_SETTINGS: Settings = {
   copyHint: true,
-  copyHintStyle: 'card'
+  copyHintStyle: 'card',
+  disabledTools: []
 }
+
+const MAX_DISABLED_TOOLS = 200
+const MAX_TOOL_ID_LENGTH = 64
 
 export interface SettingsStore {
   read: () => Promise<unknown>
@@ -18,20 +23,36 @@ export interface SettingsStore {
 }
 
 let store: SettingsStore | null = null
-let current: Settings = { ...DEFAULT_SETTINGS }
+let current: Settings = { ...DEFAULT_SETTINGS, disabledTools: [] }
 
 export function useSettingsStore(next: SettingsStore): void {
   store = next
 }
 
-/** 容错：缺字段、类型不对、值不认识都回落到默认值，不因为坏配置起不来。 */
+/** 关掉的功能列表：只留去重后的合法 id，坏数据不会让首页整片消失。 */
+function sanitizeDisabledTools(input: unknown): string[] {
+  if (!Array.isArray(input)) return []
+  const seen = new Set<string>()
+  const list: string[] = []
+  for (const raw of input) {
+    if (typeof raw !== 'string') continue
+    const id = raw.trim()
+    if (!id || id.length > MAX_TOOL_ID_LENGTH || seen.has(id)) continue
+    seen.add(id)
+    list.push(id)
+    if (list.length >= MAX_DISABLED_TOOLS) break
+  }
+  return list
+}
+
+/** 容错：缺字段、类型不对、值不认识都回落到默认值（全开），不因为坏配置起不来。 */
 export function sanitizeSettings(input: unknown): Settings {
   const value = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>
   const copyHint = typeof value.copyHint === 'boolean' ? value.copyHint : DEFAULT_SETTINGS.copyHint
   const style = value.copyHintStyle
   const copyHintStyle: CopyHintStyle =
     style === 'card' || style === 'pill' ? style : DEFAULT_SETTINGS.copyHintStyle
-  return { copyHint, copyHintStyle }
+  return { copyHint, copyHintStyle, disabledTools: sanitizeDisabledTools(value.disabledTools) }
 }
 
 /** 启动时读一次；文件不存在或损坏都回到默认值。 */
@@ -39,13 +60,13 @@ export async function load(): Promise<Settings> {
   try {
     current = sanitizeSettings(store ? await store.read() : null)
   } catch {
-    current = { ...DEFAULT_SETTINGS }
+    current = { ...DEFAULT_SETTINGS, disabledTools: [] }
   }
-  return { ...current }
+  return { ...current, disabledTools: [...current.disabledTools] }
 }
 
 export function get(): Settings {
-  return { ...current }
+  return { ...current, disabledTools: [...current.disabledTools] }
 }
 
 /** 合并 patch 并落盘；只接受认识的字段。 */
@@ -56,13 +77,16 @@ export async function update(patch: unknown): Promise<Settings> {
   if (change.copyHintStyle === 'card' || change.copyHintStyle === 'pill') {
     next.copyHintStyle = change.copyHintStyle
   }
+  if (Array.isArray(change.disabledTools)) {
+    next.disabledTools = sanitizeDisabledTools(change.disabledTools)
+  }
   current = sanitizeSettings(next)
   if (store) {
     try {
-      await store.write({ ...current })
+      await store.write({ ...current, disabledTools: [...current.disabledTools] })
     } catch {
       // 存不下不影响本次会话，内存里的偏好继续生效。
     }
   }
-  return { ...current }
+  return { ...current, disabledTools: [...current.disabledTools] }
 }

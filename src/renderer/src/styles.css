@@ -472,34 +472,80 @@ h2 {
 }
 
 /* ============================================================
-   首页：命令条 + 磁贴
+   首页：命令条 + 分组泳道
    ============================================================ */
 .view-home {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
+  overflow-x: hidden;
+  overflow-y: auto;
   background: var(--bg-1);
 }
 
 .home {
-  flex: 1;
-  min-height: 0;
   display: flex;
+  flex: 1;
   flex-direction: column;
   align-items: center;
-  padding: 20px 18px 12px;
-  overflow-x: hidden;
-  overflow-y: auto;
+  padding: 14px 18px 12px;
+}
+
+.home-inner {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 1124px;
+}
+
+.home-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 30px;
+  margin-bottom: 10px;
 }
 
 .home-brand {
-  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   color: var(--muted);
   font-size: var(--fs-title);
   line-height: 20px;
-  font-weight: 600;
+  font-weight: 650;
   letter-spacing: 0.06em;
+}
+
+.home-brand svg {
+  width: 18px;
+  height: 18px;
+  color: var(--accent);
+}
+
+.home-gear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--faint);
+  transition:
+    background 0.1s,
+    color 0.1s;
+}
+
+.home-gear:hover {
+  background: var(--bg-hover);
+  color: var(--ink);
+}
+
+.home-gear .nav-icon {
+  width: 17px;
+  height: 17px;
 }
 
 .cmd-home {
@@ -507,22 +553,24 @@ h2 {
   align-items: center;
   gap: 10px;
   flex: none;
+  align-self: center;
   width: 640px;
   max-width: 100%;
-  height: 44px;
-  margin-bottom: 18px;
+  height: 42px;
+  margin-bottom: 14px;
   padding: 0 12px;
   background: var(--bg-2);
   border: 1px solid var(--line-1);
   border-radius: 8px;
-  box-shadow: var(--sh-1);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.06);
   text-align: left;
   transition:
-    background 0.1s,
+    border-color 0.1s,
     box-shadow 0.1s;
 }
 
 .cmd-home:hover {
+  border-color: var(--line-2);
   box-shadow: 0 3px 8px rgba(0, 0, 0, 0.1);
 }
 
@@ -535,16 +583,22 @@ h2 {
   color: var(--dim);
 }
 
+.ch-hint {
+  display: inline-flex;
+  gap: 4px;
+}
+
 .clip-hint {
   display: flex;
   align-items: center;
   gap: 10px;
   flex: none;
+  align-self: center;
   width: 640px;
   max-width: 100%;
-  min-height: 34px;
-  margin: -8px 0 14px;
-  padding: 5px 8px 5px 12px;
+  min-height: 32px;
+  margin: -4px 0 14px;
+  padding: 4px 6px 4px 12px;
   border: 1px solid var(--accent-line);
   border-radius: 8px;
   background: var(--accent-soft);
@@ -594,129 +648,282 @@ h2 {
   gap: 6px;
 }
 
+.clip-hint-acts .ghost {
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 5px;
+  font-size: var(--fs-meta);
+  line-height: 16px;
+}
+
+.clip-hint-x {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--dim);
+  font-size: 14px;
+  line-height: 1;
+}
+
+.clip-hint-x:hover {
+  background: rgba(0, 0, 0, 0.06);
+  color: var(--ink);
+}
+
 .ch-ph {
   flex: 1;
   color: var(--dim);
   font-size: var(--fs-ctl);
 }
 
-.home-sec {
-  flex: none;
-  width: 100%;
-  max-width: 1124px;
-}
-
-.home-sec + .home-sec {
-  margin-top: 14px;
-}
-
-.home-sec-h {
+.sec-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: 18px;
-  margin-bottom: 8px;
+  min-height: 20px;
+  margin-bottom: 7px;
+}
+
+.sec-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink);
   font-size: var(--fs-ctl);
-  line-height: 16px;
   font-weight: 600;
 }
 
-.home-sec-h .count {
+.sec-title .cnt {
   color: var(--faint);
-  font-size: var(--fs-meta);
+  font-size: 10px;
   font-weight: 400;
 }
 
-.tiles {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+.sec-note {
+  color: var(--dim);
+  font-size: 10px;
+}
+
+/* 分组泳道：左侧 3px 分组色竖条 + 分组名，右侧 5 列磁贴；超出自动换行 */
+.ln-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ln-lane {
+  display: flex;
+  align-items: stretch;
   gap: 12px;
 }
 
-.tile {
+.ln-label {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  width: 76px;
+  padding: 2px 0 2px 10px;
+  border-left: 3px solid var(--g, var(--line-2));
+}
+
+.ln-name {
+  color: var(--ink);
+  font-size: var(--fs-ctl);
+  line-height: 17px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.ln-cnt {
+  color: var(--faint);
+  font-size: 10px;
+  line-height: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ln-tools {
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+
+.ln-tile {
   position: relative;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  height: 88px;
-  padding: 11px 12px;
-  background: var(--bg-2);
+  height: 84px;
+  padding: 10px 12px;
   border: 1px solid var(--line-1);
   border-radius: 8px;
-  box-shadow: var(--sh-1);
+  background: var(--bg-2);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
   text-align: left;
+  user-select: none;
   transition:
     background 0.1s,
+    border-color 0.1s,
     box-shadow 0.1s;
 }
 
-.tile:hover {
-  background: var(--bg-hover);
-  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.1);
+.ln-tile:hover {
+  border-color: var(--line-2);
+  background: #fcfcfc;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.08);
 }
 
-.tile:active {
-  background: var(--bg-active);
+.ln-tile:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
-.tile-ico {
-  width: 28px;
-  height: 28px;
+.ln-tile .tile-ico {
+  display: flex;
+  width: 24px;
+  height: 24px;
   color: var(--ink);
+  transition: color 0.1s;
 }
 
-.tile-ico .nav-icon {
-  width: 28px;
-  height: 28px;
+.ln-tile .tile-ico .nav-icon {
+  width: 24px;
+  height: 24px;
   opacity: 1;
 }
 
-.tile:hover .tile-ico {
+.ln-tile:hover .tile-ico {
   color: var(--accent);
 }
 
-.tile-txt {
+.ln-tile .tile-txt {
   display: flex;
   flex-direction: column;
   min-width: 0;
 }
 
-.tile-name {
-  font-size: 13px;
-  line-height: 18px;
-  font-weight: 600;
+.ln-tile .tile-name {
   color: var(--ink);
+  font-size: 13px;
+  line-height: 17px;
+  font-weight: 600;
 }
 
-.tile-sub {
-  margin-top: 2px;
+.ln-tile .tile-sub {
+  margin-top: 1px;
   overflow: hidden;
   color: var(--muted);
-  font-size: var(--fs-meta);
-  line-height: 16px;
+  font-size: 10px;
+  line-height: 14px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.tile-badge {
+.ln-tile .tile-badge {
   position: absolute;
-  top: 10px;
-  right: 10px;
+  top: 9px;
+  right: 9px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--bg-hover);
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 16px;
+}
+
+.empty-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 84px;
+  border: 1px dashed var(--line-2);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.5);
+  color: var(--faint);
+  font-size: var(--fs-meta);
 }
 
 .home-foot {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  justify-content: space-between;
   flex: none;
   width: 100%;
   max-width: 1124px;
-  margin-top: auto;
-  padding-top: 14px;
+  margin-top: 16px;
+  padding-top: 2px;
+}
+
+.foot-stat {
+  color: var(--faint);
+  font-size: var(--fs-meta);
+}
+
+.foot-stat b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.link-btn {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: var(--fs-meta);
+}
+
+.link-btn:hover {
+  text-decoration: underline;
 }
 
 .home-foot .updater {
-  width: 170px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin-top: 0;
+}
+
+.home-foot .updater-btn {
+  width: auto;
+  height: 24px;
+  padding: 0 10px;
+  border-color: var(--line-2);
+  border-radius: 5px;
+  background: var(--bg-2);
+  color: var(--ink);
+  font-size: var(--fs-meta);
+}
+
+.home-foot .updater-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.home-foot .updater-error {
+  margin: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ln-tile {
+    transition: none;
+  }
+}
+
+/* 设置视图：独立于工具页，内容由 SettingsPage 自己排版 */
+.view-settings {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-1);
 }
 
 /* ============================================================

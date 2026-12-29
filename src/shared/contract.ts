@@ -996,6 +996,12 @@ export interface Settings {
   /** 复制后在光标旁显示快捷提示。 */
   copyHint: boolean
   copyHintStyle: CopyHintStyle
+  /**
+   * 被关掉的功能 id。
+   *
+   * 默认空数组，即所有功能默认开启；以后新增的工具因为不在这个列表里，默认也是开启的。
+   */
+  disabledTools: string[]
 }
 
 /** 推给提示小窗的内容。动作只给文案，点击时按序号回传，由主进程校验后执行。 */

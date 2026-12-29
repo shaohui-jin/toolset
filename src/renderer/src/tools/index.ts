@@ -157,16 +157,21 @@ export const tools: ToolDef[] = [
     group: '资源',
     icon: 'image',
     load: () => import('../pages/ImagePage.vue')
-  },
-  {
-    id: 'settings',
-    name: '设置',
-    hint: '复制提示样式等本机偏好',
-    group: '通用',
-    icon: 'settings',
-    load: () => import('../pages/SettingsPage.vue')
   }
 ]
+
+/** 首页泳道左侧的分组色：只做 3px 竖条，不铺大面积。 */
+const GROUP_COLORS: Record<string, string> = {
+  随手: '#0a66c2',
+  工作: '#0e7c74',
+  本机: '#9a6700',
+  环境: '#6b4ea8',
+  资源: '#b0447a'
+}
+
+export function groupColor(name: string): string {
+  return GROUP_COLORS[name] ?? 'var(--line-2)'
+}
 
 export const DEFAULT_TOOL = 'clipboard'
 
