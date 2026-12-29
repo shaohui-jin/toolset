@@ -48,6 +48,7 @@ import {
   type MigratePlan,
   type MigrateResult,
   type NvmSnapshot,
+  type NvmPackage,
   type InstallableVersion,
   type MirrorOption,
   type PickedImage,
@@ -89,6 +90,10 @@ const toolset: ToolsetApi = {
     ipcRenderer.invoke(IPC.nvmInstall, version),
   nvmUninstall: (version: string): Promise<Result<string>> =>
     ipcRenderer.invoke(IPC.nvmUninstall, version),
+  nvmPackages: (version: string): Promise<Result<NvmPackage[]>> =>
+    ipcRenderer.invoke(IPC.nvmPackages, version),
+  nvmUninstallPackage: (version: string, name: string): Promise<Result<null>> =>
+    ipcRenderer.invoke(IPC.nvmUninstallPackage, { version, name }),
   onNvmOutput: (listener: (line: string) => void): (() => void) => {
     const handler = (_event: Electron.IpcRendererEvent, line: string): void => listener(line)
     ipcRenderer.on(IPC.nvmOutput, handler)

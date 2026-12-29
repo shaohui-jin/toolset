@@ -54,10 +54,12 @@ import {
 } from './tray'
 import {
   installVersion,
+  listGlobalPackages,
   listInstallable,
   listMirrors,
   readSnapshot,
   setMirror,
+  uninstallGlobalPackage,
   uninstallVersion,
   useVersion
 } from './nvm'
@@ -456,6 +458,11 @@ function registerIpc(): void {
   handle(IPC.nvmUse, (payload, sink) => useVersion(payload, sink))
   handle(IPC.nvmInstall, (payload, sink) => installVersion(payload, sink))
   handle(IPC.nvmUninstall, (payload, sink) => uninstallVersion(payload, sink))
+  handle(IPC.nvmPackages, (payload) => listGlobalPackages(payload))
+  handle(IPC.nvmUninstallPackage, (payload, sink) => {
+    const value = (payload ?? {}) as { version?: unknown; name?: unknown }
+    return uninstallGlobalPackage(value.version, value.name, sink)
+  })
   ipcMain.handle(IPC.nvmDownload, () => shell.openExternal(NVM_DOWNLOAD_URL))
 
   /* ---- 图片压缩：文件读写在主进程，编解码在渲染进程 ---- */

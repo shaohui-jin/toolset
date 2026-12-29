@@ -1,6 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import type { InstallableVersion, MirrorOption, NvmSnapshot } from '../../../shared/contract'
+import type {
+  InstallableVersion,
+  MirrorOption,
+  NvmPackage,
+  NvmSnapshot
+} from '../../../shared/contract'
 import PageHead from '../components/PageHead.vue'
 
 const info = ref<NvmSnapshot | null>(null)
@@ -39,6 +44,45 @@ const selectedItem = computed(() =>
   (info.value?.installed ?? []).find((item) => item.version === selectedVersion.value)
 )
 
+/** 右栏标签：默认看依赖，安装/切换/卸载 Node 或全局包时切到输出。 */
+const rightTab = ref<'deps' | 'ops'>('deps')
+
+const packages = ref<NvmPackage[]>([])
+const pkgLoading = ref(false)
+const pkgError = ref<string | null>(null)
+const pkgFilter = ref('')
+const pendingPkgRemove = ref<NvmPackage | null>(null)
+/** 当前依赖列表属于哪个版本，用来在切版本时重置筛选与确认框。 */
+const pkgVersion = ref<string | null>(null)
+let pkgSeq = 0
+
+/** 选中版本的安装目录，例如 D:\nvm\v24.9.0。 */
+const selectedDir = computed(() => {
+  const root = info.value?.root
+  const version = selectedVersion.value
+  if (!root || !version) return ''
+  return `${root.replace(/[\\/]+$/, '')}\\v${version}`
+})
+
+const npmVersion = computed(() => packages.value.find((item) => item.name === 'npm')?.version ?? '')
+
+const filteredPackages = computed(() => {
+  const keyword = pkgFilter.value.trim().toLowerCase()
+  if (!keyword) return packages.value
+  return packages.value.filter(
+    (item) =>
+      item.name.toLowerCase().includes(keyword) || item.description.toLowerCase().includes(keyword)
+  )
+})
+
+const depsLabel = computed(() =>
+  pkgLoading.value || !selectedVersion.value ? '全局依赖' : `全局依赖 (${packages.value.length})`
+)
+
+function isBuiltin(name: string): boolean {
+  return name === 'npm' || name === 'corepack'
+}
+
 /**
  * 选中项回落。
  *
@@ -54,6 +98,13 @@ function syncSelection(): void {
   }
   if (selectedVersion.value && list.some((item) => item.version === selectedVersion.value)) return
   selectedVersion.value = info.value?.current ?? list[0]?.version ?? null
+}
+
+function selectVersion(version: string): void {
+  if (selectedVersion.value === version) return
+  selectedVersion.value = version
+  pendingUninstall.value = null
+  void loadPackages()
 }
 
 const installedSet = computed(
@@ -79,6 +130,37 @@ function openDownload(): void {
   void window.toolset.openNvmDownload()
 }
 
+/**
+ * 读选中版本的全局依赖。请求带序号：快速切换版本时，先发出去的响应
+ * 可能后回来，不能让它覆盖当前版本的结果。
+ */
+async function loadPackages(): Promise<void> {
+  const version = selectedVersion.value
+  const seq = ++pkgSeq
+  if (pkgVersion.value !== version) {
+    pkgVersion.value = version
+    pkgFilter.value = ''
+    pendingPkgRemove.value = null
+  }
+  if (!version) {
+    packages.value = []
+    pkgError.value = null
+    pkgLoading.value = false
+    return
+  }
+  pkgLoading.value = true
+  pkgError.value = null
+  const result = await window.toolset.nvmPackages(version)
+  if (seq !== pkgSeq) return
+  pkgLoading.value = false
+  if (result.ok) {
+    packages.value = result.data
+  } else {
+    packages.value = []
+    pkgError.value = result.error
+  }
+}
+
 async function load(): Promise<void> {
   loading.value = true
   const result = await window.toolset.nvmSnapshot()
@@ -89,8 +171,10 @@ async function load(): Promise<void> {
   } else {
     info.value = null
     error.value = result.error
+    selectedVersion.value = null
   }
   loading.value = false
+  await loadPackages()
 }
 
 /** 切换和安装都可能弹 UAC，按钮要一直等到 nvm.exe 退出。 */
@@ -98,10 +182,11 @@ async function runAction(
   key: string,
   label: string,
   action: () => Promise<{ ok: boolean; error?: string }>
-): Promise<void> {
-  if (busy.value) return
+): Promise<boolean> {
+  if (busy.value) return false
   busy.value = key
   busyLabel.value = label
+  rightTab.value = 'ops'
   notice.value = label === '切换' ? '如果系统弹出确认框，请在里面允许，nvm 才能改软链接。' : null
   log.value = []
   streamOutput.value = true
@@ -115,6 +200,7 @@ async function runAction(
   busy.value = null
   busyLabel.value = ''
   if (result.ok) await load()
+  return result.ok
 }
 
 async function loadAvailable(): Promise<void> {
@@ -135,6 +221,35 @@ async function loadAvailable(): Promise<void> {
     log.value.push(`✗ 取版本列表失败：${result.error}`)
   }
   availableLoading.value = false
+}
+
+/* ---------- 全局包 ---------- */
+
+async function openPkg(pkg: NvmPackage): Promise<void> {
+  pkgError.value = null
+  const result = await window.toolset.fileOpen(pkg.manifest)
+  if (!result.ok) pkgError.value = result.error
+}
+
+async function revealPkg(pkg: NvmPackage): Promise<void> {
+  pkgError.value = null
+  const result = await window.toolset.fileReveal(pkg.manifest)
+  if (!result.ok) pkgError.value = result.error
+}
+
+async function confirmRemovePkg(): Promise<void> {
+  const pkg = pendingPkgRemove.value
+  const version = selectedVersion.value
+  if (!pkg || !version) return
+  pendingPkgRemove.value = null
+  const ok = await runAction(`pkg:${version}:${pkg.name}`, '卸载全局包', async () => {
+    const result = await window.toolset.nvmUninstallPackage(version, pkg.name)
+    if (!result.ok) return { ok: false, error: result.error }
+    notice.value = `已从 ${version} 卸载全局包 ${pkg.name}。`
+    return { ok: true }
+  })
+  // 卸载成功后回到依赖列表看结果；失败时留在输出标签看错误
+  if (ok) rightTab.value = 'deps'
 }
 
 /* ---------- 镜像 ---------- */
@@ -350,7 +465,7 @@ onUnmounted(() => {
               class="node-item"
               type="button"
               :class="{ on: selectedVersion === item.version }"
-              @click="selectedVersion = item.version"
+              @click="selectVersion(item.version)"
             >
               <span class="vv">{{ item.version }}</span>
               <span v-if="item.current" class="badge">当前</span>
@@ -385,12 +500,117 @@ onUnmounted(() => {
                 </button>
               </span>
             </div>
-            <span class="node-dmeta">
-              {{ info?.symlink ?? '—' }}
+            <span class="node-dmeta" :title="selectedDir">
+              {{ selectedDir || info?.symlink || '—' }}
             </span>
           </div>
 
-          <div class="node-dbody">
+          <div class="node-tabs">
+            <div class="seg" role="group" aria-label="视图">
+              <button type="button" :aria-pressed="rightTab === 'deps'" @click="rightTab = 'deps'">
+                {{ depsLabel }}
+              </button>
+              <button type="button" :aria-pressed="rightTab === 'ops'" @click="rightTab = 'ops'">
+                安装与输出
+              </button>
+            </div>
+          </div>
+
+          <!-- 全局依赖：看选中版本 node_modules 里装了什么 -->
+          <div v-if="rightTab === 'deps'" class="node-deps">
+            <div class="node-deps-bar">
+              <input
+                v-model="pkgFilter"
+                type="text"
+                placeholder="按包名或描述筛选"
+                :disabled="!selectedVersion"
+              />
+              <span class="node-deps-meta">
+                {{ filteredPackages.length }} / {{ packages.length }} 个
+                <template v-if="npmVersion"> · npm {{ npmVersion }}</template>
+              </span>
+              <button
+                class="ghost"
+                type="button"
+                :disabled="!selectedVersion || pkgLoading || Boolean(busy)"
+                @click="loadPackages"
+              >
+                刷新
+              </button>
+            </div>
+
+            <p v-if="pkgError" class="notice danger node-pkg-error">{{ pkgError }}</p>
+
+            <div class="node-pkg-list">
+              <p v-if="!selectedVersion" class="empty">先在左边选一个版本</p>
+              <p v-else-if="pkgLoading && packages.length === 0" class="empty">正在读取全局依赖…</p>
+              <p v-else-if="packages.length === 0" class="empty">这个版本没有全局依赖</p>
+              <p v-else-if="filteredPackages.length === 0" class="empty">
+                没有匹配「{{ pkgFilter }}」的包
+              </p>
+              <div v-for="pkg in filteredPackages" :key="pkg.name" class="node-pkg">
+                <div class="node-pkg-main">
+                  <div class="node-pkg-title">
+                    <b class="node-pkg-name" :title="pkg.name">{{ pkg.name }}</b>
+                    <span class="node-pkg-ver">{{ pkg.version || '—' }}</span>
+                    <span v-if="isBuiltin(pkg.name)" class="badge">内置</span>
+                  </div>
+                  <span class="node-pkg-desc" :title="pkg.description">
+                    {{ pkg.description || '无描述' }}
+                  </span>
+                </div>
+                <div class="node-pkg-acts">
+                  <button
+                    class="node-pkg-act"
+                    type="button"
+                    title="用默认程序打开 package.json"
+                    @click="openPkg(pkg)"
+                  >
+                    打开
+                  </button>
+                  <button
+                    class="node-pkg-act"
+                    type="button"
+                    title="在资源管理器中定位 package.json"
+                    @click="revealPkg(pkg)"
+                  >
+                    定位
+                  </button>
+                  <button
+                    v-if="!isBuiltin(pkg.name)"
+                    class="node-pkg-act danger"
+                    type="button"
+                    :disabled="Boolean(busy)"
+                    @click="pendingPkgRemove = pkg"
+                  >
+                    卸载
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 卸载全局包确认 -->
+            <div v-if="pendingPkgRemove" class="confirm node-pkg-confirm">
+              <p>
+                从 <b>v{{ selectedVersion }}</b> 卸载全局包
+                <b>{{ pendingPkgRemove.name }}</b>？该包提供的全局命令会一起消失。
+              </p>
+              <div class="toolbar">
+                <button
+                  class="ghost"
+                  type="button"
+                  :disabled="Boolean(busy)"
+                  @click="confirmRemovePkg"
+                >
+                  确认卸载
+                </button>
+                <button class="texty" type="button" @click="pendingPkgRemove = null">取消</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 安装与输出 -->
+          <div v-else class="node-dbody">
             <!-- 安装：手输版本号，或点下面的可安装版本 -->
             <div class="node-install">
               <input
@@ -453,7 +673,7 @@ onUnmounted(() => {
         </section>
       </div>
 
-      <!-- 卸载确认 -->
+      <!-- 卸载 Node 版本确认 -->
       <div v-if="pendingUninstall" class="confirm node-confirm">
         <p>
           卸载 <b>{{ pendingUninstall }}</b>？还有项目依赖这个版本的话，先换到别的版本。
@@ -469,7 +689,7 @@ onUnmounted(() => {
 
 <style scoped>
 /* ============================================================
-   ��ҳ��ҳͷ�̶������������Ե�ʣ��߶�
+   Node 版本页：页头固定，主体吃满剩余高度
    ============================================================ */
 .node-page {
   display: flex;
@@ -482,7 +702,7 @@ onUnmounted(() => {
   overflow: hidden;
 }
 
-/* ---------- ״̬���� ---------- */
+/* ---------- 状态横条 ---------- */
 .node-strip {
   display: flex;
   align-items: center;
@@ -537,7 +757,7 @@ onUnmounted(() => {
   font-size: var(--fs-body);
 }
 
-/* ---------- �����ѡ ---------- */
+/* ---------- 镜像选择 ---------- */
 .node-mirror-panel {
   flex: none;
   margin-bottom: 10px;
@@ -612,7 +832,7 @@ onUnmounted(() => {
   min-width: 0;
 }
 
-/* ---------- ���� ---------- */
+/* ---------- 主体 ---------- */
 .node-body {
   flex: 1;
   min-height: 0;
@@ -693,7 +913,7 @@ onUnmounted(() => {
   font-variant-numeric: tabular-nums;
 }
 
-/* ---------- ���� ---------- */
+/* ---------- 右栏 ---------- */
 .node-detail {
   display: flex;
   flex-direction: column;
@@ -742,6 +962,173 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 
+.node-tabs {
+  flex: none;
+  padding: 8px 12px 0;
+}
+
+.node-tabs .seg button {
+  height: 22px;
+}
+
+/* ---------- 全局依赖 ---------- */
+.node-deps {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 12px;
+}
+
+.node-deps-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.node-deps-bar input {
+  flex: 1;
+  min-width: 0;
+}
+
+.node-deps-meta {
+  flex: none;
+  color: var(--faint);
+  font-size: var(--fs-caption);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.node-pkg-error {
+  flex: none;
+  margin: 0;
+}
+
+.node-pkg-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-2);
+}
+
+.node-pkg {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line-1);
+  transition: background 0.12s;
+}
+
+.node-pkg:last-child {
+  border-bottom: 0;
+}
+
+.node-pkg:hover {
+  background: var(--bg-hover);
+}
+
+.node-pkg-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.node-pkg-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.node-pkg-name {
+  overflow: hidden;
+  color: var(--ink);
+  font-size: var(--fs-body);
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.node-pkg-ver {
+  flex: none;
+  color: var(--faint);
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-size: var(--fs-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.node-pkg-desc {
+  overflow: hidden;
+  color: var(--faint);
+  font-size: var(--fs-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.node-pkg-acts {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s;
+}
+
+.node-pkg:hover .node-pkg-acts,
+.node-pkg:focus-within .node-pkg-acts {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.node-pkg-act {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--ctl-line);
+  border-radius: 4px;
+  background: var(--bg-2);
+  color: var(--ink);
+  font-size: var(--fs-meta);
+  line-height: 1;
+  white-space: nowrap;
+  transition:
+    background 0.1s,
+    border-color 0.1s,
+    color 0.1s;
+}
+
+.node-pkg-act:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.node-pkg-act:active:not(:disabled) {
+  background: var(--bg-active);
+}
+
+.node-pkg-act.danger {
+  color: var(--danger);
+}
+
+.node-pkg-act.danger:hover:not(:disabled) {
+  border-color: #e0a8a3;
+  background: var(--danger-soft);
+}
+
+.node-pkg-confirm {
+  flex: none;
+  margin: 0;
+}
+
+/* ---------- 安装与输出 ---------- */
 .node-dbody {
   flex: 1;
   min-height: 0;
@@ -787,7 +1174,7 @@ onUnmounted(() => {
   color: var(--accent);
 }
 
-/* ��������Ե�ʣ��߶ȣ��Լ��� */
+/* 输出吃掉剩余高度，自己滚 */
 .node-out {
   flex: 1;
   min-height: 90px;

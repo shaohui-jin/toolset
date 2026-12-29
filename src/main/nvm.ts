@@ -1,10 +1,13 @@
 import { spawn } from 'node:child_process'
+import type { Dirent } from 'node:fs'
 import { copyFileSync, existsSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs'
-import { basename, dirname, join } from 'node:path'
+import { readdir } from 'node:fs/promises'
+import { basename, delimiter, dirname, join } from 'node:path'
 import type {
   InstallableVersion,
   MirrorOption,
   NvmInstalled,
+  NvmPackage,
   NvmSnapshot
 } from '../shared/contract'
 
@@ -529,4 +532,195 @@ export async function uninstallVersion(version: unknown, onLine?: LineSink): Pro
   if (!exePath) throw new Error('没有找到 nvm.exe')
   const result = await runNvm(exePath, ['uninstall', value], onLine)
   return ensureOk(result, ['uninstall', value])
+}
+
+/* ---------- 全局包 ---------- */
+
+/** npm 与 corepack 随 Node 一起装，删了会把该版本的 npm 弄坏，不允许在这里卸载。 */
+const BUILTIN_PACKAGES = new Set(['npm', 'corepack'])
+
+/** 只接受具体版本号，不接受 lts / latest 这类别名。 */
+function assertExactVersion(version: unknown): string {
+  if (typeof version !== 'string' || !VERSION.test(version.trim())) {
+    throw new Error('版本号无效，需要具体版本号，例如 24.9.0')
+  }
+  return version.trim()
+}
+
+/** 把版本号映射到 nvm 的版本目录 `<root>\v<version>`。 */
+export function versionDirOf(version: unknown): string {
+  const value = assertExactVersion(version)
+  const exePath = resolveExe()
+  if (!exePath) throw new Error('没有找到 nvm.exe')
+  const root = readSettings(exePath).root
+  if (!root) throw new Error('找不到 nvm 根目录（settings.txt 里缺少 root）')
+  return join(root, `v${value}`)
+}
+
+/**
+ * 读某个版本目录下 `node_modules` 里的全局包。
+ *
+ * 纯读盘，不调用 npm：npm 自己列全局包要启动一次 node，慢且依赖该版本能跑。
+ * 目录不存在返回空数组；缺 package.json 或 JSON 损坏的条目直接跳过 ——
+ * 半装完的包不该让整份列表失败。
+ */
+export async function readGlobalPackages(versionDir: string): Promise<NvmPackage[]> {
+  const modules = join(versionDir, 'node_modules')
+  if (!existsSync(modules)) return []
+
+  let entries: Dirent[]
+  try {
+    entries = await readdir(modules, { withFileTypes: true })
+  } catch {
+    return []
+  }
+
+  const packages: NvmPackage[] = []
+  const readOne = (dir: string, fallbackName: string): void => {
+    const manifest = join(dir, 'package.json')
+    if (!existsSync(manifest)) return
+    let parsed: unknown
+    try {
+      const text = readFileSync(manifest, 'utf8').replace(/^\uFEFF/, '')
+      parsed = JSON.parse(text)
+    } catch {
+      return
+    }
+    if (!parsed || typeof parsed !== 'object') return
+    const data = parsed as { name?: unknown; version?: unknown; description?: unknown }
+    const name = typeof data.name === 'string' && data.name.trim() ? data.name.trim() : fallbackName
+    const version = typeof data.version === 'string' ? data.version : ''
+    const description = typeof data.description === 'string' ? data.description : ''
+    packages.push({ name, version, description, dir, manifest })
+  }
+
+  for (const entry of entries) {
+    if (entry.name.startsWith('.')) continue
+    if (!entry.isDirectory() && !entry.isSymbolicLink()) continue
+    const full = join(modules, entry.name)
+    if (entry.name.startsWith('@')) {
+      let scoped: Dirent[]
+      try {
+        scoped = await readdir(full, { withFileTypes: true })
+      } catch {
+        continue
+      }
+      for (const child of scoped) {
+        if (child.name.startsWith('.')) continue
+        if (!child.isDirectory() && !child.isSymbolicLink()) continue
+        readOne(join(full, child.name), `${entry.name}/${child.name}`)
+      }
+      continue
+    }
+    readOne(full, entry.name)
+  }
+
+  return packages.sort((a, b) => a.name.localeCompare(b.name))
+}
+
+/** 列出某个已安装版本的全局包。 */
+export async function listGlobalPackages(version: unknown): Promise<NvmPackage[]> {
+  const value = assertExactVersion(version)
+  const dir = versionDirOf(value)
+  if (!existsSync(dir)) {
+    throw new Error(`找不到 Node ${value} 的安装目录：${dir}`)
+  }
+  return readGlobalPackages(dir)
+}
+
+/** 全局包名白名单：普通名或 `@scope/name`，不含空白与路径分隔符。 */
+const PACKAGE_NAME = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/i
+
+export function assertPackageName(name: unknown): string {
+  if (typeof name !== 'string' || !PACKAGE_NAME.test(name.trim())) {
+    throw new Error('包名无效')
+  }
+  return name.trim()
+}
+
+/** 卸载前的校验：内置包拒绝，且必须是该版本当前确实存在的全局包。 */
+export function assertRemovablePackage(name: unknown, packages: NvmPackage[]): string {
+  const value = assertPackageName(name)
+  if (BUILTIN_PACKAGES.has(value)) {
+    throw new Error('npm / corepack 是 Node 自带的，不能在这里卸载')
+  }
+  if (!packages.some((item) => item.name === value)) {
+    throw new Error(`这个版本里没有全局包 ${value}`)
+  }
+  return value
+}
+
+/** 用指定版本自带的 npm.cmd 跑命令。PATH 前置版本目录，避免误用别的版本。 */
+function runNpm(
+  npmCmd: string,
+  cwd: string,
+  args: string[],
+  onLine?: LineSink
+): Promise<RunResult> {
+  return new Promise((resolve, reject) => {
+    const command = `"${npmCmd}" ${args.map((item) => `"${item}"`).join(' ')}`
+    const child = spawn(command, {
+      cwd,
+      shell: true,
+      windowsHide: true,
+      env: {
+        ...process.env,
+        PATH: `${cwd}${delimiter}${process.env.PATH ?? ''}`
+      }
+    })
+
+    let output = ''
+    let pending = ''
+    const consume = (chunk: string): void => {
+      output += chunk
+      if (!onLine) return
+      pending += chunk
+      const lines = pending.split(/\r?\n/)
+      pending = lines.pop() ?? ''
+      for (const line of lines) {
+        if (line.trim()) onLine(line.trimEnd())
+      }
+    }
+
+    child.stdout?.setEncoding('utf8')
+    child.stderr?.setEncoding('utf8')
+    child.stdout?.on('data', consume)
+    child.stderr?.on('data', consume)
+    child.on('error', (error) => reject(new Error(`无法启动 npm：${error.message}`)))
+    child.on('close', (code) => {
+      if (onLine && pending.trim()) onLine(pending.trimEnd())
+      resolve({ code: code ?? -1, output })
+    })
+  })
+}
+
+/**
+ * 用该版本自带的 npm 卸载一个全局包。
+ *
+ * 包名先过白名单，再确认它确实在该版本的全局包列表里 ——
+ * 不信任渲染进程传来的任何名字，避免拼出别的 npm 命令或误删别的包。
+ */
+export async function uninstallGlobalPackage(
+  version: unknown,
+  name: unknown,
+  onLine?: LineSink
+): Promise<null> {
+  const value = assertExactVersion(version)
+  const dir = versionDirOf(value)
+  const packages = await readGlobalPackages(dir)
+  const pkgName = assertRemovablePackage(name, packages)
+
+  const npmCmd = join(dir, 'npm.cmd')
+  if (!existsSync(npmCmd)) {
+    throw new Error(`找不到 Node ${value} 自带的 npm：${npmCmd}`)
+  }
+
+  onLine?.(`准备从 v${value} 卸载全局包 ${pkgName}`)
+  const result = await runNpm(npmCmd, dir, ['uninstall', '-g', pkgName], onLine)
+  const text = result.output.trim()
+  if (result.code !== 0 || /npm (?:ERR!|error)/i.test(text)) {
+    throw new Error(text || `npm uninstall -g ${pkgName} 退出码 ${result.code}`)
+  }
+  onLine?.(`已卸载全局包 ${pkgName}`)
+  return null
 }

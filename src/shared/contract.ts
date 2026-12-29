@@ -386,6 +386,17 @@ export interface NvmSnapshot {
   installed: NvmInstalled[]
 }
 
+/** 某个 Node 版本下 node_modules 里的全局包。 */
+export interface NvmPackage {
+  name: string
+  version: string
+  description: string
+  /** 包目录绝对路径 */
+  dir: string
+  /** package.json 绝对路径 */
+  manifest: string
+}
+
 /** 可切换的 node 镜像。latest 是该镜像 `latest/SHASUMS256.txt` 报告的版本。 */
 export interface MirrorOption {
   name: string
@@ -1199,6 +1210,10 @@ export interface ToolsetApi {
   nvmUse: (version: string) => Promise<Result<string>>
   nvmInstall: (version: string) => Promise<Result<string>>
   nvmUninstall: (version: string) => Promise<Result<string>>
+  /** 列出某版本 node_modules 里的全局包。 */
+  nvmPackages: (version: string) => Promise<Result<NvmPackage[]>>
+  /** 用该版本自带的 npm 卸载一个全局包（npm / corepack 不允许卸载）。 */
+  nvmUninstallPackage: (version: string, name: string) => Promise<Result<null>>
   onNvmOutput: (listener: (line: string) => void) => () => void
   openNvmDownload: () => Promise<void>
   updateState: () => Promise<Result<UpdateState>>
@@ -1460,6 +1475,8 @@ export const IPC = {
   nvmUse: 'nvm:use',
   nvmInstall: 'nvm:install',
   nvmUninstall: 'nvm:uninstall',
+  nvmPackages: 'nvm:packages',
+  nvmUninstallPackage: 'nvm:uninstall-package',
   nvmOutput: 'nvm:output',
   nvmDownload: 'nvm:download',
   updateState: 'update:state',
