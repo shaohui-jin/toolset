@@ -21,6 +21,8 @@ import {
   type HealthReport,
   type IndexStatus,
   type NetDiagnosis,
+  type TunnelSession,
+  type TunnelStartInput,
   type OpenToolRequest,
   type Settings,
   type InstalledApp,
@@ -340,6 +342,10 @@ const toolset: ToolsetApi = {
   healthSnapshot: (): Promise<Result<string>> => ipcRenderer.invoke(IPC.healthSnapshot),
   netDiag: (target: string): Promise<Result<NetDiagnosis>> =>
     ipcRenderer.invoke(IPC.netDiag, target),
+  tunnelStart: (input: TunnelStartInput): Promise<Result<TunnelSession>> =>
+    ipcRenderer.invoke(IPC.tunnelStart, input),
+  tunnelStop: (): Promise<Result<null>> => ipcRenderer.invoke(IPC.tunnelStop),
+  tunnelStatus: (): Promise<Result<TunnelSession | null>> => ipcRenderer.invoke(IPC.tunnelStatus),
 
   /* 设置与复制提示 */
   settingsGet: (): Promise<Result<Settings>> => ipcRenderer.invoke(IPC.settingsGet),

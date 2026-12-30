@@ -86,6 +86,14 @@ export const tools: ToolDef[] = [
     load: () => import('../pages/ProjectsPage.vue')
   },
   {
+    id: 'tunnel',
+    name: 'SSH 隧道',
+    hint: '本机端口转发到公网，手机扫码访问',
+    group: '工作',
+    icon: 'tunnel',
+    load: () => import('../pages/TunnelPage.vue')
+  },
+  {
     id: 'jenkins',
     name: 'Jenkins',
     hint: '选 job 填参数直接打包，不用开网页',

@@ -39,6 +39,7 @@ import * as recommend from './recommend'
 import * as hosts from './hosts'
 import * as image from './image'
 import * as dataFile from './data-file'
+import * as sshTunnel from './ssh-tunnel'
 import * as proxy from './proxy'
 import * as repoCheck from './repo-check-io'
 import * as clip from './clipboard-watch'
@@ -964,6 +965,14 @@ function registerIpc(): void {
   handle(IPC.healthSnapshot, async () => envSnapshot.collect())
   handle(IPC.netDiag, async (payload) => network.diagnose(payload))
 
+  /* ---- SSH 隧道：通过系统自带 ssh 把本机端口转发到公网 ---- */
+  handle(IPC.tunnelStart, async (payload) => sshTunnel.start(payload))
+  handle(IPC.tunnelStop, async () => {
+    await sshTunnel.stop()
+    return null
+  })
+  handle(IPC.tunnelStatus, async () => sshTunnel.status())
+
   /* ---- 系统视图：列表只读；已装软件可启动官方卸载程序 ---- */
   handle(IPC.sysServices, async () => sysview.services())
   handle(IPC.sysStartup, async () => sysview.startup())
@@ -1366,5 +1375,6 @@ app.on('window-all-closed', () => {
 app.on('before-quit', () => {
   clip.stop()
   copyHint.destroy()
+  void sshTunnel.stop()
   teardownTray()
 })

@@ -1090,6 +1090,35 @@ export interface DataFileContent {
   encoding: string
 }
 
+/* ---------- SSH 隧道预览 ---------- */
+
+/** 隧道服务商：免注册的 localhost.run / Pinggy，或自己的 SSH 服务器。 */
+export type TunnelProvider = 'localhost.run' | 'pinggy' | 'custom'
+
+export interface TunnelStartInput {
+  /** 要被暴露的本机端口。 */
+  targetPort: number
+  /** 默认 pinggy：免费档通常比 localhost.run 快；也支持 localhost.run 与 custom。 */
+  provider?: TunnelProvider
+  /** custom 时的 SSH 目标，如 user@example.com 或 user@example.com:2222。 */
+  customTarget?: string
+  /** custom 时服务端用来接收流量的远端端口，默认 80；非 root 账号可填高位端口。 */
+  customRemotePort?: number
+  /** custom 时直接填写的公网地址（可选）；不填则从 ssh 输出里解析。 */
+  customUrl?: string
+}
+
+export interface TunnelSession {
+  /** 被转发的本机端口。 */
+  targetPort: number
+  /** 本机临时反向代理端口，只监听 127.0.0.1。 */
+  proxyPort: number
+  provider: TunnelProvider
+  /** 公网访问地址（https://...）。 */
+  url: string
+  startedAt: number
+}
+
 /* ---------- 文件哈希 ---------- */
 
 export interface FileHashResult {
@@ -1662,6 +1691,11 @@ export interface ToolsetApi {
   /* 网络诊断：DNS、TCP 连通、远端 TLS 证书 */
   netDiag: (target: string) => Promise<Result<NetDiagnosis>>
 
+  /* SSH 隧道：用系统自带 ssh 把本机端口转发到公网 */
+  tunnelStart: (input: TunnelStartInput) => Promise<Result<TunnelSession>>
+  tunnelStop: () => Promise<Result<null>>
+  tunnelStatus: () => Promise<Result<TunnelSession | null>>
+
   /* 设置与复制提示 */
   settingsGet: () => Promise<Result<Settings>>
   /** 只传要改的字段，返回合并后的完整设置。 */
@@ -1868,6 +1902,9 @@ export const IPC = {
   healthCheck: 'health:check',
   healthSnapshot: 'health:snapshot',
   netDiag: 'net:diag',
+  tunnelStart: 'tunnel:start',
+  tunnelStop: 'tunnel:stop',
+  tunnelStatus: 'tunnel:status',
   settingsGet: 'settings:get',
   settingsSet: 'settings:set',
   shortcutsStatus: 'shortcuts:status',

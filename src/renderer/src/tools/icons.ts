@@ -110,6 +110,12 @@ export const icons: Record<string, IconShape[]> = {
     circle(12, 12, 3)
   ],
   file: [path('M7 3.5h6l4 4V20a.5.5 0 0 1-.5.5h-9A.5.5 0 0 1 7 20z'), path('M13 3.5v4h4')],
+  tunnel: [
+    rect(2.6, 5, 12.6, 8.6, 1.8),
+    path('M6.4 18h5.4M9 13.6v4.4'),
+    rect(15.6, 9.6, 5.8, 9.6, 1.6),
+    path('M17.8 17.2h1.4')
+  ],
   dataview: [rect(3.4, 4.6, 17.2, 14.8, 2), path('M3.4 9.6h17.2M9.6 9.6v9.8')],
   docker: [
     rect(3.4, 10.2, 4.2, 3.4, 0.6),
