@@ -894,10 +894,12 @@ onUnmounted(() => {
   transition: background 0.1s;
 }
 
-.lp-row:hover {
-  background: var(--row-hover);
-}
-
+/*
+ * 只由 is-on 表示选中，不再给 :hover 单独上背景。
+ * 悬浮本来就会走 @mouseenter → activateRow 把那一行设为 is-on；
+ * 若 CSS 再加一层 :hover，键盘移动选中后鼠标恰好停在另一行，
+ * 就会出现「一条键盘选中 + 一条悬浮」两条同时高亮的假象。
+ */
 .lp-row.is-on {
   border-left-color: var(--accent);
   background: var(--accent-soft);

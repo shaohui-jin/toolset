@@ -7,3 +7,6 @@ pnpm-lock.yaml
 *.tsbuildinfo
 design/
 .workbuddy-ai/
+
+# 本地工作日志与计划（不进仓库，也不参与格式化校验）
+.workbuddy/

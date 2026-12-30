@@ -8,7 +8,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { filterEntries } from './file-index.ts'
+import { dedupeEntries, filterEntries } from './file-index.ts'
 
 /** 造一批索引条目。名字都用小写，和真实索引一致。 */
 function pool() {
@@ -97,4 +97,29 @@ test('空索引返回空数组', () => {
 test('关键词大小写不敏感', () => {
   const hits = filterEntries(pool(), { keyword: 'PACKAGE' })
   assert.equal(hits.length, 2)
+})
+
+test('同一路径重复出现时搜索结果只留一条', () => {
+  const entries = [
+    { p: 'C:\\Users\\me\\AppData\\uv\\python\\cpython-3.14\\BUILD', n: 'build', s: 0, m: 3000 },
+    { p: 'c:\\users\\me\\appdata\\uv\\python\\cpython-3.14\\build', n: 'build', s: 0, m: 2000 },
+    { p: 'D:\\work\\build', n: 'build', s: 0, m: 1000 }
+  ]
+  const hits = filterEntries(entries, { keyword: 'build' })
+  assert.equal(hits.length, 2)
+  assert.equal(hits[0]!.path, 'C:\\Users\\me\\AppData\\uv\\python\\cpython-3.14\\BUILD')
+  assert.equal(hits[1]!.path, 'D:\\work\\build')
+})
+
+test('dedupeEntries：按路径去重并保留先出现的一条', () => {
+  const list = [
+    { p: 'C:\\a\\x.txt', n: 'x.txt', s: 1, m: 3 },
+    { p: 'C:\\b\\y.txt', n: 'y.txt', s: 2, m: 2 },
+    { p: 'c:\\A\\X.TXT', n: 'x.txt', s: 1, m: 1 }
+  ]
+  const out = dedupeEntries(list)
+  assert.equal(out.length, 2)
+  assert.equal(out[0]!.p, 'C:\\a\\x.txt')
+  assert.equal(out[0]!.m, 3)
+  assert.equal(out[1]!.p, 'C:\\b\\y.txt')
 })

@@ -84,6 +84,25 @@ function rootsToScan(): string[] {
 }
 
 /**
+ * 按路径去重（不区分大小写），保留先出现的那条。
+ *
+ * 多个根会互相包含：用户目录在 C 盘里，桌面 / 文档 / 下载又在用户目录里。
+ * 以前这些目录会被各扫一遍，索引里同一路径出现两三次；搜索出来就是
+ * 两条一模一样的行，启动器按路径当 key 高亮还会一次亮两行。
+ */
+export function dedupeEntries(list: IndexEntry[]): IndexEntry[] {
+  const seen = new Set<string>()
+  const out: IndexEntry[] = []
+  for (const item of list) {
+    const key = item.p.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(item)
+  }
+  return out
+}
+
+/**
  * 建索引。
  *
  * 分两阶段：先扫用户目录（快、命中率高），再扫各盘根（慢）。
@@ -97,19 +116,22 @@ export async function build(onProgress?: () => void): Promise<IndexStatus> {
 
   const collected: IndexEntry[] = []
   const roots = rootsToScan()
+  // 每个目录只进一次：用户目录、桌面 / 文档 / 下载与 C 盘根互相包含，
+  // 不记已访问目录的话同一个文件会被扫进来两遍。
+  const visitedDirs = new Set<string>()
 
   try {
     for (const root of roots) {
       currentRoot = root
       onProgress?.()
-      await walk(root, 0, collected, onProgress)
+      await walk(root, 0, collected, onProgress, visitedDirs)
       if (collected.length >= MAX_ENTRIES) {
         lastError = `已到 ${MAX_ENTRIES} 条上限，索引可能不全`
         break
       }
     }
 
-    entries = collected
+    entries = dedupeEntries(collected)
     builtAt = Date.now()
     await persist({ builtAt, roots, entries })
   } catch (error) {
@@ -138,9 +160,15 @@ async function walk(
   dir: string,
   depth: number,
   out: IndexEntry[],
-  onProgress?: () => void
+  onProgress?: () => void,
+  visitedDirs?: Set<string>
 ): Promise<void> {
   if (depth > 8 || out.length >= MAX_ENTRIES) return
+  if (visitedDirs) {
+    const key = dir.toLowerCase()
+    if (visitedDirs.has(key)) return
+    visitedDirs.add(key)
+  }
 
   let items
   try {
@@ -160,7 +188,7 @@ async function walk(
       if (shouldSkipDir(lower, 'index')) continue
       // 点开头的目录多半是工具缓存，跳过能省大量时间。
       if (shouldSkipHidden('index') && lower.startsWith('.')) continue
-      await walk(full, depth + 1, out, onProgress)
+      await walk(full, depth + 1, out, onProgress, visitedDirs)
       continue
     }
 
@@ -215,9 +243,15 @@ export function filterEntries(pool: IndexEntry[], options: SearchOptions): FileH
   const minSize = options.minSize ?? 0
   const limit = Math.max(0, options.limit ?? 200)
 
+  const seen = new Set<string>()
   const hits: FileHit[] = []
   for (const entry of pool) {
     if (entry.s < minSize) continue
+
+    // 旧索引里同一路径可能存了多份（根目录互相包含时各扫了一遍），
+    // 搜索时按路径再去一次，免得列表里出现两条一模一样的行。
+    const pathKey = entry.p.toLowerCase()
+    if (seen.has(pathKey)) continue
 
     if (exts.length > 0) {
       const dot = entry.n.lastIndexOf('.')
@@ -227,6 +261,7 @@ export function filterEntries(pool: IndexEntry[], options: SearchOptions): FileH
 
     if (needle && !entry.n.includes(needle)) continue
 
+    seen.add(pathKey)
     hits.push({ path: entry.p, name: entry.n, size: entry.s, mtime: entry.m })
 
     // 结果够多了就停，不为了一屏看不到的排序把整个索引走完。
@@ -255,7 +290,8 @@ export async function load(): Promise<IndexStatus> {
   try {
     const saved = await store.read()
     if (saved && Array.isArray(saved.entries)) {
-      entries = saved.entries
+      // 老版本落盘的索引里有重复路径；恢复时顺手去重，不用等用户重建。
+      entries = dedupeEntries(saved.entries)
       builtAt = saved.builtAt
     }
   } catch {
