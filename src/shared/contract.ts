@@ -1680,8 +1680,10 @@ export interface ToolsetApi {
   copyText: (text: string) => Promise<Result<null>>
   /** 弹保存对话框把文本写到文件。 */
   saveTextFile: (input: SaveTextInput) => Promise<Result<SaveTextResult>>
-  /** 弹出文件选择框并读取 JSON / CSV 文本（超过上限会报错）。 */
+  /** 弹出文件选择框并读取 JSON / CSV / XML 文本（超过上限会报错）。 */
   dataPickFile: () => Promise<Result<DataFileContent | null>>
+  /** 弹出文件选择框读取 XSD 文件，用于校验当前 XML。 */
+  dataPickXsd: () => Promise<Result<DataFileContent | null>>
 
   /* 环境体检：只读汇总，不修任何东西 */
   healthCheck: () => Promise<Result<HealthReport>>
@@ -1899,6 +1901,7 @@ export const IPC = {
   copyText: 'clip:write',
   fileSaveText: 'file:save-text',
   dataPickFile: 'data:pick-file',
+  dataPickXsd: 'data:pick-xsd',
   healthCheck: 'health:check',
   healthSnapshot: 'health:snapshot',
   netDiag: 'net:diag',

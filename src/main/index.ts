@@ -961,6 +961,7 @@ function registerIpc(): void {
 
   /* ---- 环境体检：只读汇总；网络诊断：DNS / TCP / TLS ---- */
   handle(IPC.dataPickFile, async () => dataFile.pickDataFile())
+  handle(IPC.dataPickXsd, async () => dataFile.pickXsdFile())
   handle(IPC.healthCheck, async () => health.check())
   handle(IPC.healthSnapshot, async () => envSnapshot.collect())
   handle(IPC.netDiag, async (payload) => network.diagnose(payload))

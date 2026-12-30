@@ -136,6 +136,9 @@ test('guessDataKind 按扩展名与内容判断', () => {
   assert.equal(guessDataKind('a.tsv', ''), 'csv')
   assert.equal(guessDataKind('data.txt', '  [1,2]'), 'json')
   assert.equal(guessDataKind('data.txt', 'a,b\n1,2'), 'csv')
+  assert.equal(guessDataKind('pom.xml', ''), 'xml')
+  assert.equal(guessDataKind('schema.xsd', ''), 'xml')
+  assert.equal(guessDataKind('data.txt', '  <?xml version="1.0"?><a/>'), 'xml')
 })
 
 test('guessPastedKind：识别 JSON、CSV（含 Excel 制表符）与普通文本', () => {
@@ -157,6 +160,8 @@ test('guessPastedKind：识别 JSON、CSV（含 Excel 制表符）与普通文�
   assert.equal(guessPastedKind('hello world'), null)
   assert.equal(guessPastedKind('   '), null)
   assert.equal(guessPastedKind('a,b|c'), 'csv')
+  assert.equal(guessPastedKind('<root><a>1</a></root>'), 'xml')
+  assert.equal(guessPastedKind('  <?xml version="1.0"?><a/>'), 'xml')
   assert.equal(hasCsvDelimiter('"a,b"'), false)
   assert.equal(hasCsvDelimiter('"a,b",c'), true)
 })

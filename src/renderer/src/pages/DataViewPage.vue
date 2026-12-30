@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, inject, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import {
   MAX_CSV_ROWS,
   MAX_DATA_FILE_BYTES,
@@ -19,20 +19,41 @@ import {
   type DataFileKind,
   type JsonKind
 } from '../../../shared/data-viewer'
+import {
+  buildXmlIndex,
+  childElements,
+  elementText,
+  formatXmlDocument,
+  parseXml,
+  searchXml,
+  serializeXmlNode,
+  type XmlDocument,
+  type XmlElement,
+  type XmlIndex,
+  type XmlNode
+} from '../../../shared/xml'
+import { evaluateXPath, type XPathResult } from '../../../shared/xml-xpath'
+import { validateAgainstXsd, type XsdValidationResult } from '../../../shared/xml-xsd'
 import PageHead from '../components/PageHead.vue'
 import { OpenToolKey, ToolPayloadKey, type ToolPayload } from '../tools/nav'
 
 /**
- * JSON / CSV 文件查看器。只读。
+ * JSON / CSV / XML 文件查看器。只读。
  *
  * JSON：折叠树 + 键值搜索（最多 200 条命中），大数组/对象每层只铺前 200 项；
- * CSV：表头排序、任意列过滤、分页，最多解析 5000 行数据。
- * 两者都在本机解析，不写回原文件；拖文件进来或点「打开文件」。
+ * CSV：表头排序、任意列过滤、分页，最多解析 5000 行数据；
+ * XML：折叠树 + 标签/属性/文本搜索、XPath 查询（常用子集）、选 XSD 文件校验；
+ * 全部在本机解析，不写回原文件；拖文件进来或点「打开文件」。
  */
 
 const CSV_PAGE_SIZE = 200
 const JSON_CHILD_LIMIT = 200
 const JSON_SEARCH_LIMIT = 200
+const XML_CHILD_LIMIT = 200
+const XML_SEARCH_LIMIT = 200
+const XPATH_LIMIT = 300
+/** 展开后的属性 / 文本值最多显示这么多字符，超出才截断（避免巨型文本节点卡住界面）。 */
+const XML_VALUE_LIMIT = 4000
 
 interface LoadedFile {
   /** file：来自文件；paste：来自剪贴板内容（没有路径，显示为粘贴内容）。 */
@@ -48,6 +69,18 @@ interface JsonRow {
   path: string
   label: string
   kind: JsonKind
+  preview: string
+  depth: number
+  expandable: boolean
+  expanded: boolean
+  note?: string
+}
+
+interface XmlRow {
+  key: string
+  path: string
+  label: string
+  kind: 'element' | 'attribute' | 'text' | 'cdata' | 'comment' | 'pi' | 'note'
   preview: string
   depth: number
   expandable: boolean
@@ -75,6 +108,18 @@ const csvError = ref<string | null>(null)
 const csvQuery = ref('')
 const csvSort = ref<{ column: number; dir: 'asc' | 'desc' } | null>(null)
 const csvPage = ref(0)
+
+const xmlDoc = shallowRef<XmlDocument | null>(null)
+const xmlError = ref<string | null>(null)
+const xmlExpanded = ref<Set<string>>(new Set())
+const xmlQuery = ref('')
+const xpathQuery = ref('')
+const xpathResult = shallowRef<XPathResult | null>(null)
+const xpathError = ref<string | null>(null)
+const xsdName = ref<string | null>(null)
+const xsdResult = shallowRef<XsdValidationResult | null>(null)
+const xsdError = ref<string | null>(null)
+const xsdLoading = ref(false)
 
 const hasFile = computed(() => file.value !== null)
 
@@ -112,6 +157,17 @@ function resetView(): void {
   csvQuery.value = ''
   csvSort.value = null
   csvPage.value = 0
+  xmlDoc.value = null
+  xmlError.value = null
+  xmlExpanded.value = new Set()
+  xmlQuery.value = ''
+  xpathQuery.value = ''
+  xpathResult.value = null
+  xpathError.value = null
+  xsdName.value = null
+  xsdResult.value = null
+  xsdError.value = null
+  xsdLoading.value = false
 }
 
 function parseCurrent(): void {
@@ -128,6 +184,18 @@ function parseCurrent(): void {
     } catch (caught) {
       jsonError.value =
         caught instanceof Error ? `JSON 解析失败：${caught.message}` : 'JSON 解析失败'
+    }
+    return
+  }
+  if (kind.value === 'xml') {
+    xmlDoc.value = null
+    xmlError.value = null
+    try {
+      const doc = parseXml(current.content)
+      xmlDoc.value = doc
+      xmlExpanded.value = new Set([`/${doc.root.name}`])
+    } catch (caught) {
+      xmlError.value = caught instanceof Error ? `XML 解析失败：${caught.message}` : 'XML 解析失败'
     }
     return
   }
@@ -203,7 +271,7 @@ function loadPasted(text: string): void {
   }
   const detected = guessPastedKind(text)
   if (!detected) {
-    error.value = '内容看起来既不是 JSON 也不是 CSV；普通文本可在文本实验台处理'
+    error.value = '内容看起来不是 JSON、CSV 或 XML；普通文本可在文本实验台处理'
     return
   }
   kind.value = detected
@@ -350,6 +418,219 @@ function copyFormattedJson(): void {
   void copyToClipboard(JSON.stringify(jsonValue.value, null, 2), '格式化 JSON')
 }
 
+/* ---------- XML 树、搜索、XPath 与 XSD ---------- */
+
+const xmlIndex = computed<XmlIndex | null>(() =>
+  kind.value === 'xml' && xmlDoc.value ? buildXmlIndex(xmlDoc.value) : null
+)
+
+function clipXml(value: string, max = 100): string {
+  const single = value.replace(/\s+/g, ' ').trim()
+  return single.length > max ? `${single.slice(0, max - 1)}…` : single
+}
+
+/** 展开后的完整值：保留原始空白，只限制最大长度。 */
+function truncateXmlValue(value: string, max = XML_VALUE_LIMIT): string {
+  return value.length > max ? `${value.slice(0, max - 1)}…` : value
+}
+
+function attrSummary(element: XmlElement, max = 100): string {
+  if (element.attributes.length === 0) return ''
+  return clipXml(
+    element.attributes.map((attribute) => `${attribute.name}="${attribute.value}"`).join(' '),
+    max
+  )
+}
+
+function meaningfulChildren(element: XmlElement): XmlNode[] {
+  return element.children.filter((child) => !(child.type === 'text' && child.value.trim() === ''))
+}
+
+const xmlRows = computed<XmlRow[]>(() => {
+  const doc = xmlDoc.value
+  const index = xmlIndex.value
+  if (kind.value !== 'xml' || !doc || !index) return []
+  const rows: XmlRow[] = []
+  const walkElement = (element: XmlElement, path: string, depth: number): void => {
+    const kids = childElements(element)
+    const text = elementText(element)
+    const attrs = attrSummary(element)
+    const children = meaningfulChildren(element)
+    const expanded = xmlExpanded.value.has(path)
+    let preview = attrs
+    if (kids.length > 0) {
+      preview = attrs ? `${attrs} · ${kids.length} 个子元素` : `${kids.length} 个子元素`
+    } else if (text.trim() !== '') {
+      const snippet = clipXml(text, 100)
+      preview = attrs ? `${attrs} · "${snippet}"` : `"${snippet}"`
+    }
+    rows.push({
+      key: path,
+      path,
+      label: element.name,
+      kind: 'element',
+      preview,
+      depth,
+      expandable: element.attributes.length > 0 || children.length > 0,
+      expanded
+    })
+    if (!expanded) return
+    for (const attribute of element.attributes) {
+      const attrPath = index.paths.get(attribute) ?? `${path}/@${attribute.name}`
+      rows.push({
+        key: attrPath,
+        path: attrPath,
+        label: `@${attribute.name}`,
+        kind: 'attribute',
+        preview: `"${truncateXmlValue(attribute.value)}"`,
+        depth: depth + 1,
+        expandable: false,
+        expanded: false
+      })
+    }
+    const shown = children.slice(0, XML_CHILD_LIMIT)
+    for (const child of shown) {
+      const childPath = index.paths.get(child) ?? path
+      if (child.type === 'element') {
+        walkElement(child, childPath, depth + 1)
+      } else if (child.type === 'text' || child.type === 'cdata') {
+        rows.push({
+          key: childPath,
+          path: childPath,
+          label: child.type === 'cdata' ? 'CDATA' : 'text()',
+          kind: child.type === 'cdata' ? 'cdata' : 'text',
+          preview: `"${truncateXmlValue(child.value)}"`,
+          depth: depth + 1,
+          expandable: false,
+          expanded: false
+        })
+      } else if (child.type === 'comment') {
+        rows.push({
+          key: childPath,
+          path: childPath,
+          label: '#comment',
+          kind: 'comment',
+          preview: clipXml(child.value, 120),
+          depth: depth + 1,
+          expandable: false,
+          expanded: false
+        })
+      } else {
+        rows.push({
+          key: childPath,
+          path: childPath,
+          label: `<?${child.target}?>`,
+          kind: 'pi',
+          preview: clipXml(child.value, 120),
+          depth: depth + 1,
+          expandable: false,
+          expanded: false
+        })
+      }
+    }
+    if (children.length > shown.length) {
+      rows.push({
+        key: `${path}#more`,
+        path: `${path}#more`,
+        label: '',
+        kind: 'note',
+        preview: '',
+        depth: depth + 1,
+        expandable: false,
+        expanded: false,
+        note: `还有 ${children.length - shown.length} 个子节点未显示，可用搜索或 XPath 定位`
+      })
+    }
+  }
+  walkElement(doc.root, index.paths.get(doc.root) ?? `/${doc.root.name}`, 0)
+  return rows
+})
+
+const xmlSearch = computed(() => {
+  const doc = xmlDoc.value
+  if (kind.value !== 'xml' || !doc || !xmlQuery.value.trim()) return null
+  return searchXml(doc, xmlQuery.value, XML_SEARCH_LIMIT, xmlIndex.value ?? undefined)
+})
+
+function toggleXml(key: string): void {
+  const next = new Set(xmlExpanded.value)
+  if (next.has(key)) next.delete(key)
+  else next.add(key)
+  xmlExpanded.value = next
+}
+
+function collapseXml(): void {
+  xmlExpanded.value = new Set()
+}
+
+function copyFormattedXml(): void {
+  const doc = xmlDoc.value
+  if (!doc) return
+  void copyToClipboard(formatXmlDocument(doc), '格式化 XML')
+}
+
+function copyXmlElement(element: XmlElement): void {
+  void copyToClipboard(serializeXmlNode(element), '节点 XML')
+}
+
+function runXpath(): void {
+  const doc = xmlDoc.value
+  if (!doc) return
+  xpathError.value = null
+  if (!xpathQuery.value.trim()) {
+    xpathResult.value = null
+    xpathError.value = '请输入 XPath 表达式'
+    return
+  }
+  try {
+    xpathResult.value = evaluateXPath(
+      doc,
+      xpathQuery.value,
+      { max: XPATH_LIMIT },
+      xmlIndex.value ?? undefined
+    )
+    xmlQuery.value = ''
+  } catch (caught) {
+    xpathResult.value = null
+    xpathError.value = caught instanceof Error ? caught.message : 'XPath 查询失败'
+  }
+}
+
+function clearXpath(): void {
+  xpathQuery.value = ''
+  xpathResult.value = null
+  xpathError.value = null
+}
+
+async function pickXsd(): Promise<void> {
+  const doc = xmlDoc.value
+  if (!doc || xsdLoading.value) return
+  clearMessages()
+  xsdError.value = null
+  xsdLoading.value = true
+  const result = await window.toolset.dataPickXsd()
+  xsdLoading.value = false
+  if (!result.ok) {
+    xsdError.value = result.error
+    return
+  }
+  if (!result.data) return
+  try {
+    xsdResult.value = validateAgainstXsd(doc, result.data.content)
+    xsdName.value = result.data.name
+  } catch (caught) {
+    xsdResult.value = null
+    xsdName.value = result.data.name
+    xsdError.value = caught instanceof Error ? caught.message : 'XSD 校验失败'
+  }
+}
+
+function clearXsd(): void {
+  xsdName.value = null
+  xsdResult.value = null
+  xsdError.value = null
+}
+
 /* ---------- CSV 表格 ---------- */
 
 const csvFiltered = computed(() => (csv.value ? filterCsvRows(csv.value.rows, csvQuery.value) : []))
@@ -419,7 +700,7 @@ watch(
     <PageHead
       icon="dataview"
       title="数据查看"
-      sub="打开、拖入或粘贴 JSON / CSV；JSON 可折叠搜索，CSV 可排序筛选。只读，不改原文件。"
+      sub="打开、拖入或粘贴 JSON / CSV / XML；JSON 与 XML 可折叠搜索，XML 支持 XPath 查询与 XSD 校验，CSV 可排序筛选。只读，不改原文件。"
     >
       <template #actions>
         <button v-if="hasFile" class="ghost" type="button" @click="sendToTextLab">
@@ -438,7 +719,7 @@ watch(
     <p v-if="notice" class="notice">{{ notice }}</p>
 
     <div v-if="!hasFile" class="dv-drop" @click="pick">
-      <b>把 JSON / CSV 文件拖到这里，或直接按 Ctrl+V 粘贴</b>
+      <b>把 JSON / CSV / XML 文件拖到这里，或直接按 Ctrl+V 粘贴</b>
       <span
         >也可以点右上角「打开文件」「粘贴剪贴板」；从 Excel 复制的表格也能直接看。最大
         {{ Math.round(MAX_DATA_FILE_BYTES / 1024 / 1024) }} MB，只读不改原文件</span
@@ -466,6 +747,12 @@ watch(
         <div v-else-if="kind === 'json' && jsonReady" class="fact">
           根节点<b>{{ jsonKindOf(jsonValue) }}</b>
         </div>
+        <div v-else-if="kind === 'xml' && xmlDoc" class="fact">
+          根元素<b>{{ xmlDoc.root.name }}</b>
+        </div>
+        <div v-if="kind === 'xml' && xmlDoc" class="fact">
+          元素<b>{{ xmlDoc.elementCount.toLocaleString() }}</b>
+        </div>
       </div>
 
       <div class="dv-bar">
@@ -475,6 +762,9 @@ watch(
           </button>
           <button type="button" :aria-pressed="kind === 'csv'" @click="switchKind('csv')">
             CSV
+          </button>
+          <button type="button" :aria-pressed="kind === 'xml'" @click="switchKind('xml')">
+            XML
           </button>
         </div>
 
@@ -493,7 +783,7 @@ watch(
             折叠全部
           </button>
         </template>
-        <template v-else>
+        <template v-else-if="kind === 'csv'">
           <input
             v-model="csvQuery"
             class="dv-filter"
@@ -505,6 +795,72 @@ watch(
             {{ csvFiltered.length }} / {{ csv.rows.length }} 行 · 分隔符
             {{ delimiterLabel(csv.delimiter) }}
           </span>
+        </template>
+        <template v-else>
+          <input
+            v-model="xmlQuery"
+            class="dv-filter"
+            type="search"
+            placeholder="搜索标签、属性或文本（最多显示 200 条）"
+            spellcheck="false"
+          />
+          <button class="ghost" type="button" :disabled="!xmlDoc" @click="copyFormattedXml">
+            复制 XML
+          </button>
+          <button class="ghost" type="button" :disabled="!xmlDoc || xsdLoading" @click="pickXsd">
+            {{ xsdLoading ? '校验中…' : '校验 XSD' }}
+          </button>
+          <button class="texty" type="button" :disabled="!xmlDoc" @click="collapseXml">
+            折叠全部
+          </button>
+        </template>
+      </div>
+
+      <template v-if="kind === 'xml' && xmlDoc">
+        <div class="dv-xpath">
+          <input
+            v-model="xpathQuery"
+            class="dv-filter"
+            type="text"
+            placeholder="XPath 查询：//item[@id='1']/name 或 count(//item)"
+            spellcheck="false"
+            @keydown.enter="runXpath"
+          />
+          <button class="ghost" type="button" @click="runXpath">查询</button>
+          <button v-if="xpathResult || xpathError" class="texty" type="button" @click="clearXpath">
+            清除
+          </button>
+        </div>
+        <p v-if="xpathError" class="notice danger">{{ xpathError }}</p>
+      </template>
+
+      <div
+        v-if="kind === 'xml' && (xsdResult || xsdError)"
+        class="dv-xsd"
+        :class="{ ok: xsdResult?.valid, bad: xsdResult && !xsdResult.valid }"
+      >
+        <div class="dv-xsd-head">
+          <b v-if="xsdError">XSD 校验失败</b>
+          <b v-else-if="xsdResult?.valid">XSD 校验通过</b>
+          <b v-else>XSD 校验未通过</b>
+          <span v-if="xsdName" class="meta">{{ xsdName }}</span>
+          <span v-if="xsdResult && !xsdResult.valid" class="meta">
+            {{ xsdResult.issues.length }} 处问题
+          </span>
+          <span class="dv-grow" />
+          <button class="texty" type="button" @click="clearXsd">关闭</button>
+        </div>
+        <p v-if="xsdError" class="dv-xsd-error">{{ xsdError }}</p>
+        <template v-else-if="xsdResult">
+          <div v-if="!xsdResult.valid" class="dv-xsd-issues">
+            <div v-for="(issue, index) in xsdResult.issues" :key="index" class="dv-xsd-issue">
+              <code class="dv-match-path" :title="issue.path">{{ issue.path }}</code>
+              <span class="dv-xsd-msg">{{ issue.message }}</span>
+            </div>
+          </div>
+          <p v-if="xsdResult.warnings.length" class="meta dv-xsd-warn">
+            未校验的结构：{{ xsdResult.warnings.join('；') }}
+          </p>
         </template>
       </div>
 
@@ -563,7 +919,7 @@ watch(
       </template>
 
       <!-- CSV -->
-      <template v-else>
+      <template v-else-if="kind === 'csv'">
         <p v-if="csvError" class="notice danger">{{ csvError }}</p>
         <template v-else-if="csv">
           <p v-if="csv.truncated" class="notice">
@@ -638,6 +994,101 @@ watch(
             </div>
           </template>
         </template>
+      </template>
+
+      <!-- XML -->
+      <template v-else>
+        <p v-if="xmlError" class="notice danger">{{ xmlError }}</p>
+        <div v-else-if="xmlDoc" class="dv-body">
+          <template v-if="xmlSearch">
+            <div class="dv-json-list">
+              <p v-if="xmlSearch.matches.length === 0" class="empty">没有匹配的标签、属性或文本</p>
+              <div
+                v-for="(match, index) in xmlSearch.matches"
+                :key="`${index}-${match.path}`"
+                class="dv-match"
+              >
+                <code class="dv-match-path" :title="match.path">{{ match.path }}</code>
+                <span class="dv-j-val" :class="`x-${match.kind}`">
+                  {{ match.preview || match.label }}
+                </span>
+                <button class="texty" type="button" @click="copyToClipboard(match.path, '路径')">
+                  复制路径
+                </button>
+              </div>
+              <p v-if="xmlSearch.truncated" class="meta dv-more">
+                匹配超过 {{ XML_SEARCH_LIMIT }} 条，只显示前
+                {{ XML_SEARCH_LIMIT }} 条；缩小关键词可看全
+              </p>
+            </div>
+          </template>
+          <template v-else-if="xpathResult">
+            <div class="dv-json-list">
+              <p v-if="xpathResult.scalar !== null" class="dv-xpath-scalar">
+                结果：<code>{{ xpathResult.scalar }}</code>
+              </p>
+              <p v-else-if="xpathResult.matches.length === 0" class="empty">没有匹配的节点</p>
+              <template v-else>
+                <div
+                  v-for="(match, index) in xpathResult.matches"
+                  :key="`${index}-${match.path}`"
+                  class="dv-match"
+                >
+                  <code class="dv-match-path" :title="match.path">{{ match.path }}</code>
+                  <span class="dv-j-val" :class="`x-${match.kind}`">
+                    {{ match.preview || match.label }}
+                  </span>
+                  <button class="texty" type="button" @click="copyToClipboard(match.value, '值')">
+                    复制值
+                  </button>
+                  <button
+                    v-if="match.element"
+                    class="texty"
+                    type="button"
+                    @click="copyXmlElement(match.element)"
+                  >
+                    复制节点
+                  </button>
+                  <button class="texty" type="button" @click="copyToClipboard(match.path, '路径')">
+                    复制路径
+                  </button>
+                </div>
+                <p v-if="xpathResult.truncated" class="meta dv-more">
+                  共命中 {{ xpathResult.count }} 条，只显示前 {{ XPATH_LIMIT }} 条；缩小范围可看全
+                </p>
+              </template>
+            </div>
+          </template>
+          <div v-else class="dv-json-tree">
+            <div
+              v-for="row in xmlRows"
+              :key="row.key"
+              class="dv-json-row"
+              :class="{ 'is-note': row.note }"
+              :style="{ paddingLeft: `${10 + row.depth * 16}px` }"
+            >
+              <span v-if="row.note" class="meta">{{ row.note }}</span>
+              <template v-else>
+                <button
+                  v-if="row.expandable"
+                  class="dv-caret"
+                  type="button"
+                  :aria-expanded="row.expanded"
+                  :title="row.expanded ? '折叠' : '展开'"
+                  @click="toggleXml(row.key)"
+                >
+                  {{ row.expanded ? '▾' : '▸' }}
+                </button>
+                <span v-else class="dv-caret-ph" aria-hidden="true" />
+                <span class="dv-x-label" :class="`x-${row.kind}`">{{ row.label }}</span>
+                <template v-if="row.preview">
+                  <span v-if="row.kind === 'attribute'" class="dv-j-colon">=</span>
+                  <span class="dv-x-val" :class="`x-${row.kind}`">{{ row.preview }}</span>
+                </template>
+              </template>
+            </div>
+          </div>
+        </div>
       </template>
     </template>
   </section>
@@ -846,6 +1297,209 @@ watch(
 .dv-j-val.j-object,
 .dv-j-val.j-array {
   color: var(--muted);
+}
+
+/* XML 树 / XPath / XSD */
+.dv-xpath {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+}
+
+.dv-x-label {
+  flex: none;
+  font-weight: 600;
+  white-space: nowrap;
+  user-select: text;
+}
+
+.dv-x-label.x-element {
+  color: var(--accent);
+}
+
+.dv-x-label.x-element::before {
+  content: '<';
+  color: var(--faint);
+  font-weight: 400;
+}
+
+.dv-x-label.x-element::after {
+  content: '>';
+  color: var(--faint);
+  font-weight: 400;
+}
+
+.dv-x-label.x-attribute {
+  color: var(--warn);
+}
+
+.dv-x-label.x-text,
+.dv-x-label.x-cdata {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.dv-x-label.x-comment {
+  color: var(--faint);
+  font-style: italic;
+  font-weight: 400;
+}
+
+.dv-x-label.x-pi {
+  color: var(--violet);
+  font-weight: 400;
+}
+
+.dv-x-val {
+  min-width: 0;
+  user-select: text;
+}
+
+.dv-x-val.x-element {
+  color: var(--muted);
+}
+
+.dv-x-val.x-attribute,
+.dv-x-val.x-text,
+.dv-x-val.x-cdata {
+  color: var(--ok);
+}
+
+.dv-x-val.x-comment {
+  color: var(--faint);
+  font-style: italic;
+}
+
+.dv-x-val.x-pi {
+  color: var(--violet);
+}
+
+.dv-j-val.x-element {
+  color: var(--accent);
+}
+
+.dv-j-val.x-attribute,
+.dv-j-val.x-text,
+.dv-j-val.x-cdata {
+  color: var(--ok);
+}
+
+.dv-j-val.x-comment {
+  color: var(--faint);
+  font-style: italic;
+}
+
+.dv-j-val.x-pi,
+.dv-j-val.x-document {
+  color: var(--violet);
+}
+
+.dv-xpath-scalar {
+  margin: 0;
+  padding: 8px 12px;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}
+
+.dv-xpath-scalar code {
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--code-bg);
+  color: var(--code-ink);
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  user-select: text;
+}
+
+.dv-xsd {
+  flex: none;
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--panel);
+  font-size: var(--fs-meta);
+}
+
+.dv-xsd.ok {
+  border-color: var(--ok);
+  background: var(--ok-soft);
+}
+
+.dv-xsd.bad {
+  border-color: var(--danger);
+}
+
+.dv-xsd-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.dv-xsd-head b {
+  color: var(--ink);
+}
+
+.dv-xsd.ok .dv-xsd-head b {
+  color: var(--ok);
+}
+
+.dv-xsd.bad .dv-xsd-head b {
+  color: var(--danger);
+}
+
+.dv-xsd-head .meta {
+  color: var(--muted);
+  font-size: var(--fs-caption);
+}
+
+.dv-grow {
+  flex: 1;
+}
+
+.dv-xsd-error {
+  margin: 6px 0 0;
+  color: var(--danger);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.dv-xsd-issues {
+  max-height: 180px;
+  margin-top: 6px;
+  overflow: auto;
+  border-top: 1px solid var(--line-1);
+}
+
+.dv-xsd-issue {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--line-1);
+  line-height: 18px;
+}
+
+.dv-xsd-issue .dv-match-path {
+  flex: 0 0 auto;
+  max-width: 42%;
+}
+
+.dv-xsd-msg {
+  min-width: 0;
+  color: var(--ink);
+  word-break: break-word;
+  user-select: text;
+}
+
+.dv-xsd-warn {
+  margin: 6px 0 0;
+  color: var(--warn);
+  font-size: var(--fs-caption);
+  line-height: 1.5;
 }
 
 /* CSV 表格 */

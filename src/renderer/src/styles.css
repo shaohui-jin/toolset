@@ -1486,6 +1486,8 @@ h2 {
   color: var(--ink);
   font-size: var(--fs-hero);
   font-weight: 600;
+  /* 继承 .fact 的 16px 行高会让 16px 字号的 g / y 等下伸部被 overflow 裁掉 */
+  line-height: 1.4;
   font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
   white-space: nowrap;

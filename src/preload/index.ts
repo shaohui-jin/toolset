@@ -338,6 +338,7 @@ const toolset: ToolsetApi = {
   saveTextFile: (input: SaveTextInput): Promise<Result<SaveTextResult>> =>
     ipcRenderer.invoke(IPC.fileSaveText, input),
   dataPickFile: (): Promise<Result<DataFileContent | null>> => ipcRenderer.invoke(IPC.dataPickFile),
+  dataPickXsd: (): Promise<Result<DataFileContent | null>> => ipcRenderer.invoke(IPC.dataPickXsd),
   healthCheck: (): Promise<Result<HealthReport>> => ipcRenderer.invoke(IPC.healthCheck),
   healthSnapshot: (): Promise<Result<string>> => ipcRenderer.invoke(IPC.healthSnapshot),
   netDiag: (target: string): Promise<Result<NetDiagnosis>> =>

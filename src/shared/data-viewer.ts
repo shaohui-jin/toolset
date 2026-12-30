@@ -1,11 +1,11 @@
 /**
- * JSON / CSV 文件查看器的纯函数。
+ * JSON / CSV / XML 文件查看器的纯函数。
  *
  * 不依赖 DOM 与 electron：解码、CSV 解析、筛选排序、JSON 搜索都在这里，
  * 主进程读文件与渲染进程渲染共用，单测直接跑。
  */
 
-export type DataFileKind = 'json' | 'csv'
+export type DataFileKind = 'json' | 'csv' | 'xml'
 
 /** 文件体积上限，超过就不再打开，避免把界面卡死。 */
 export const MAX_DATA_FILE_BYTES = 30 * 1024 * 1024
@@ -55,13 +55,18 @@ export function decodeDataBytes(bytes: Uint8Array): DecodedText {
   }
 }
 
-/** 按扩展名与内容猜是 JSON 还是 CSV。 */
+const XML_EXTENSIONS = ['.xml', '.xsd', '.xsl', '.xslt', '.svg', '.plist']
+
+/** 按扩展名与内容猜是 JSON、CSV 还是 XML。 */
 export function guessDataKind(name: string, text: string): DataFileKind {
   const lower = name.toLowerCase()
   if (lower.endsWith('.csv') || lower.endsWith('.tsv')) return 'csv'
   if (lower.endsWith('.json')) return 'json'
+  if (XML_EXTENSIONS.some((ext) => lower.endsWith(ext))) return 'xml'
   const head = text.trimStart()
-  return head.startsWith('{') || head.startsWith('[') ? 'json' : 'csv'
+  if (head.startsWith('{') || head.startsWith('[')) return 'json'
+  if (/^<[A-Za-z_!?]/.test(head)) return 'xml'
+  return 'csv'
 }
 
 /** 样本行里是否出现过任一常见分隔符（引号内不算）。 */
@@ -91,16 +96,17 @@ export function hasCsvDelimiter(text: string): boolean {
 }
 
 /**
- * 判断粘贴进来的文本是 JSON、CSV，还是两者都不像。
+ * 判断粘贴进来的文本是 JSON、CSV、XML，还是都不像。
  *
  * 与文件按扩展名判断不同，粘贴没有文件名：先看是不是 JSON（对象 / 数组，
- * 或能完整解析的 JSON 标量），再看有没有常见分隔符；都不是返回 null，
- * 不去猜「单列 CSV」，避免把任意一段话显示成表格。
+ * 或能完整解析的 JSON 标量），再看像不像带标签的 XML，最后看有没有常见分隔符；
+ * 都不是返回 null，不去猜「单列 CSV」，避免把任意一段话显示成表格。
  */
 export function guessPastedKind(text: string): DataFileKind | null {
   const trimmed = text.trim()
   if (!trimmed) return null
   if (trimmed.startsWith('{') || trimmed.startsWith('[')) return 'json'
+  if (/^<[A-Za-z_!?]/.test(trimmed)) return 'xml'
   if (/^["\-0-9tfn]/.test(trimmed)) {
     try {
       JSON.parse(trimmed)
