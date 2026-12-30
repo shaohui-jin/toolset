@@ -87,6 +87,11 @@
   --sh-1: 0 2px 4px rgba(0, 0, 0, 0.06);
   --sh-2: 0 8px 16px rgba(0, 0, 0, 0.14);
 
+  /* 窗口外壳：无边框透明窗口没有系统投影，靠这三层自己画出边界与厚度 */
+  --shell-edge: rgba(0, 0, 0, 0.18);
+  --shell-edge-hi: rgba(255, 255, 255, 0.75);
+  --shell-vignette: rgba(0, 0, 0, 0.05);
+
   /* 主题切换用的语义色：亮色在下面，暗色在 :root[data-theme='dark'] 整体覆盖 */
   --ctl-bg-hover: #fbfbfb;
   --row-hover: #fbfcfd;
@@ -157,6 +162,10 @@
 
   --sh-1: 0 2px 4px rgba(0, 0, 0, 0.32);
   --sh-2: 0 8px 16px rgba(0, 0, 0, 0.48);
+
+  --shell-edge: rgba(255, 255, 255, 0.1);
+  --shell-edge-hi: rgba(255, 255, 255, 0.05);
+  --shell-vignette: rgba(0, 0, 0, 0.35);
 
   --ctl-bg-hover: #333333;
   --row-hover: #303030;
@@ -407,6 +416,33 @@ h2 {
 
 .shell.maximized {
   border-radius: 0;
+}
+
+/*
+ * 外壳边界：窗口无边框且透明，系统不画投影，亮色下 #f3f3f3 贴在浅色桌面上几乎看不出边。
+ * 用覆盖层画三层内描边（不改变布局，也不影响指针事件）：
+ *   1. 1px 轮廓线 —— 给出一条硬边；
+ *   2. 顶部 1px 高光 —— 模拟受光棱边；
+ *   3. 四周内阴影 —— 柔和收边，让面板有浮起的厚度。
+ * 必须是覆盖层而非 .shell 的 box-shadow：内阴影属于元素自身背景层，
+ * 会被铺满的背景子元素盖住。
+ */
+.shell::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 100;
+  border: 1px solid var(--shell-edge);
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow:
+    inset 0 1px 0 var(--shell-edge-hi),
+    inset 0 0 14px var(--shell-vignette);
+}
+
+/* 最大化时贴住屏幕边缘，轮廓与内阴影都去掉，避免看起来像一圈内框 */
+.shell.maximized::after {
+  display: none;
 }
 
 .titlebar {
