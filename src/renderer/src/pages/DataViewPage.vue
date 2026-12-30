@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import { computed, inject, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import {
   MAX_CSV_ROWS,
   MAX_DATA_FILE_BYTES,
@@ -19,6 +19,14 @@ import {
   type DataFileKind,
   type JsonKind
 } from '../../../shared/data-viewer'
+import {
+  buildLogView,
+  logLevelCounts,
+  parseLogLines,
+  type LogLine,
+  type LogViewResult
+} from '../../../shared/log-view'
+import { renderMarkdown } from '../../../shared/markdown'
 import {
   generateJsonSchemaText,
   validateJsonSchema,
@@ -43,11 +51,13 @@ import PageHead from '../components/PageHead.vue'
 import { OpenToolKey, ToolPayloadKey, type ToolPayload } from '../tools/nav'
 
 /**
- * JSON / CSV / XML 文件查看器。只读。
+ * JSON / CSV / XML / Markdown / 日志查看器。只读。
  *
  * JSON：折叠树 + 键值搜索（最多 200 条命中），大数组/对象每层只铺前 200 项；
  * CSV：表头排序、任意列过滤、分页，最多解析 5000 行数据；
  * XML：折叠树 + 标签/属性/文本搜索、XPath 查询（常用子集）、选 XSD 文件校验；
+ * Markdown：本地渲染预览（不执行原始 HTML、不加载外部图片）；
+ * 日志：按级别高亮、关键词 / 正则过滤，打开的文件还能「跟随文件」自动追新；
  * 全部在本机解析，不写回原文件；拖文件进来或点「打开文件」。
  */
 
@@ -59,6 +69,10 @@ const XML_SEARCH_LIMIT = 200
 const XPATH_LIMIT = 300
 /** 展开后的属性 / 文本值最多显示这么多字符，超出才截断（避免巨型文本节点卡住界面）。 */
 const XML_VALUE_LIMIT = 4000
+/** 日志过滤后最多显示最后这么多行，避免几万行日志撑爆 DOM。 */
+const LOG_DISPLAY_LIMIT = 2000
+/** Markdown 超过这个体积不渲染（防止超大文本卡住界面）。 */
+const MAX_MARKDOWN_CHARS = 2 * 1024 * 1024
 
 interface LoadedFile {
   /** file：来自文件；paste：来自剪贴板内容（没有路径，显示为粘贴内容）。 */
@@ -131,7 +145,33 @@ const xsdResult = shallowRef<XsdValidationResult | null>(null)
 const xsdError = ref<string | null>(null)
 const xsdLoading = ref(false)
 
+const mdHtml = ref('')
+const mdError = ref<string | null>(null)
+const logQuery = ref('')
+const logRegex = ref(false)
+const logFollow = ref(false)
+const logBodyEl = ref<HTMLElement | null>(null)
+
 const hasFile = computed(() => file.value !== null)
+
+const mdHeadingCount = computed(() => (mdHtml.value.match(/<h[1-6][ >]/g) ?? []).length)
+
+const logLines = computed<LogLine[] | null>(() => {
+  if (kind.value !== 'log' || !file.value) return null
+  return parseLogLines(file.value.content)
+})
+
+const logView = computed<LogViewResult | null>(() => {
+  const lines = logLines.value
+  if (!lines) return null
+  return buildLogView(lines, logQuery.value, logRegex.value, LOG_DISPLAY_LIMIT)
+})
+
+const logCounts = computed(() => (logLines.value ? logLevelCounts(logLines.value) : null))
+
+const canFollowLog = computed(
+  () => kind.value === 'log' && file.value?.source === 'file' && Boolean(file.value.path)
+)
 
 function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
@@ -182,6 +222,12 @@ function resetView(): void {
   xsdResult.value = null
   xsdError.value = null
   xsdLoading.value = false
+  mdHtml.value = ''
+  mdError.value = null
+  logQuery.value = ''
+  logRegex.value = false
+  logFollow.value = false
+  stopLogTail()
 }
 
 function parseCurrent(): void {
@@ -213,6 +259,22 @@ function parseCurrent(): void {
     }
     return
   }
+  if (kind.value === 'md') {
+    mdHtml.value = ''
+    mdError.value = null
+    if (current.content.length > MAX_MARKDOWN_CHARS) {
+      mdError.value = `Markdown 超过 ${Math.round(MAX_MARKDOWN_CHARS / 1024 / 1024)} MB，暂不渲染预览`
+      return
+    }
+    try {
+      mdHtml.value = renderMarkdown(current.content)
+    } catch (caught) {
+      mdError.value =
+        caught instanceof Error ? `Markdown 渲染失败：${caught.message}` : 'Markdown 渲染失败'
+    }
+    return
+  }
+  if (kind.value === 'log') return
   csvError.value = null
   csv.value = null
   try {
@@ -285,7 +347,7 @@ function loadPasted(text: string): void {
   }
   const detected = guessPastedKind(text)
   if (!detected) {
-    error.value = '内容看起来不是 JSON、CSV 或 XML；普通文本可在文本实验台处理'
+    error.value = '内容看起来不是 JSON、CSV、XML、Markdown 或日志；普通文本可在文本实验台处理'
     return
   }
   kind.value = detected
@@ -726,6 +788,99 @@ watch(csvQuery, () => {
   csvPage.value = 0
 })
 
+/* ---------- Markdown 复制 ---------- */
+
+function copyMarkdownHtml(): void {
+  if (!mdHtml.value) return
+  void copyToClipboard(mdHtml.value, '渲染后的 HTML')
+}
+
+/* ---------- 日志：复制当前显示 / 跟随文件 ---------- */
+
+function copyLogView(): void {
+  const view = logView.value
+  if (!view || view.rows.length === 0) return
+  void copyToClipboard(view.rows.map((row) => row.text).join('\n'), '当前显示的日志')
+}
+
+let logTailTimer: ReturnType<typeof setInterval> | undefined
+let tailInFlight = false
+
+function stopLogTail(): void {
+  if (logTailTimer) {
+    clearInterval(logTailTimer)
+    logTailTimer = undefined
+  }
+}
+
+async function pollLogTail(): Promise<void> {
+  const current = file.value
+  if (
+    tailInFlight ||
+    kind.value !== 'log' ||
+    !logFollow.value ||
+    !current ||
+    current.source !== 'file' ||
+    !current.path
+  ) {
+    return
+  }
+  tailInFlight = true
+  const result = await window.toolset.dataTailFile(current.path)
+  tailInFlight = false
+  if (!result.ok) {
+    error.value = result.error
+    logFollow.value = false
+    return
+  }
+  if (!result.data.changed || !result.data.file) return
+  const latest = file.value
+  if (!latest || latest.path !== current.path) return
+  file.value = {
+    ...latest,
+    content: result.data.file.content,
+    size: result.data.file.size,
+    encoding: result.data.file.encoding
+  }
+}
+
+function syncLogTail(): void {
+  const shouldRun =
+    kind.value === 'log' &&
+    logFollow.value &&
+    file.value?.source === 'file' &&
+    Boolean(file.value.path)
+  if (shouldRun && !logTailTimer) {
+    logTailTimer = setInterval(() => {
+      void pollLogTail()
+    }, 1000)
+  } else if (!shouldRun) {
+    stopLogTail()
+  }
+}
+
+function scrollLogToBottom(): void {
+  void nextTick(() => {
+    const el = logBodyEl.value
+    if (el) el.scrollTop = el.scrollHeight
+  })
+}
+
+watch([logFollow, canFollowLog], () => {
+  syncLogTail()
+  if (logFollow.value) scrollLogToBottom()
+})
+
+watch(
+  logView,
+  () => {
+    if (!logFollow.value) return
+    const el = logBodyEl.value
+    if (el) el.scrollTop = el.scrollHeight
+  },
+  { flush: 'post' }
+)
+
 onMounted(() => {
   window.addEventListener('paste', onWindowPaste)
   const value = payload?.value
@@ -734,6 +889,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   window.removeEventListener('paste', onWindowPaste)
+  stopLogTail()
 })
 
 watch(
@@ -749,7 +905,7 @@ watch(
     <PageHead
       icon="dataview"
       title="数据查看"
-      sub="打开、拖入或粘贴 JSON / CSV / XML；JSON 与 XML 可折叠搜索，JSON 支持 Schema 校验与生成，XML 支持 XPath 查询与 XSD 校验，CSV 可排序筛选。只读，不改原文件。"
+      sub="打开、拖入或粘贴 JSON / CSV / XML / Markdown / 日志；JSON 与 XML 可折叠搜索，JSON 支持 Schema 校验与生成，XML 支持 XPath 查询与 XSD 校验，CSV 可排序筛选，Markdown 本地渲染预览，日志按级别高亮并可过滤、跟随文件。只读，不改原文件。"
     >
       <template #actions>
         <button v-if="hasFile" class="ghost" type="button" @click="sendToTextLab">
@@ -768,7 +924,7 @@ watch(
     <p v-if="notice" class="notice">{{ notice }}</p>
 
     <div v-if="!hasFile" class="dv-drop" @click="pick">
-      <b>把 JSON / CSV / XML 文件拖到这里，或直接按 Ctrl+V 粘贴</b>
+      <b>把 JSON / CSV / XML / Markdown / 日志文件拖到这里，或直接按 Ctrl+V 粘贴</b>
       <span
         >也可以点右上角「打开文件」「粘贴剪贴板」；从 Excel 复制的表格也能直接看。最大
         {{ Math.round(MAX_DATA_FILE_BYTES / 1024 / 1024) }} MB，只读不改原文件</span
@@ -799,8 +955,17 @@ watch(
         <div v-else-if="kind === 'xml' && xmlDoc" class="fact">
           根元素<b>{{ xmlDoc.root.name }}</b>
         </div>
+        <div v-else-if="kind === 'md' && mdHtml" class="fact">
+          标题<b>{{ mdHeadingCount }} 个</b>
+        </div>
+        <div v-else-if="kind === 'log' && logView" class="fact">
+          行数<b>{{ logView.total.toLocaleString() }}</b>
+        </div>
         <div v-if="kind === 'xml' && xmlDoc" class="fact">
           元素<b>{{ xmlDoc.elementCount.toLocaleString() }}</b>
+        </div>
+        <div v-if="kind === 'log' && logCounts" class="fact">
+          错误 / 警告<b>{{ logCounts.error }} / {{ logCounts.warn }}</b>
         </div>
       </div>
 
@@ -814,6 +979,12 @@ watch(
           </button>
           <button type="button" :aria-pressed="kind === 'xml'" @click="switchKind('xml')">
             XML
+          </button>
+          <button type="button" :aria-pressed="kind === 'md'" @click="switchKind('md')">
+            Markdown
+          </button>
+          <button type="button" :aria-pressed="kind === 'log'" @click="switchKind('log')">
+            日志
           </button>
         </div>
 
@@ -862,7 +1033,7 @@ watch(
             {{ delimiterLabel(csv.delimiter) }}
           </span>
         </template>
-        <template v-else>
+        <template v-else-if="kind === 'xml'">
           <input
             v-model="xmlQuery"
             class="dv-filter"
@@ -879,6 +1050,48 @@ watch(
           <button class="texty" type="button" :disabled="!xmlDoc" @click="collapseXml">
             折叠全部
           </button>
+        </template>
+        <template v-else-if="kind === 'md'">
+          <button class="ghost" type="button" :disabled="!mdHtml" @click="copyMarkdownHtml">
+            复制 HTML
+          </button>
+          <span v-if="mdHtml" class="meta">标题 {{ mdHeadingCount }} 个</span>
+        </template>
+        <template v-else>
+          <input
+            v-model="logQuery"
+            class="dv-filter"
+            type="search"
+            placeholder="过滤日志行（关键词；勾选正则可写表达式）"
+            spellcheck="false"
+          />
+          <label class="checkline">
+            <input v-model="logRegex" type="checkbox" />
+            正则
+          </label>
+          <label
+            v-if="canFollowLog"
+            class="checkline"
+            title="每秒检查文件是否追加，有新内容自动滚到底部"
+          >
+            <input v-model="logFollow" type="checkbox" />
+            跟随文件
+          </label>
+          <button
+            class="ghost"
+            type="button"
+            :disabled="!logView || logView.rows.length === 0"
+            @click="copyLogView"
+          >
+            复制当前显示
+          </button>
+          <span v-if="logView" class="meta">
+            {{
+              logView.matched === logView.total
+                ? `${logView.total} 行`
+                : `${logView.matched} / ${logView.total} 行`
+            }}
+          </span>
         </template>
       </div>
 
@@ -1094,7 +1307,7 @@ watch(
       </template>
 
       <!-- XML -->
-      <template v-else>
+      <template v-else-if="kind === 'xml'">
         <p v-if="xmlError" class="notice danger">{{ xmlError }}</p>
         <div v-else-if="xmlDoc" class="dv-body">
           <template v-if="xmlSearch">
@@ -1186,6 +1399,45 @@ watch(
             </div>
           </div>
         </div>
+      </template>
+
+      <!-- Markdown -->
+      <template v-else-if="kind === 'md'">
+        <p v-if="mdError" class="notice danger">{{ mdError }}</p>
+        <div v-else-if="!mdHtml.trim()" class="empty">文件是空的，没有可预览的内容</div>
+        <div v-else class="dv-body">
+          <!-- renderMarkdown 已转义全部原文并过滤链接，这里 v-html 是安全的 -->
+          <!-- eslint-disable-next-line vue/no-v-html -->
+          <article class="dv-md" v-html="mdHtml" />
+        </div>
+      </template>
+
+      <!-- 日志 -->
+      <template v-else>
+        <template v-if="logView">
+          <p v-if="logView.error" class="notice danger">{{ logView.error }}</p>
+          <div v-else class="dv-body">
+            <p v-if="logView.total === 0" class="empty dv-log-empty">文件是空的，没有日志行</p>
+            <p v-else-if="logView.matched === 0" class="empty dv-log-empty">没有匹配的日志行</p>
+            <template v-else>
+              <p v-if="logView.truncated" class="dv-log-note">
+                匹配 {{ logView.matched }} 行，只显示最后
+                {{ LOG_DISPLAY_LIMIT }} 行；缩小关键词可看全
+              </p>
+              <div ref="logBodyEl" class="dv-log-list">
+                <div
+                  v-for="row in logView.rows"
+                  :key="row.no"
+                  class="dv-log-row"
+                  :class="`lg-${row.level}`"
+                >
+                  <span class="dv-log-no">{{ row.no }}</span>
+                  <span class="dv-log-text">{{ row.text }}</span>
+                </div>
+              </div>
+            </template>
+          </div>
+        </template>
       </template>
     </template>
   </section>
@@ -1704,5 +1956,237 @@ watch(
 .dv-pager .meta {
   color: var(--faint);
   font-size: var(--fs-caption);
+}
+
+/* Markdown 预览 */
+.dv-md {
+  flex: 1;
+  min-height: 0;
+  padding: 14px 20px 24px;
+  overflow: auto;
+  color: var(--ink);
+  font-size: var(--fs-body);
+  line-height: 1.75;
+  user-select: text;
+}
+
+.dv-md :deep(h1),
+.dv-md :deep(h2),
+.dv-md :deep(h3),
+.dv-md :deep(h4),
+.dv-md :deep(h5),
+.dv-md :deep(h6) {
+  margin: 1.1em 0 0.55em;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.dv-md :deep(h1:first-child) {
+  margin-top: 0;
+}
+
+.dv-md :deep(h1) {
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line-1);
+  font-size: 20px;
+}
+
+.dv-md :deep(h2) {
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--line-1);
+  font-size: 17px;
+}
+
+.dv-md :deep(h3) {
+  font-size: 15px;
+}
+
+.dv-md :deep(h4) {
+  font-size: 13px;
+}
+
+.dv-md :deep(h5),
+.dv-md :deep(h6) {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.dv-md :deep(p) {
+  margin: 0 0 0.75em;
+}
+
+.dv-md :deep(a) {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.dv-md :deep(a:hover) {
+  text-decoration: underline;
+}
+
+.dv-md :deep(strong) {
+  font-weight: 600;
+}
+
+.dv-md :deep(del) {
+  color: var(--dim);
+}
+
+.dv-md :deep(hr) {
+  margin: 1em 0;
+  border: 0;
+  border-top: 1px solid var(--line-1);
+}
+
+.dv-md :deep(code) {
+  padding: 1px 5px;
+  border: 1px solid var(--code-line);
+  border-radius: 4px;
+  background: var(--code-bg);
+  color: var(--code-ink);
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-size: 0.92em;
+}
+
+.dv-md :deep(pre.md-pre) {
+  margin: 0 0 0.9em;
+  padding: 10px 12px;
+  overflow: auto;
+  border: 1px solid var(--code-line);
+  border-radius: 6px;
+  background: var(--code-bg);
+  line-height: 1.6;
+}
+
+.dv-md :deep(pre.md-pre code) {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 12px;
+  white-space: pre;
+}
+
+.dv-md :deep(blockquote) {
+  margin: 0 0 0.9em;
+  padding: 2px 12px;
+  border-left: 3px solid var(--accent-line);
+  color: var(--muted);
+}
+
+.dv-md :deep(blockquote > p:last-child) {
+  margin-bottom: 0;
+}
+
+.dv-md :deep(ul),
+.dv-md :deep(ol) {
+  margin: 0 0 0.8em;
+  padding-left: 1.6em;
+}
+
+.dv-md :deep(li) {
+  margin: 2px 0;
+}
+
+.dv-md :deep(li > ul),
+.dv-md :deep(li > ol) {
+  margin: 2px 0;
+}
+
+.dv-md :deep(table) {
+  margin: 0 0 0.9em;
+  border-collapse: collapse;
+  font-size: var(--fs-meta);
+}
+
+.dv-md :deep(th),
+.dv-md :deep(td) {
+  padding: 5px 10px;
+  border: 1px solid var(--line-1);
+  text-align: left;
+}
+
+.dv-md :deep(th) {
+  background: var(--bg-1);
+  font-weight: 600;
+}
+
+.dv-md :deep(.md-center) {
+  text-align: center;
+}
+
+.dv-md :deep(.md-right) {
+  text-align: right;
+}
+
+.dv-md :deep(.md-img) {
+  color: var(--muted);
+}
+
+/* 日志 */
+.dv-log-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-size: var(--fs-meta);
+  line-height: 19px;
+}
+
+.dv-log-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 0 10px;
+}
+
+.dv-log-row:hover {
+  background: var(--bg-hover);
+}
+
+.dv-log-no {
+  flex: none;
+  width: 48px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  user-select: none;
+}
+
+.dv-log-text {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}
+
+.dv-log-row.lg-error .dv-log-text {
+  color: var(--danger);
+}
+
+.dv-log-row.lg-warn .dv-log-text {
+  color: var(--warn);
+}
+
+.dv-log-row.lg-info .dv-log-text {
+  color: var(--accent);
+}
+
+.dv-log-row.lg-debug .dv-log-text {
+  color: var(--muted);
+}
+
+.dv-log-note {
+  margin: 0;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--line-1);
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: var(--fs-caption);
+}
+
+.dv-log-empty {
+  padding: 18px 12px;
 }
 </style>

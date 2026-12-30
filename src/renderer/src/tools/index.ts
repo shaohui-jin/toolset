@@ -173,6 +173,14 @@ export const tools: ToolDef[] = [
     group: '资源',
     icon: 'image',
     load: () => import('../pages/ImagePage.vue')
+  },
+  {
+    id: 'record',
+    name: '屏幕录制',
+    hint: '选屏幕或窗口，录成 webm',
+    group: '资源',
+    icon: 'record',
+    load: () => import('../pages/RecorderPage.vue')
   }
 ]
 

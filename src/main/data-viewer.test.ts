@@ -165,3 +165,24 @@ test('guessPastedKind：识别 JSON、CSV（含 Excel 制表符）与普通文�
   assert.equal(hasCsvDelimiter('"a,b"'), false)
   assert.equal(hasCsvDelimiter('"a,b",c'), true)
 })
+
+test('guessDataKind / guessPastedKind：Markdown 与日志', () => {
+  assert.equal(guessDataKind('README.md', '# 标题'), 'md')
+  assert.equal(guessDataKind('note.markdown', ''), 'md')
+  assert.equal(guessDataKind('app.log', ''), 'log')
+  assert.equal(guessDataKind('note.txt', '# 标题\n\n- 列表'), 'md')
+  assert.equal(
+    guessDataKind('app.txt', '2026-12-30 10:00:00 INFO start\n2026-12-30 10:00:01 ERROR stop'),
+    'log'
+  )
+  assert.equal(guessDataKind('data.txt', 'a,b\n1,2'), 'csv')
+
+  assert.equal(guessPastedKind('# 标题\n\n正文'), 'md')
+  assert.equal(guessPastedKind('| 名称 | 数量 |\n| --- | --- |\n| 苹果 | 3 |'), 'md')
+  assert.equal(
+    guessPastedKind('2026-12-30 10:00:00 INFO start\n2026-12-30 10:00:01 ERROR stop'),
+    'log'
+  )
+  assert.equal(guessPastedKind('a|b\n1|2'), 'csv')
+  assert.equal(guessPastedKind('hello world'), null)
+})

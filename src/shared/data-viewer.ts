@@ -5,7 +5,9 @@
  * 主进程读文件与渲染进程渲染共用，单测直接跑。
  */
 
-export type DataFileKind = 'json' | 'csv' | 'xml'
+import { levelAtLineStart } from './log-view.ts'
+
+export type DataFileKind = 'json' | 'csv' | 'xml' | 'md' | 'log'
 
 /** 文件体积上限，超过就不再打开，避免把界面卡死。 */
 export const MAX_DATA_FILE_BYTES = 30 * 1024 * 1024
@@ -56,16 +58,79 @@ export function decodeDataBytes(bytes: Uint8Array): DecodedText {
 }
 
 const XML_EXTENSIONS = ['.xml', '.xsd', '.xsl', '.xslt', '.svg', '.plist']
+const MARKDOWN_EXTENSIONS = ['.md', '.markdown', '.mdx']
 
-/** 按扩展名与内容猜是 JSON、CSV 还是 XML。 */
+/** 表头行 + 下一行是 |---|---| 形式的分隔行。 */
+function hasMarkdownTable(text: string): boolean {
+  const lines = text.split(/\r?\n/)
+  for (let index = 0; index + 1 < lines.length; index += 1) {
+    const header = lines[index]!
+    const delimiter = lines[index + 1]!
+    if (
+      header.includes('|') &&
+      /^\s*\|?\s*:?-{1,}:?\s*(?:\|\s*:?-{1,}:?\s*)+\|?\s*$/.test(delimiter)
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
+/**
+ * 像不像 Markdown：按强特征打分（标题 / 围栏代码 / 表格各 2 分，列表 / 链接 / 引用各 1 分），
+ * 够 2 分才认，避免把普通带横线的文本误判成 Markdown。
+ */
+export function looksLikeMarkdown(text: string): boolean {
+  const source = text.replace(/^\uFEFF/, '')
+  if (!source.trim()) return false
+  let score = 0
+  if (/^#{1,6}\s+\S/m.test(source)) score += 2
+  if (/^\s{0,3}```/m.test(source)) score += 2
+  if (/^\s{0,3}[-*+]\s+\S/m.test(source)) score += 1
+  if (/\[[^\]\n]+\]\([^)\s]+\)/.test(source)) score += 1
+  if (/^\s{0,3}>\s?\S/m.test(source)) score += 1
+  if (hasMarkdownTable(source)) score += 2
+  return score >= 2
+}
+
+/** 像不像日志：前 200 个非空行里至少两行以时间戳或日志级别开头。 */
+export function looksLikeLog(text: string): boolean {
+  const lines = text
+    .replace(/^\uFEFF/, '')
+    .split(/\r?\n/)
+    .filter((line) => line.trim() !== '')
+    .slice(0, 200)
+  if (lines.length === 0) return false
+  let hits = 0
+  for (const line of lines) {
+    const trimmed = line.trim()
+    if (/^\d{4}[-/]\d{1,2}[-/]\d{1,2}[ T]\d{1,2}:\d{2}(?::\d{2})?/.test(trimmed)) {
+      hits += 1
+      continue
+    }
+    if (levelAtLineStart(trimmed)) {
+      hits += 1
+      continue
+    }
+    const stripped = trimmed.replace(/^\[[^\]]{1,48}\]\s*/, '').replace(/^(?:[-|:]\s*)+/, '')
+    if (stripped !== trimmed && levelAtLineStart(stripped)) hits += 1
+  }
+  return hits >= 2
+}
+
+/** 按扩展名与内容猜是 JSON、CSV、XML、Markdown 还是日志。 */
 export function guessDataKind(name: string, text: string): DataFileKind {
   const lower = name.toLowerCase()
   if (lower.endsWith('.csv') || lower.endsWith('.tsv')) return 'csv'
   if (lower.endsWith('.json')) return 'json'
   if (XML_EXTENSIONS.some((ext) => lower.endsWith(ext))) return 'xml'
+  if (MARKDOWN_EXTENSIONS.some((ext) => lower.endsWith(ext))) return 'md'
+  if (lower.endsWith('.log')) return 'log'
   const head = text.trimStart()
   if (head.startsWith('{') || head.startsWith('[')) return 'json'
   if (/^<[A-Za-z_!?]/.test(head)) return 'xml'
+  if (looksLikeMarkdown(text)) return 'md'
+  if (looksLikeLog(text)) return 'log'
   return 'csv'
 }
 
@@ -96,11 +161,12 @@ export function hasCsvDelimiter(text: string): boolean {
 }
 
 /**
- * 判断粘贴进来的文本是 JSON、CSV、XML，还是都不像。
+ * 判断粘贴进来的文本是 JSON、CSV、XML、Markdown、日志，还是都不像。
  *
  * 与文件按扩展名判断不同，粘贴没有文件名：先看是不是 JSON（对象 / 数组，
- * 或能完整解析的 JSON 标量），再看像不像带标签的 XML，最后看有没有常见分隔符；
- * 都不是返回 null，不去猜「单列 CSV」，避免把任意一段话显示成表格。
+ * 或能完整解析的 JSON 标量），再看像不像带标签的 XML、Markdown、日志，
+ * 最后看有没有常见分隔符；都不是返回 null，不去猜「单列 CSV」，
+ * 避免把任意一段话显示成表格。
  */
 export function guessPastedKind(text: string): DataFileKind | null {
   const trimmed = text.trim()
@@ -112,9 +178,11 @@ export function guessPastedKind(text: string): DataFileKind | null {
       JSON.parse(trimmed)
       return 'json'
     } catch {
-      /* 不是合法 JSON，继续按 CSV 判断（例如 123,456） */
+      /* 不是合法 JSON，继续按 Markdown / 日志 / CSV 判断（例如 123,456） */
     }
   }
+  if (looksLikeMarkdown(text)) return 'md'
+  if (looksLikeLog(text)) return 'log'
   return hasCsvDelimiter(text) ? 'csv' : null
 }
 

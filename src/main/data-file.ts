@@ -34,10 +34,13 @@ export async function readDataFile(filePath: string): Promise<DataFileContent> {
 
 export async function pickDataFile(): Promise<DataFileContent | null> {
   const result = await dialog.showOpenDialog({
-    title: '打开 JSON / CSV / XML 文件',
+    title: '打开 JSON / CSV / XML / Markdown / 日志文件',
     properties: ['openFile'],
     filters: [
-      { name: 'JSON / CSV / XML', extensions: ['json', 'csv', 'tsv', 'xml', 'xsd', 'txt'] },
+      {
+        name: '数据与文本文件',
+        extensions: ['json', 'csv', 'tsv', 'xml', 'xsd', 'md', 'markdown', 'log', 'txt']
+      },
       { name: '所有文件', extensions: ['*'] }
     ]
   })

@@ -325,6 +325,30 @@ export interface ImageSaveResult {
   size: number
 }
 
+/* ---------- 屏幕录制 ---------- */
+
+export interface RecordSourceInfo {
+  id: string
+  name: string
+  kind: 'screen' | 'window'
+  /** 主进程截的缩略图 data URL；拿不到时为 null。 */
+  thumbnail: string | null
+}
+
+export interface RecordSaveInput {
+  /** base64 编码的 webm 字节。 */
+  base64: string
+  /** 建议文件名（不含目录）；不传按当前时间生成「录屏-YYYYMMDD-HHmmss.webm」。 */
+  name?: string
+}
+
+export interface RecordSaveResult {
+  saved: boolean
+  path: string | null
+  /** 写入字节数；取消时为 0。 */
+  size: number
+}
+
 /* ---------- hosts ---------- */
 
 /**
@@ -1090,6 +1114,12 @@ export interface DataFileContent {
   encoding: string
 }
 
+/** 日志跟随轮询的结果：文件没变时 changed 为 false、file 为 null。 */
+export interface DataTailResult {
+  changed: boolean
+  file: DataFileContent | null
+}
+
 /* ---------- SSH 隧道预览 ---------- */
 
 /** 隧道服务商：免注册的 localhost.run / Pinggy，或自己的 SSH 服务器。 */
@@ -1510,6 +1540,10 @@ export interface ToolsetApi {
   imagePick: () => Promise<Result<PickedImage[]>>
   imageSave: (input: ImageSaveInput) => Promise<Result<ImageSaveResult>>
 
+  /* 屏幕录制 */
+  recordSources: () => Promise<Result<RecordSourceInfo[]>>
+  recordSave: (input: RecordSaveInput) => Promise<Result<RecordSaveResult>>
+
   /* npm 源 */
   registryState: () => Promise<Result<RegistryState>>
   registryTest: () => Promise<Result<RegistrySpeed[]>>
@@ -1692,6 +1726,8 @@ export interface ToolsetApi {
   dataPickXsd: () => Promise<Result<DataFileContent | null>>
   /** 弹出文件选择框读取 JSON Schema 文件，用于校验当前 JSON。 */
   dataPickSchema: () => Promise<Result<DataFileContent | null>>
+  /** 日志「跟随文件」轮询：文件变了才返回新内容。 */
+  dataTailFile: (path: string) => Promise<Result<DataTailResult>>
 
   /* 环境体检：只读汇总，不修任何东西 */
   healthCheck: () => Promise<Result<HealthReport>>
@@ -1829,6 +1865,8 @@ export const IPC = {
   updateChanged: 'update:changed',
   imagePick: 'image:pick',
   imageSave: 'image:save',
+  recordSources: 'record:sources',
+  recordSave: 'record:save',
   hostsRestore: 'hosts:restore',
   dbInstances: 'db:instances',
   dbSaveInstance: 'db:save-instance',
@@ -1913,6 +1951,7 @@ export const IPC = {
   dataPickFile: 'data:pick-file',
   dataPickXsd: 'data:pick-xsd',
   dataPickSchema: 'data:pick-schema',
+  dataTailFile: 'data:tail-file',
   healthCheck: 'health:check',
   healthSnapshot: 'health:snapshot',
   netDiag: 'net:diag',

@@ -20,6 +20,7 @@ import {
   type ClipItem,
   type DbInstanceInput,
   type ImageSaveInput,
+  type RecordSaveInput,
   type JenkinsBuildState,
   type JenkinsInstanceInput,
   type MigrateLogEntry,
@@ -38,7 +39,9 @@ import * as projects from './projects'
 import * as recommend from './recommend'
 import * as hosts from './hosts'
 import * as image from './image'
+import * as recorder from './recorder'
 import * as dataFile from './data-file'
+import * as dataTail from './data-tail'
 import * as sshTunnel from './ssh-tunnel'
 import * as proxy from './proxy'
 import * as repoCheck from './repo-check-io'
@@ -546,6 +549,10 @@ function registerIpc(): void {
   })
   handle(IPC.imageSave, async (payload) => image.save(payload as ImageSaveInput))
 
+  /* ---- 屏幕录制：列可录来源、保存 webm ---- */
+  handle(IPC.recordSources, async () => recorder.listSources())
+  handle(IPC.recordSave, async (payload) => recorder.save(payload as RecordSaveInput))
+
   /* ---- hosts：已并入代理页，只剩还原入口 ---- */
   handle(IPC.hostsRestore, async () => hosts.restore())
 
@@ -963,6 +970,7 @@ function registerIpc(): void {
   handle(IPC.dataPickFile, async () => dataFile.pickDataFile())
   handle(IPC.dataPickXsd, async () => dataFile.pickXsdFile())
   handle(IPC.dataPickSchema, async () => dataFile.pickSchemaFile())
+  handle(IPC.dataTailFile, async (payload) => dataTail.tailFile(payload))
   handle(IPC.healthCheck, async () => health.check())
   handle(IPC.healthSnapshot, async () => envSnapshot.collect())
   handle(IPC.netDiag, async (payload) => network.diagnose(payload))

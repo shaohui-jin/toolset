@@ -89,6 +89,7 @@ export const icons: Record<string, IconShape[]> = {
     circle(8.6, 9.4, 1.5),
     path('m3.6 16.4 4.2-3.8c.6-.5 1.5-.5 2.1 0l3 2.7 1.6-1.4c.6-.5 1.5-.5 2 .1l2.7 2.6')
   ],
+  record: [rect(3.4, 5.4, 17.2, 13.6, 2.4), dot(12, 12.2, 3)],
   database: [
     circle(12, 6, 8),
     path('M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6'),

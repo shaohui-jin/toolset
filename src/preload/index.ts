@@ -6,6 +6,7 @@ import {
   type CertStore,
   type ClipItem,
   type DataFileContent,
+  type DataTailResult,
   type ContentSearchOptions,
   type ContentSearchResult,
   type CopyHintPayload,
@@ -76,6 +77,9 @@ import {
   type ProxyProfile,
   type ProxyEditInput,
   type ProxyState,
+  type RecordSaveInput,
+  type RecordSaveResult,
+  type RecordSourceInfo,
   type RegistrySpeed,
   type RegistryState,
   type RepoCheck,
@@ -128,6 +132,11 @@ const toolset: ToolsetApi = {
   imagePick: (): Promise<Result<PickedImage[]>> => ipcRenderer.invoke(IPC.imagePick),
   imageSave: (input: ImageSaveInput): Promise<Result<ImageSaveResult>> =>
     ipcRenderer.invoke(IPC.imageSave, input),
+
+  /* 屏幕录制 */
+  recordSources: (): Promise<Result<RecordSourceInfo[]>> => ipcRenderer.invoke(IPC.recordSources),
+  recordSave: (input: RecordSaveInput): Promise<Result<RecordSaveResult>> =>
+    ipcRenderer.invoke(IPC.recordSave, input),
 
   /* hosts：已并入代理页，只剩还原入口 */
   hostsRestore: (): Promise<Result<HostsApplyResult>> => ipcRenderer.invoke(IPC.hostsRestore),
@@ -341,6 +350,8 @@ const toolset: ToolsetApi = {
   dataPickXsd: (): Promise<Result<DataFileContent | null>> => ipcRenderer.invoke(IPC.dataPickXsd),
   dataPickSchema: (): Promise<Result<DataFileContent | null>> =>
     ipcRenderer.invoke(IPC.dataPickSchema),
+  dataTailFile: (path: string): Promise<Result<DataTailResult>> =>
+    ipcRenderer.invoke(IPC.dataTailFile, path),
   healthCheck: (): Promise<Result<HealthReport>> => ipcRenderer.invoke(IPC.healthCheck),
   healthSnapshot: (): Promise<Result<string>> => ipcRenderer.invoke(IPC.healthSnapshot),
   netDiag: (target: string): Promise<Result<NetDiagnosis>> =>
