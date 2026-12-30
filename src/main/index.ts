@@ -1162,10 +1162,14 @@ function registerIpc(): void {
   /* ---- 设置与复制提示小窗 ---- */
   handle(IPC.settingsGet, async () => settings.get())
   handle(IPC.settingsSet, async (payload) => {
-    const before = settings.get().shortcuts
+    const before = settings.get()
     const next = await settings.update(payload)
-    if (JSON.stringify(before) !== JSON.stringify(next.shortcuts)) {
+    if (JSON.stringify(before.shortcuts) !== JSON.stringify(next.shortcuts)) {
       applyGlobalShortcuts(next.shortcuts)
+    }
+    // 面板窗口是不透明的，底色要跟着主题走，否则缩放或重绘瞬间会露出旧主题的底色。
+    if (before.theme !== next.theme && panelWindow && !panelWindow.isDestroyed()) {
+      panelWindow.setBackgroundColor(panelBackgroundColor(next.theme === 'dark'))
     }
     return next
   })
@@ -1236,6 +1240,11 @@ function reshapeAfterRestore(win: BrowserWindow): void {
   }, 0)
 }
 
+/** 面板窗口底色，与渲染进程的 --bg-0 对齐；不透明窗口靠它避免加载/缩放瞬间露白。 */
+function panelBackgroundColor(dark: boolean): string {
+  return dark ? '#1b1b1b' : '#f3f3f3'
+}
+
 function createWindow(): BrowserWindow {
   Menu.setApplicationMenu(null)
   const win = new BrowserWindow({
@@ -1251,9 +1260,11 @@ function createWindow(): BrowserWindow {
     // 窗口、任务栏、Alt+Tab 三处共用这一份。
     icon: windowIconFile,
     frame: false,
-    transparent: true,
+    // 不能开 transparent：Windows 上透明窗口收不到标题栏双击最大化/还原，
+    // 贴边拖拽也不工作。圆角仍由 setShape 裁切，底色跟随主题。
+    transparent: false,
     hasShadow: false,
-    backgroundColor: '#00000000',
+    backgroundColor: panelBackgroundColor(settings.get().theme === 'dark'),
     webPreferences: {
       preload: join(__dirname, '../preload/index.mjs'),
       contextIsolation: true,
