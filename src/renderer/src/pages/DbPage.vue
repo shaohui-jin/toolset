@@ -16,6 +16,17 @@ import {
   inlineParams
 } from '../../../shared/db-sql'
 import { formatResult, type ExportFormat } from '../../../shared/db-export'
+import {
+  clearSqlHistory,
+  filterSqlHistory,
+  pushSqlHistory,
+  removeSqlHistory,
+  sanitizeSqlHistory,
+  toggleSqlFavorite,
+  MAX_SQL_TEXT,
+  type SqlHistoryEntry,
+  type SqlHistoryInput
+} from '../../../shared/sql-history'
 import PageHead from '../components/PageHead.vue'
 import SearchSelect from '../components/SearchSelect.vue'
 import SqlEditor from '../components/SqlEditor.vue'
@@ -99,6 +110,127 @@ const loading = ref(false)
 const error = ref<string | null>(null)
 const notice = ref<string | null>(null)
 const exporting = ref(false)
+
+/* ---------- SQL 历史与收藏（只存本机 localStorage，不存结果集） ---------- */
+
+const HISTORY_KEY = 'toolset.db.history.v1'
+const history = ref<SqlHistoryEntry[]>([])
+const historyOpen = ref(false)
+const historyQuery = ref('')
+const historyScope = ref<'all' | 'current' | 'favorite'>('all')
+const historyClearPending = ref(false)
+let historySeq = 0
+
+function loadHistory(): void {
+  try {
+    const raw = localStorage.getItem(HISTORY_KEY)
+    history.value = sanitizeSqlHistory(raw ? (JSON.parse(raw) as unknown) : [])
+  } catch {
+    history.value = []
+  }
+}
+
+function persistHistory(): void {
+  try {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(history.value))
+  } catch {
+    /* 存不下不影响本次使用 */
+  }
+}
+
+const visibleHistory = computed(() =>
+  filterSqlHistory(history.value, {
+    query: historyQuery.value,
+    scope: historyScope.value,
+    instanceId: activeId.value
+  })
+)
+
+const SCOPE_OPTIONS: { id: 'all' | 'current' | 'favorite'; label: string }[] = [
+  { id: 'all', label: '全部' },
+  { id: 'current', label: '当前连接' },
+  { id: 'favorite', label: '收藏' }
+]
+
+function recordHistory(
+  sql: string,
+  durationMs: number,
+  ok: boolean,
+  rowCount: number | null
+): void {
+  if (!activeId.value) return
+  const text = sql.trim().slice(0, MAX_SQL_TEXT)
+  if (!text) return
+  historySeq += 1
+  const input: SqlHistoryInput = {
+    id: `h-${Date.now().toString(36)}-${historySeq}`,
+    instanceId: activeId.value,
+    instanceName: active.value?.name ?? '未知连接',
+    database: catalog.value?.current ?? '',
+    sql: text,
+    at: Date.now(),
+    durationMs: Math.max(0, Math.round(durationMs)),
+    rowCount,
+    ok
+  }
+  history.value = pushSqlHistory(history.value, input)
+  persistHistory()
+}
+
+function toggleHistoryOpen(): void {
+  historyOpen.value = !historyOpen.value
+  historyClearPending.value = false
+}
+
+function useHistory(item: SqlHistoryEntry): void {
+  tab.value.sql = item.sql
+  historyOpen.value = false
+  historyClearPending.value = false
+}
+
+async function copyHistorySql(item: SqlHistoryEntry): Promise<void> {
+  error.value = null
+  const result = await window.toolset.copyText(item.sql)
+  if (!result.ok) {
+    error.value = result.error
+    return
+  }
+  notice.value = '已复制 SQL'
+}
+
+function toggleHistoryFavorite(id: string): void {
+  history.value = toggleSqlFavorite(history.value, id)
+  persistHistory()
+}
+
+function deleteHistory(id: string): void {
+  history.value = removeSqlHistory(history.value, id)
+  persistHistory()
+}
+
+function clearHistory(): void {
+  if (!historyClearPending.value) {
+    historyClearPending.value = true
+    return
+  }
+  history.value = clearSqlHistory(history.value)
+  historyClearPending.value = false
+  persistHistory()
+}
+
+function formatHistoryTime(at: number): string {
+  const date = new Date(at)
+  const pad = (value: number): string => String(value).padStart(2, '0')
+  const now = new Date()
+  const sameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate()
+  if (sameDay) return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+const historyHasNonFavorite = computed(() => history.value.some((item) => !item.favorite))
 
 const canExportRows = computed(() => (tab.value.result?.rows.length ?? 0) > 0)
 const canExportDocs = computed(() => (tab.value.result?.documents?.length ?? 0) > 0)
@@ -293,7 +425,7 @@ async function applyFilters(): Promise<void> {
   tab.value.offset = 0
   const built = filteredStatement(tab.value)
   if (built) tab.value.sql = built.sql
-  await run(true)
+  await run(true, { record: false })
 }
 
 /** 清空所有筛选。 */
@@ -424,13 +556,13 @@ async function openTable(table: DbTable): Promise<void> {
    */
   if (isDocument.value) {
     target.sql = '{}'
-    await run()
+    await run(true, { record: false })
     return
   }
 
   const orderBy = target.columns.find((col) => col.primary)?.name
   target.sql = buildSelectAll(table, limit.value, 0, orderBy)
-  await run()
+  await run(true, { record: false })
 }
 
 /**
@@ -515,7 +647,7 @@ const executedSqlText = computed(() => {
   return inlineParams(result.sql, result.params ?? [], active.value?.kind ?? 'mysql')
 })
 
-async function run(confirmed = false): Promise<void> {
+async function run(confirmed = false, options: { record?: boolean } = {}): Promise<void> {
   if (!activeId.value || running.value) return
   const current = tab.value
   const text = current.sql.trim()
@@ -537,6 +669,8 @@ async function run(confirmed = false): Promise<void> {
   running.value = true
   error.value = null
   notice.value = null
+  const record = options.record !== false
+  const startedAt = Date.now()
 
   /*
    * 参数从筛选条件来（值走参数化，不拼进 SQL）。
@@ -563,9 +697,14 @@ async function run(confirmed = false): Promise<void> {
   if (!res.ok) {
     error.value = res.error
     current.result = null
+    if (record) recordHistory(text, Date.now() - startedAt, false, null)
     return
   }
   current.result = res.data
+  if (record) {
+    const count = isDocument.value ? (res.data.documents?.length ?? 0) : res.data.rows.length
+    recordHistory(text, res.data.durationMs, true, count)
+  }
   if (res.data.rows.length === 0 && !res.data.documents?.length) {
     notice.value = '执行成功，没有返回行'
   }
@@ -653,7 +792,7 @@ async function nextPage(): Promise<void> {
   if (!current.table || !current.result) return
   current.offset += limit.value
   current.sql = buildPageSql(current)
-  await run(true)
+  await run(true, { record: false })
 }
 
 /**
@@ -676,7 +815,7 @@ async function prevPage(): Promise<void> {
   if (!current.table || current.offset === 0) return
   current.offset = Math.max(0, current.offset - limit.value)
   current.sql = buildPageSql(current)
-  await run(true)
+  await run(true, { record: false })
 }
 
 /* ---------- 设置 ---------- */
@@ -827,6 +966,7 @@ async function selectInstance(id: string): Promise<void> {
 }
 
 onMounted(async () => {
+  loadHistory()
   await loadInstances()
   if (activeId.value) await loadCatalog()
 })
@@ -1244,6 +1384,15 @@ const noInstances = computed(() => instances.value.length === 0)
           <button class="texty" type="button" :disabled="!tab.sql.trim()" @click="setSql('')">
             清空
           </button>
+          <button
+            class="texty db-history-toggle"
+            :class="{ on: historyOpen }"
+            type="button"
+            :title="'查看执行过的 SQL，可搜索、收藏、一键填入'"
+            @click="toggleHistoryOpen"
+          >
+            SQL 历史（{{ history.length }}）
+          </button>
           <span v-if="tab.table" class="meta">
             正在看 <b>{{ tab.table.label }}</b> · 偏移 {{ tab.offset }}
           </span>
@@ -1392,6 +1541,103 @@ const noInstances = computed(() => instances.value.length === 0)
     <p v-else-if="loading" class="db-empty">正在连接…</p>
     <p v-else class="db-empty">先在上面选一个连接</p>
 
+    <!-- SQL 历史抽屉：搜索、收藏、回填 -->
+    <aside v-if="historyOpen && catalog" class="db-history" aria-label="SQL 历史">
+      <div class="db-history-head">
+        <b>SQL 历史</b>
+        <span class="meta">{{ history.length }} 条</span>
+        <span class="grow" />
+        <button class="texty" type="button" @click="toggleHistoryOpen">关闭</button>
+      </div>
+      <div class="db-history-tools">
+        <input
+          v-model="historyQuery"
+          type="search"
+          placeholder="搜索 SQL、连接名或库名"
+          spellcheck="false"
+        />
+        <div class="db-history-scope" role="group" aria-label="历史范围">
+          <button
+            v-for="option in SCOPE_OPTIONS"
+            :key="option.id"
+            type="button"
+            :class="{ on: historyScope === option.id }"
+            :aria-pressed="historyScope === option.id"
+            @click="historyScope = option.id"
+          >
+            {{ option.label }}
+          </button>
+        </div>
+      </div>
+      <div class="db-history-list">
+        <p v-if="visibleHistory.length === 0" class="empty">
+          {{
+            historyScope === 'favorite'
+              ? '还没有收藏的 SQL'
+              : historyQuery.trim()
+                ? '没有匹配的记录'
+                : historyScope === 'current'
+                  ? '当前连接还没有执行记录'
+                  : '还没有历史，手动执行过的 SQL 会记在这里'
+          }}
+        </p>
+        <div
+          v-for="item in visibleHistory"
+          :key="item.id"
+          class="db-history-item"
+          :class="{ fav: item.favorite }"
+        >
+          <div class="db-history-meta">
+            <span
+              class="db-history-dot"
+              :class="{ bad: !item.ok }"
+              :title="item.ok ? '执行成功' : '执行失败'"
+            />
+            <span class="db-history-when">{{ formatHistoryTime(item.at) }}</span>
+            <span class="meta">{{ item.durationMs }} ms</span>
+            <span v-if="item.rowCount !== null" class="meta">{{ item.rowCount }} 行</span>
+            <span
+              class="meta db-history-conn"
+              :title="item.instanceName + (item.database ? ' / ' + item.database : '')"
+            >
+              {{ item.instanceName }}{{ item.database ? ' / ' + item.database : '' }}
+            </span>
+            <span class="grow" />
+            <button
+              class="db-history-star"
+              :class="{ on: item.favorite }"
+              type="button"
+              :title="item.favorite ? '取消收藏' : '收藏'"
+              :aria-pressed="item.favorite"
+              @click="toggleHistoryFavorite(item.id)"
+            >
+              {{ item.favorite ? '★' : '☆' }}
+            </button>
+          </div>
+          <button class="db-history-sql" type="button" :title="item.sql" @click="useHistory(item)">
+            {{ item.sql }}
+          </button>
+          <div class="db-history-acts">
+            <button class="texty" type="button" @click="useHistory(item)">填入编辑器</button>
+            <button class="texty" type="button" @click="copyHistorySql(item)">复制</button>
+            <button class="texty danger" type="button" @click="deleteHistory(item.id)">删除</button>
+          </div>
+        </div>
+      </div>
+      <div class="db-history-foot">
+        <button
+          class="texty danger"
+          type="button"
+          :disabled="!historyHasNonFavorite"
+          @click="clearHistory"
+        >
+          {{ historyClearPending ? '再点一次确认清空' : '清空非收藏' }}
+        </button>
+        <span class="grow" />
+        <span class="meta">收藏会保留</span>
+      </div>
+    </aside>
+
     <!-- 危险语句确认 -->
     <div v-if="pendingDanger" class="db-confirm">
       <p class="db-confirm-title">{{ pendingDanger.message }}</p>
@@ -1413,11 +1659,228 @@ const noInstances = computed(() => instances.value.length === 0)
    左栏骨架照 DiskPage 的 col-head / col-body。
    ============================================================ */
 .db {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: var(--gap-row);
   min-height: 0;
   height: 100%;
+}
+
+/* ---------- SQL 历史抽屉 ---------- */
+.db-history-toggle.on {
+  color: var(--accent);
+}
+
+.db-history {
+  position: absolute;
+  top: 42px;
+  right: 0;
+  bottom: 0;
+  z-index: 12;
+  display: flex;
+  flex-direction: column;
+  width: min(340px, 52vw);
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--bg-2);
+  box-shadow: var(--sh-2);
+}
+
+.db-history-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--line-1);
+}
+
+.db-history-head b {
+  color: var(--ink);
+  font-size: var(--fs-title);
+}
+
+.db-history-head .meta {
+  color: var(--faint);
+  font-size: var(--fs-caption);
+}
+
+.db-history .grow {
+  flex: 1;
+}
+
+.db-history-tools {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line-1);
+}
+
+.db-history-tools input {
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--line-2);
+  border-radius: 5px;
+  background: var(--bg-1);
+  color: var(--ink);
+  font-size: var(--fs-meta);
+  outline: none;
+}
+
+.db-history-tools input:focus {
+  border-color: var(--accent);
+}
+
+.db-history-scope {
+  display: flex;
+  gap: 4px;
+}
+
+.db-history-scope button {
+  flex: 1;
+  height: 24px;
+  border: 1px solid var(--line-1);
+  border-radius: 5px;
+  background: var(--bg-1);
+  color: var(--muted);
+  font-size: var(--fs-caption);
+}
+
+.db-history-scope button:hover {
+  color: var(--ink);
+}
+
+.db-history-scope button.on {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.db-history-list {
+  flex: 1;
+  min-height: 0;
+  padding: 4px 0;
+  overflow-y: auto;
+}
+
+.db-history-list .empty {
+  padding: 20px 12px;
+}
+
+.db-history-item {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line-1);
+}
+
+.db-history-item.fav {
+  background: color-mix(in srgb, var(--warn-soft) 45%, transparent);
+}
+
+.db-history-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--faint);
+  font-size: var(--fs-caption);
+  line-height: 16px;
+}
+
+.db-history-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+
+.db-history-dot.bad {
+  background: var(--danger);
+}
+
+.db-history-when {
+  flex: none;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.db-history-conn {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.db-history-star {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--faint);
+  font-size: 14px;
+  line-height: 1;
+}
+
+.db-history-star:hover,
+.db-history-star.on {
+  color: var(--warn);
+}
+
+.db-history-sql {
+  display: block;
+  width: 100%;
+  max-height: 4.8em;
+  margin: 5px 0 4px;
+  padding: 5px 7px;
+  overflow: hidden;
+  border: 1px solid var(--line-1);
+  border-radius: 5px;
+  background: var(--bg-1);
+  color: var(--ink);
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-size: var(--fs-meta);
+  line-height: 17px;
+  text-align: left;
+  white-space: pre-wrap;
+  word-break: break-word;
+  transition:
+    border-color 0.1s,
+    background 0.1s;
+}
+
+.db-history-sql:hover {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+
+.db-history-acts {
+  display: flex;
+  gap: 10px;
+}
+
+.db-history-acts .texty {
+  font-size: var(--fs-caption);
+}
+
+.db-history-foot {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border-top: 1px solid var(--line-1);
+}
+
+.db-history-foot .meta {
+  color: var(--faint);
+  font-size: var(--fs-caption);
 }
 
 :global(.content:has(> .db)) {

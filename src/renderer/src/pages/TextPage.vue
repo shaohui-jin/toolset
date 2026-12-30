@@ -2,7 +2,7 @@
 import { computed, inject, nextTick, onMounted, ref, watch } from 'vue'
 import { TEXT_TOOLS, runTextTool, type TextToolId } from '../../../shared/text-tools'
 import PageHead from '../components/PageHead.vue'
-import { ToolPayloadKey, type ToolPayload } from '../tools/nav'
+import { OpenToolKey, ToolPayloadKey, type ToolPayload } from '../tools/nav'
 
 /**
  * 文本实验台。纯前端，不走 IPC。
@@ -13,6 +13,7 @@ import { ToolPayloadKey, type ToolPayload } from '../tools/nav'
  */
 
 const payload = inject(ToolPayloadKey, null)
+const openTool = inject(OpenToolKey, null)
 
 const toolId = ref<TextToolId>('json-format')
 const keyword = ref('')
@@ -24,6 +25,18 @@ const inputEl = ref<HTMLTextAreaElement | null>(null)
 const outputEl = ref<HTMLElement | null>(null)
 
 const tool = computed(() => TEXT_TOOLS.find((item) => item.id === toolId.value) ?? TEXT_TOOLS[0]!)
+
+/** 输出是 JSON 且可以直接进树形查看的几个工具。 */
+const JSON_VIEW_TOOLS: TextToolId[] = ['json-format', 'json-minify', 'yaml-json', 'toml-json']
+
+const canOpenInViewer = computed(
+  () => output.value.trim() !== '' && JSON_VIEW_TOOLS.includes(toolId.value)
+)
+
+function openInViewer(): void {
+  if (!output.value.trim() || !openTool) return
+  openTool('dataview', { text: output.value })
+}
 
 const groups = computed(() => {
   const q = keyword.value.trim().toLowerCase()
@@ -135,6 +148,15 @@ watch(
         <div class="split-work-head">
           <b>{{ tool.name }}</b>
           <span>{{ tool.hint }}</span>
+          <button
+            v-if="canOpenInViewer"
+            class="ghost"
+            type="button"
+            title="用折叠树查看、搜索，不修改结果"
+            @click="openInViewer"
+          >
+            在数据查看中打开
+          </button>
           <button class="ghost primary" type="button" @click="run">{{ tool.action }}</button>
         </div>
         <p v-if="error" class="notice danger">{{ error }}</p>

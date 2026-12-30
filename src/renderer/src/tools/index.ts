@@ -62,6 +62,14 @@ export const tools: ToolDef[] = [
     load: () => import('../pages/TextPage.vue')
   },
   {
+    id: 'dataview',
+    name: '数据查看',
+    hint: '大 JSON 折叠搜索、CSV 表格筛选',
+    group: '随手',
+    icon: 'dataview',
+    load: () => import('../pages/DataViewPage.vue')
+  },
+  {
     id: 'network',
     name: '网络诊断',
     hint: 'DNS 解析、端口连通、远端 HTTPS 证书',

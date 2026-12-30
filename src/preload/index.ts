@@ -5,6 +5,7 @@ import {
   type CertItem,
   type CertStore,
   type ClipItem,
+  type DataFileContent,
   type ContentSearchOptions,
   type ContentSearchResult,
   type CopyHintPayload,
@@ -289,6 +290,7 @@ const toolset: ToolsetApi = {
   clipPaused: (): Promise<Result<boolean>> => ipcRenderer.invoke(IPC.clipPaused),
   clipImage: (thumb: string): Promise<Result<string>> => ipcRenderer.invoke(IPC.clipImage, thumb),
   clipReadText: (): Promise<Result<string>> => ipcRenderer.invoke(IPC.clipReadText),
+  clipReadFull: (): Promise<Result<string>> => ipcRenderer.invoke(IPC.clipReadFull),
   onClipChanged: (listener: (items: ClipItem[]) => void): (() => void) => {
     const handler = (_event: Electron.IpcRendererEvent, items: ClipItem[]): void => listener(items)
     ipcRenderer.on(IPC.clipChanged, handler)
@@ -333,6 +335,7 @@ const toolset: ToolsetApi = {
   copyText: (text: string): Promise<Result<null>> => ipcRenderer.invoke(IPC.copyText, text),
   saveTextFile: (input: SaveTextInput): Promise<Result<SaveTextResult>> =>
     ipcRenderer.invoke(IPC.fileSaveText, input),
+  dataPickFile: (): Promise<Result<DataFileContent | null>> => ipcRenderer.invoke(IPC.dataPickFile),
   healthCheck: (): Promise<Result<HealthReport>> => ipcRenderer.invoke(IPC.healthCheck),
   healthSnapshot: (): Promise<Result<string>> => ipcRenderer.invoke(IPC.healthSnapshot),
   netDiag: (target: string): Promise<Result<NetDiagnosis>> =>

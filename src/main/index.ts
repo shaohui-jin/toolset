@@ -38,6 +38,7 @@ import * as projects from './projects'
 import * as recommend from './recommend'
 import * as hosts from './hosts'
 import * as image from './image'
+import * as dataFile from './data-file'
 import * as proxy from './proxy'
 import * as repoCheck from './repo-check-io'
 import * as clip from './clipboard-watch'
@@ -817,6 +818,12 @@ function registerIpc(): void {
     const text = await clipboard.readText()
     return text.length > 200_000 ? '' : text
   })
+  handle(IPC.clipReadFull, async () => {
+    // 数据查看的「粘贴剪贴板」：读完整文本，只放内存；超过 30 MB 不打开。
+    const text = await clipboard.readText()
+    if (text.length > 30 * 1024 * 1024) throw new Error('剪贴板文本超过 30 MB，暂不打开')
+    return text
+  })
 
   /* ---- 压缩包：列内容、提取 ---- */
   handle(IPC.archiveList, async (payload) => archive.list(String(payload ?? '')))
@@ -952,6 +959,7 @@ function registerIpc(): void {
   })
 
   /* ---- 环境体检：只读汇总；网络诊断：DNS / TCP / TLS ---- */
+  handle(IPC.dataPickFile, async () => dataFile.pickDataFile())
   handle(IPC.healthCheck, async () => health.check())
   handle(IPC.healthSnapshot, async () => envSnapshot.collect())
   handle(IPC.netDiag, async (payload) => network.diagnose(payload))

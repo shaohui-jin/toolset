@@ -252,6 +252,27 @@ function clearMessages(): void {
   actionError.value = null
 }
 
+/* ---------- 结果带走：复制启动命令、打开程序位置 ---------- */
+
+async function copyCommand(command: string): Promise<void> {
+  clearMessages()
+  const result = await window.toolset.copyText(command)
+  if (!result.ok) {
+    actionError.value = result.error
+    return
+  }
+  notice.value = '已复制启动命令'
+}
+
+async function revealExe(path: string): Promise<void> {
+  clearMessages()
+  const result = await window.toolset.revealPath(path)
+  if (!result.ok) {
+    actionError.value = result.error
+    return
+  }
+}
+
 /** 回车：把当前输入解析成结束目标，先给人看会杀掉什么。 */
 async function previewKill(): Promise<void> {
   const text = keyword.value.trim()
@@ -517,14 +538,34 @@ onMounted(() => {
             }}<template v-if="row.exePath"> · {{ row.exePath }}</template>
           </span>
         </span>
-        <button
-          class="texty danger"
-          type="button"
-          :disabled="busyPid === row.pid"
-          @click="askKill(row)"
-        >
-          {{ busyPid === row.pid ? '结束中' : '结束' }}
-        </button>
+        <div class="port-acts">
+          <button
+            v-if="row.commandLine"
+            class="texty"
+            type="button"
+            title="复制这个进程的启动命令"
+            @click="copyCommand(row.commandLine)"
+          >
+            复制命令
+          </button>
+          <button
+            v-if="row.exePath"
+            class="texty"
+            type="button"
+            title="在资源管理器中定位程序"
+            @click="revealExe(row.exePath)"
+          >
+            打开位置
+          </button>
+          <button
+            class="texty danger"
+            type="button"
+            :disabled="busyPid === row.pid"
+            @click="askKill(row)"
+          >
+            {{ busyPid === row.pid ? '结束中' : '结束' }}
+          </button>
+        </div>
       </div>
     </template>
 
@@ -581,14 +622,34 @@ onMounted(() => {
             item.node.commandLine
           }}</span>
         </span>
-        <button
-          class="texty danger"
-          type="button"
-          :disabled="busyPid === item.node.pid"
-          @click="askKillNode(item.node)"
-        >
-          {{ busyPid === item.node.pid ? '结束中' : '结束' }}
-        </button>
+        <div class="port-acts">
+          <button
+            v-if="item.node.commandLine"
+            class="texty"
+            type="button"
+            title="复制这个进程的启动命令"
+            @click="copyCommand(item.node.commandLine)"
+          >
+            复制命令
+          </button>
+          <button
+            v-if="item.node.exePath"
+            class="texty"
+            type="button"
+            title="在资源管理器中定位程序"
+            @click="revealExe(item.node.exePath)"
+          >
+            打开位置
+          </button>
+          <button
+            class="texty danger"
+            type="button"
+            :disabled="busyPid === item.node.pid"
+            @click="askKillNode(item.node)"
+          >
+            {{ busyPid === item.node.pid ? '结束中' : '结束' }}
+          </button>
+        </div>
       </div>
     </template>
 
@@ -637,5 +698,12 @@ onMounted(() => {
 .owner-badge:hover {
   background: var(--accent);
   color: var(--on-accent);
+}
+
+.port-acts {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
 }
 </style>

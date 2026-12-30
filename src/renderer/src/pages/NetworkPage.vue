@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, inject, onMounted, ref, watch } from 'vue'
 import type { NetDiagnosis, NetTlsCert } from '../../../shared/contract'
+import { buildCurlCommand, formatDiagnosisSummary } from '../../../shared/net-report'
 import PageHead from '../components/PageHead.vue'
 import { ToolPayloadKey, type ToolPayload } from '../tools/nav'
 
@@ -22,6 +23,7 @@ const target = ref('')
 const loading = ref(false)
 const error = ref<string | null>(null)
 const result = ref<NetDiagnosis | null>(null)
+const notice = ref<string | null>(null)
 const recent = ref<string[]>([])
 
 function loadRecent(): void {
@@ -56,6 +58,7 @@ async function diagnose(preset?: string): Promise<void> {
   target.value = input
   loading.value = true
   error.value = null
+  notice.value = null
   result.value = null
   const response = await window.toolset.netDiag(input)
   loading.value = false
@@ -65,6 +68,17 @@ async function diagnose(preset?: string): Promise<void> {
   }
   result.value = response.data
   remember(input)
+}
+
+async function copyText(text: string, label: string): Promise<void> {
+  error.value = null
+  notice.value = null
+  const copied = await window.toolset.copyText(text)
+  if (!copied.ok) {
+    error.value = copied.error
+    return
+  }
+  notice.value = `已复制${label}`
 }
 
 function dateText(iso: string): string {
@@ -168,6 +182,7 @@ watch(
     </div>
 
     <p v-if="error" class="notice danger">{{ error }}</p>
+    <p v-if="notice" class="notice">{{ notice }}</p>
 
     <p v-if="loading" class="empty loading-line net-loading">
       <span class="spinner" aria-hidden="true" />
@@ -193,6 +208,24 @@ watch(
         <div class="fact">
           HTTP<b :class="httpLevel">{{ httpSummary }}</b>
         </div>
+      </div>
+
+      <div class="toolbar net-actions">
+        <button
+          class="ghost"
+          type="button"
+          @click="copyText(formatDiagnosisSummary(result), '诊断摘要')"
+        >
+          复制诊断摘要
+        </button>
+        <button
+          class="ghost"
+          type="button"
+          title="复制一条可在终端复现本次探测的 curl 命令"
+          @click="copyText(buildCurlCommand(result), ' curl 命令')"
+        >
+          复制 curl 命令
+        </button>
       </div>
 
       <div class="net-grid">
@@ -404,6 +437,10 @@ watch(
 
 .fact b.danger {
   color: var(--danger);
+}
+
+.net-actions {
+  margin: 2px 0 0;
 }
 
 .net-grid {

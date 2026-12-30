@@ -1078,6 +1078,18 @@ export interface NetDiagnosis {
   checkedAt: number
 }
 
+/* ---------- JSON / CSV 文件查看 ---------- */
+
+export interface DataFileContent {
+  path: string
+  name: string
+  size: number
+  /** 已按 BOM / UTF-8 / GBK 解码后的文本。 */
+  content: string
+  /** 识别出的编码名称，界面展示用。 */
+  encoding: string
+}
+
 /* ---------- 文件哈希 ---------- */
 
 export interface FileHashResult {
@@ -1598,6 +1610,8 @@ export interface ToolsetApi {
   clipImage: (thumb: string) => Promise<Result<string>>
   /** 读当前剪贴板文本，用于首页「识别剪贴板」的快捷动作；不落盘。 */
   clipReadText: () => Promise<Result<string>>
+  /** 读取当前剪贴板的完整文本（最多 30 MB），给数据查看粘贴用。 */
+  clipReadFull: () => Promise<Result<string>>
   onClipChanged: (listener: (items: ClipItem[]) => void) => () => void
 
   /* 压缩包 */
@@ -1637,6 +1651,8 @@ export interface ToolsetApi {
   copyText: (text: string) => Promise<Result<null>>
   /** 弹保存对话框把文本写到文件。 */
   saveTextFile: (input: SaveTextInput) => Promise<Result<SaveTextResult>>
+  /** 弹出文件选择框并读取 JSON / CSV 文本（超过上限会报错）。 */
+  dataPickFile: () => Promise<Result<DataFileContent | null>>
 
   /* 环境体检：只读汇总，不修任何东西 */
   healthCheck: () => Promise<Result<HealthReport>>
@@ -1829,6 +1845,7 @@ export const IPC = {
   clipPaused: 'clip:paused',
   clipImage: 'clip:image',
   clipReadText: 'clip:read',
+  clipReadFull: 'clip:read-full',
   clipChanged: 'clip:changed',
   archiveList: 'archive:list',
   archivePick: 'archive:pick',
@@ -1847,6 +1864,7 @@ export const IPC = {
   fileHash: 'file:hash',
   copyText: 'clip:write',
   fileSaveText: 'file:save-text',
+  dataPickFile: 'data:pick-file',
   healthCheck: 'health:check',
   healthSnapshot: 'health:snapshot',
   netDiag: 'net:diag',
