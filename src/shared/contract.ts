@@ -386,15 +386,32 @@ export interface DesktopUndoResult {
   skipped: DesktopSkipped[]
 }
 
-/** 桌面整理工具页总览（不含列表，页面只看数量与上次整理）。 */
+/** 可编辑分类规则的类别（folder / shortcut 固定，other 为兜底）。 */
+export type DesktopRuleCategory = 'image' | 'document' | 'archive' | 'installer' | 'media'
+
+/** 各类别的扩展名列表（不含点、小写）。 */
+export type DesktopRules = Record<DesktopRuleCategory, string[]>
+
+export interface DesktopOrganizeConfig {
+  /** 整理根目录绝对路径；null 表示默认 <桌面>\整理 */
+  targetDir: string | null
+  rules: DesktopRules
+}
+
+export interface DesktopRunInfo {
+  at: string
+  count: number
+}
+
+/** 桌面整理工具页总览（不含列表，页面只看数量与整理记录）。 */
 export interface DesktopOverview {
   dir: string
-  /** 一键整理的目标根目录：<桌面>\整理 */
+  /** 一键整理的目标根目录：默认 <桌面>\整理，或自定义目录 */
   organizeRoot: string
   total: number
   movable: number
-  /** 最近一次可撤销的整理；没有时为 null */
-  lastRun: { at: string; count: number } | null
+  /** 整理记录，新→旧排列，最多 10 条 */
+  runs: DesktopRunInfo[]
 }
 
 export interface DesktopBoxItem {
@@ -405,6 +422,12 @@ export interface DesktopBoxItem {
   icon: string | null
 }
 
+export interface DesktopBoxPartitionState {
+  id: string
+  title: string
+  items: DesktopBoxItem[]
+}
+
 /** 桌面悬浮收纳盒状态（推给小窗与工具页共用）。 */
 export interface DesktopBoxState {
   title: string
@@ -412,7 +435,14 @@ export interface DesktopBoxState {
   collapsed: boolean
   pinned: boolean
   theme: 'light' | 'dark'
-  items: DesktopBoxItem[]
+  partitions: DesktopBoxPartitionState[]
+}
+
+export interface DesktopBoxMoveInput {
+  path: string
+  toPartitionId: string
+  /** 摘除自身后的插入位置（越界按 0..len 收窄） */
+  index: number
 }
 
 /* ---------- hosts ---------- */
@@ -1056,6 +1086,23 @@ export interface SaveTextResult {
   path: string | null
 }
 
+/** 把表格写成 .xlsx（第一行作表头）；数据由渲染进程整理好，主进程负责生成与保存。 */
+export interface SaveXlsxInput {
+  /** 保存对话框默认文件名，含扩展名。 */
+  name: string
+  rows: (string | number | null)[][]
+  sheetName?: string
+}
+
+export interface SaveXlsxResult extends SaveTextResult {
+  /** 超出 Excel 行上限被丢弃的行数。 */
+  droppedRows: number
+  /** 超出列上限被丢弃的单元格数。 */
+  droppedCols: number
+  /** 超过 32767 字符被截断的单元格数。 */
+  truncatedCells: number
+}
+
 export interface IndexStatus {
   /** 索引里的文件数。 */
   entries: number
@@ -1610,19 +1657,32 @@ export interface ToolsetApi {
   recordSources: () => Promise<Result<RecordSourceInfo[]>>
   recordSave: (input: RecordSaveInput) => Promise<Result<RecordSaveResult>>
 
-  /* 桌面整理：悬浮收纳盒 + 一键归类 */
+  /* 桌面整理：悬浮收纳盒（多分区）+ 一键归类 */
   desktopOverview: () => Promise<Result<DesktopOverview>>
   desktopPlan: () => Promise<Result<DesktopPlan>>
   desktopApply: () => Promise<Result<DesktopApplyResult>>
   desktopUndo: () => Promise<Result<DesktopUndoResult>>
+  desktopConfigGet: () => Promise<Result<DesktopOrganizeConfig>>
+  desktopConfigSet: (config: DesktopOrganizeConfig) => Promise<Result<DesktopOrganizeConfig>>
+  desktopPickOrganizeDir: () => Promise<Result<string | null>>
   desktopBoxState: () => Promise<Result<DesktopBoxState>>
   desktopBoxShow: (visible: boolean) => Promise<Result<DesktopBoxState>>
-  desktopBoxPick: (kind: 'files' | 'folders') => Promise<Result<DesktopBoxState>>
-  desktopBoxAdd: (paths: string[]) => Promise<Result<DesktopBoxState>>
+  desktopBoxRename: (title: string) => Promise<Result<DesktopBoxState>>
+  desktopBoxPick: (
+    kind: 'files' | 'folders',
+    partitionId: string
+  ) => Promise<Result<DesktopBoxState>>
+  desktopBoxAdd: (paths: string[], partitionId: string) => Promise<Result<DesktopBoxState>>
   desktopBoxRemove: (path: string) => Promise<Result<DesktopBoxState>>
+  desktopBoxMoveItem: (input: DesktopBoxMoveInput) => Promise<Result<DesktopBoxState>>
+  desktopBoxSort: (partitionId: string) => Promise<Result<DesktopBoxState>>
+  desktopBoxAddPartition: () => Promise<Result<DesktopBoxState>>
+  desktopBoxRenamePartition: (id: string, title: string) => Promise<Result<DesktopBoxState>>
+  desktopBoxRemovePartition: (id: string) => Promise<Result<DesktopBoxState>>
   desktopBoxCollapsed: (collapsed: boolean) => Promise<Result<DesktopBoxState>>
   desktopBoxPinned: (pinned: boolean) => Promise<Result<DesktopBoxState>>
   desktopBoxOpen: (path: string) => Promise<Result<null>>
+  desktopOpenOrganize: () => Promise<Result<null>>
   /** 拖放的 File 取真实路径（preload 里的 webUtils.getPathForFile），不走 IPC、同步返回。 */
   desktopPathForFile: (file: unknown) => string
   onDesktopBoxState: (listener: (state: DesktopBoxState) => void) => () => void
@@ -1803,6 +1863,8 @@ export interface ToolsetApi {
   copyText: (text: string) => Promise<Result<null>>
   /** 弹保存对话框把文本写到文件。 */
   saveTextFile: (input: SaveTextInput) => Promise<Result<SaveTextResult>>
+  /** 弹保存对话框把表格写成 .xlsx（第一行作表头）。 */
+  saveXlsxFile: (input: SaveXlsxInput) => Promise<Result<SaveXlsxResult>>
   /** 弹出文件选择框并读取 JSON / CSV / XML 文本（超过上限会报错）。 */
   dataPickFile: () => Promise<Result<DataFileContent | null>>
   /** 弹出文件选择框读取 XSD 文件，用于校验当前 XML。 */
@@ -1954,14 +2016,24 @@ export const IPC = {
   desktopPlan: 'desktop:plan',
   desktopApply: 'desktop:apply',
   desktopUndo: 'desktop:undo',
+  desktopConfigGet: 'desktop:config-get',
+  desktopConfigSet: 'desktop:config-set',
+  desktopPickOrganizeDir: 'desktop:pick-organize-dir',
   desktopBoxState: 'desktop-box:state',
   desktopBoxShow: 'desktop-box:show',
+  desktopBoxRename: 'desktop-box:rename',
   desktopBoxPick: 'desktop-box:pick',
   desktopBoxAdd: 'desktop-box:add',
   desktopBoxRemove: 'desktop-box:remove',
+  desktopBoxMoveItem: 'desktop-box:move-item',
+  desktopBoxSort: 'desktop-box:sort',
+  desktopBoxAddPartition: 'desktop-box:add-partition',
+  desktopBoxRenamePartition: 'desktop-box:rename-partition',
+  desktopBoxRemovePartition: 'desktop-box:remove-partition',
   desktopBoxCollapsed: 'desktop-box:collapsed',
   desktopBoxPinned: 'desktop-box:pinned',
   desktopBoxOpen: 'desktop-box:open',
+  desktopOpenOrganize: 'desktop:open-organize',
   desktopBoxChanged: 'desktop-box:changed',
   hostsRestore: 'hosts:restore',
   dbInstances: 'db:instances',
@@ -2044,6 +2116,7 @@ export const IPC = {
   fileHash: 'file:hash',
   copyText: 'clip:write',
   fileSaveText: 'file:save-text',
+  fileSaveXlsx: 'file:save-xlsx',
   dataPickFile: 'data:pick-file',
   dataPickXsd: 'data:pick-xsd',
   dataPickSchema: 'data:pick-schema',

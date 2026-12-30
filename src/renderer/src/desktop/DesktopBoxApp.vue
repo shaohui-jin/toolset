@@ -1,23 +1,96 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import type { DesktopBoxItem, DesktopBoxState, Result } from '../../../shared/contract'
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import type {
+  DesktopBoxItem,
+  DesktopBoxPartitionState,
+  DesktopBoxState,
+  Result
+} from '../../../shared/contract'
+import DesktopBoxMenu from './DesktopBoxMenu.vue'
+import type { BoxMenuItem } from './menu-types'
 
 /**
- * 桌面悬浮收纳盒的渲染进程（独立入口 desktop.html）。
+ * 桌面悬浮收纳盒的渲染进程（独立入口 desktop.html，单窗口多分区）。
  *
- * 只负责画与交互：主进程管窗口、状态落盘与图标；这里把拖入 / 添加 / 移出 / 折叠 / 置顶
- * 交给 IPC，双击打开条目。条目只存路径引用，不移动或删除任何文件。
+ * 只负责画与交互：主进程管窗口、状态落盘与图标。分区堆叠展示，可新建 / 改名 / 删除；
+ * 条目只存路径引用，可拖入、拖拽排序、跨分区移动、右键菜单、盒内搜索；双击打开。
  * 主题写到 documentElement 的 data-theme，复用主应用的 styles.css 变量与滚动条。
  */
 
-const state = ref<DesktopBoxState | null>(null)
-const dragging = ref(false)
-const error = ref<string | null>(null)
+interface PartitionView {
+  id: string
+  title: string
+  items: DesktopBoxItem[]
+  total: number
+}
 
-let errorTimer: ReturnType<typeof setTimeout> | undefined
+interface DropTarget {
+  partitionId: string
+  itemPath: string | null
+  after: boolean
+}
+
+interface MenuState {
+  x: number
+  y: number
+  items: BoxMenuItem[]
+  handler: (id: string) => void | Promise<void>
+}
+
+const state = ref<DesktopBoxState | null>(null)
+const toast = ref<{ kind: 'error' | 'notice'; text: string } | null>(null)
+
+const searchOpen = ref(false)
+const searchQuery = ref('')
+const searchInput = ref<HTMLInputElement | null>(null)
+
+const editingTitle = ref(false)
+const titleDraft = ref('')
+const titleInput = ref<HTMLInputElement | null>(null)
+
+const editingPartitionId = ref<string | null>(null)
+const partitionDraft = ref('')
+const confirmDeleteId = ref<string | null>(null)
+
+const dragItem = ref<{ path: string; partitionId: string } | null>(null)
+const dropTarget = ref<DropTarget | null>(null)
+const menu = shallowRef<MenuState | null>(null)
+
+let toastTimer: ReturnType<typeof setTimeout> | undefined
 let stopListen: (() => void) | undefined
 
-const items = computed(() => state.value?.items ?? [])
+const partitions = computed<DesktopBoxPartitionState[]>(() => state.value?.partitions ?? [])
+const searching = computed(() => searchQuery.value.trim().length > 0)
+const totalCount = computed(() =>
+  partitions.value.reduce((sum, partition) => sum + partition.items.length, 0)
+)
+
+const displayPartitions = computed<PartitionView[]>(() => {
+  const query = searchQuery.value.trim().toLowerCase()
+  if (!query) {
+    return partitions.value.map((partition) => ({
+      id: partition.id,
+      title: partition.title,
+      items: partition.items,
+      total: partition.items.length
+    }))
+  }
+  const list: PartitionView[] = []
+  for (const partition of partitions.value) {
+    const items = partition.items.filter(
+      (item) => item.name.toLowerCase().includes(query) || item.path.toLowerCase().includes(query)
+    )
+    if (items.length > 0) {
+      list.push({
+        id: partition.id,
+        title: partition.title,
+        items,
+        total: partition.items.length
+      })
+    }
+  }
+  return list
+})
 
 watch(
   () => state.value?.theme,
@@ -27,65 +100,371 @@ watch(
   { immediate: true }
 )
 
-function showError(message: string): void {
-  error.value = message
-  if (errorTimer) clearTimeout(errorTimer)
-  errorTimer = setTimeout(() => {
-    error.value = null
-    errorTimer = undefined
-  }, 4000)
+watch(
+  () => state.value?.collapsed,
+  (collapsed) => {
+    if (collapsed) {
+      menu.value = null
+      searchOpen.value = false
+      searchQuery.value = ''
+      editingTitle.value = false
+      editingPartitionId.value = null
+      confirmDeleteId.value = null
+    }
+  }
+)
+
+function showToast(text: string, kind: 'error' | 'notice' = 'error'): void {
+  toast.value = { kind, text }
+  if (toastTimer) clearTimeout(toastTimer)
+  toastTimer = setTimeout(
+    () => {
+      toast.value = null
+      toastTimer = undefined
+    },
+    kind === 'error' ? 4000 : 2000
+  )
 }
 
-function applyResult(result: Result<DesktopBoxState>): void {
-  if (result.ok) state.value = result.data
-  else showError(result.error)
+function applyState(result: Result<DesktopBoxState>): boolean {
+  if (result.ok) {
+    state.value = result.data
+    return true
+  }
+  showToast(result.error)
+  return false
+}
+
+async function act(promise: Promise<Result<DesktopBoxState>>): Promise<boolean> {
+  return applyState(await promise)
 }
 
 async function load(): Promise<void> {
-  applyResult(await window.toolset.desktopBoxState())
+  applyState(await window.toolset.desktopBoxState())
 }
 
-async function pick(kind: 'files' | 'folders'): Promise<void> {
-  applyResult(await window.toolset.desktopBoxPick(kind))
+/* ---------- 标题 / 分区名就地编辑 ---------- */
+
+function editWindowTitle(): void {
+  if (!state.value) return
+  titleDraft.value = state.value.title
+  editingTitle.value = true
+  void nextTick(() => {
+    titleInput.value?.focus()
+    titleInput.value?.select()
+  })
+}
+
+function cancelWindowTitle(): void {
+  editingTitle.value = false
+}
+
+async function commitWindowTitle(): Promise<void> {
+  if (!editingTitle.value) return
+  editingTitle.value = false
+  const next = titleDraft.value.trim()
+  if (!next || !state.value || next === state.value.title) return
+  await act(window.toolset.desktopBoxRename(next))
+}
+
+function startEditPartition(partition: { id: string; title: string }): void {
+  partitionDraft.value = partition.title
+  editingPartitionId.value = partition.id
+  void nextTick(() => {
+    const input = document.querySelector<HTMLInputElement>('.partition .title-input')
+    input?.focus()
+    input?.select()
+  })
 }
 
 async function togglePinned(): Promise<void> {
-  applyResult(await window.toolset.desktopBoxPinned(!(state.value?.pinned ?? true)))
+  await act(window.toolset.desktopBoxPinned(!(state.value?.pinned ?? true)))
 }
 
 async function toggleCollapsed(): Promise<void> {
-  applyResult(await window.toolset.desktopBoxCollapsed(!(state.value?.collapsed ?? false)))
+  await act(window.toolset.desktopBoxCollapsed(!(state.value?.collapsed ?? false)))
 }
 
-async function hide(): Promise<void> {
-  applyResult(await window.toolset.desktopBoxShow(false))
+async function hideBox(): Promise<void> {
+  await act(window.toolset.desktopBoxShow(false))
 }
 
-async function remove(path: string): Promise<void> {
-  applyResult(await window.toolset.desktopBoxRemove(path))
+function cancelPartitionTitle(): void {
+  editingPartitionId.value = null
 }
 
-async function open(item: DesktopBoxItem): Promise<void> {
+async function commitPartitionTitle(partition: { id: string; title: string }): Promise<void> {
+  if (editingPartitionId.value !== partition.id) return
+  editingPartitionId.value = null
+  const next = partitionDraft.value.trim()
+  if (!next || next === partition.title) return
+  await act(window.toolset.desktopBoxRenamePartition(partition.id, next))
+}
+
+/* ---------- 搜索 ---------- */
+
+function toggleSearch(): void {
+  if (searchOpen.value) {
+    closeSearch()
+    return
+  }
+  searchOpen.value = true
+  void nextTick(() => searchInput.value?.focus())
+}
+
+function closeSearch(): void {
+  searchOpen.value = false
+  searchQuery.value = ''
+}
+
+/* ---------- 菜单 ---------- */
+
+function openMenu(
+  event: MouseEvent,
+  items: BoxMenuItem[],
+  handler: (id: string) => void | Promise<void>
+): void {
+  event.preventDefault()
+  event.stopPropagation()
+  menu.value = { x: event.clientX, y: event.clientY, items, handler }
+}
+
+async function onMenuSelect(id: string): Promise<void> {
+  const current = menu.value
+  menu.value = null
+  if (current) await current.handler(id)
+}
+
+function openHeaderMenu(event: MouseEvent): void {
+  openMenu(
+    event,
+    [
+      { id: 'new-partition', label: '新建分区' },
+      { id: 'rename-title', label: '重命名窗口' },
+      { id: 'sep', label: '', divider: true },
+      { id: 'open-organize', label: '打开桌面整理' }
+    ],
+    async (id) => {
+      if (id === 'new-partition') {
+        await newPartition()
+        return
+      }
+      if (id === 'rename-title') {
+        editWindowTitle()
+        return
+      }
+      if (id === 'open-organize') {
+        const result = await window.toolset.desktopOpenOrganize()
+        if (!result.ok) showToast(result.error)
+      }
+    }
+  )
+}
+
+function openPartitionMenu(event: MouseEvent, partition: { id: string; title: string }): void {
+  const lastOne = partitions.value.length <= 1
+  openMenu(
+    event,
+    [
+      { id: 'add-file', label: '添加文件…' },
+      { id: 'add-folder', label: '添加文件夹…' },
+      { id: 'sep1', label: '', divider: true },
+      { id: 'sort', label: '按名称排序' },
+      { id: 'rename', label: '重命名分区' },
+      { id: 'delete', label: '删除分区…', danger: true, disabled: lastOne }
+    ],
+    async (id) => {
+      if (id === 'add-file') {
+        await pickInto(partition.id, 'files')
+        return
+      }
+      if (id === 'add-folder') {
+        await pickInto(partition.id, 'folders')
+        return
+      }
+      if (id === 'sort') {
+        await act(window.toolset.desktopBoxSort(partition.id))
+        return
+      }
+      if (id === 'rename') {
+        startEditPartition(partition)
+        return
+      }
+      if (id === 'delete') {
+        confirmDeleteId.value = partition.id
+      }
+    }
+  )
+}
+
+function openItemMenu(event: MouseEvent, item: DesktopBoxItem, partitionId: string): void {
+  const others = partitions.value.filter((partition) => partition.id !== partitionId)
+  const items: BoxMenuItem[] = [
+    { id: 'open', label: '打开', disabled: !item.exists },
+    { id: 'reveal', label: '在资源管理器中显示', disabled: !item.exists },
+    { id: 'copy', label: '复制路径' },
+    { id: 'sep1', label: '', divider: true }
+  ]
+  for (const other of others) {
+    items.push({ id: `move:${other.id}`, label: `移到「${other.title}」` })
+  }
+  if (others.length > 0) items.push({ id: 'sep2', label: '', divider: true })
+  items.push({ id: 'remove', label: '移出盒子', danger: true })
+
+  openMenu(event, items, async (id) => {
+    if (id === 'open') {
+      await openItem(item)
+      return
+    }
+    if (id === 'reveal') {
+      const result = await window.toolset.revealPath(item.path)
+      if (!result.ok) showToast(result.error)
+      return
+    }
+    if (id === 'copy') {
+      const result = await window.toolset.copyText(item.path)
+      if (result.ok) showToast('已复制路径', 'notice')
+      else showToast(result.error)
+      return
+    }
+    if (id === 'remove') {
+      await removeItem(item.path)
+      return
+    }
+    if (id.startsWith('move:')) {
+      const toPartitionId = id.slice('move:'.length)
+      const target = partitions.value.find((partition) => partition.id === toPartitionId)
+      if (!target) return
+      await act(
+        window.toolset.desktopBoxMoveItem({
+          path: item.path,
+          toPartitionId,
+          index: target.items.length
+        })
+      )
+    }
+  })
+}
+
+/* ---------- 分区 / 条目操作 ---------- */
+
+async function newPartition(): Promise<void> {
+  const result = await window.toolset.desktopBoxAddPartition()
+  if (!result.ok) {
+    showToast(result.error)
+    return
+  }
+  state.value = result.data
+  const last = result.data.partitions[result.data.partitions.length - 1]
+  if (last) startEditPartition(last)
+}
+
+async function confirmDeletePartition(id: string): Promise<void> {
+  confirmDeleteId.value = null
+  await act(window.toolset.desktopBoxRemovePartition(id))
+}
+
+async function pickInto(partitionId: string, kind: 'files' | 'folders'): Promise<void> {
+  await act(window.toolset.desktopBoxPick(kind, partitionId))
+}
+
+async function removeItem(path: string): Promise<void> {
+  await act(window.toolset.desktopBoxRemove(path))
+}
+
+async function openItem(item: DesktopBoxItem): Promise<void> {
   if (!item.exists) {
-    showError('文件不存在，可能已被移动或删除')
+    showToast('文件不存在，可能已被移动或删除')
     return
   }
   const result = await window.toolset.desktopBoxOpen(item.path)
-  if (!result.ok) showError(result.error)
+  if (!result.ok) showToast(result.error)
 }
 
-function onDragOver(event: DragEvent): void {
+/* ---------- 拖拽：内部排序 / 跨分区 / 外部文件 ---------- */
+
+function hasFilePayload(event: DragEvent): boolean {
+  const types = event.dataTransfer?.types
+  return types ? Array.from(types).includes('Files') : false
+}
+
+function onItemDragStart(event: DragEvent, item: DesktopBoxItem, partitionId: string): void {
+  if (searching.value) {
+    event.preventDefault()
+    return
+  }
+  dragItem.value = { path: item.path, partitionId }
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData('text/plain', item.path)
+  }
+}
+
+function onItemDragEnd(): void {
+  dragItem.value = null
+  dropTarget.value = null
+}
+
+function onItemDragOver(event: DragEvent, item: DesktopBoxItem, partitionId: string): void {
+  if (!dragItem.value && !hasFilePayload(event)) return
   event.preventDefault()
-  dragging.value = true
+  event.stopPropagation()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = dragItem.value ? 'move' : 'copy'
+  const el = event.currentTarget as HTMLElement | null
+  let after = false
+  if (el) {
+    const rect = el.getBoundingClientRect()
+    after = event.clientY > rect.top + rect.height / 2
+  }
+  dropTarget.value = { partitionId, itemPath: item.path, after }
 }
 
-function onDragLeave(): void {
-  dragging.value = false
-}
-
-async function onDrop(event: DragEvent): Promise<void> {
+function onPartitionDragOver(event: DragEvent, partitionId: string): void {
+  if (!dragItem.value && !hasFilePayload(event)) return
   event.preventDefault()
-  dragging.value = false
+  if (event.dataTransfer) event.dataTransfer.dropEffect = dragItem.value ? 'move' : 'copy'
+  const current = dropTarget.value
+  if (current && current.partitionId === partitionId && current.itemPath !== null) return
+  dropTarget.value = { partitionId, itemPath: null, after: true }
+}
+
+function onPartitionDragLeave(event: DragEvent, partitionId: string): void {
+  const current = event.currentTarget as HTMLElement | null
+  const related = event.relatedTarget as Node | null
+  if (current && related && current.contains(related)) return
+  if (dropTarget.value?.partitionId === partitionId) dropTarget.value = null
+}
+
+async function onPartitionDrop(event: DragEvent, partitionId: string): Promise<void> {
+  event.preventDefault()
+  event.stopPropagation()
+  const target = dropTarget.value
+  const dragged = dragItem.value
+  dragItem.value = null
+  dropTarget.value = null
+
+  if (dragged) {
+    const toPartitionId = target?.partitionId ?? partitionId
+    const targetPartition = partitions.value.find((partition) => partition.id === toPartitionId)
+    if (!targetPartition) return
+    const rest = targetPartition.items.filter(
+      (item) => item.path.toLowerCase() !== dragged.path.toLowerCase()
+    )
+    let index = rest.length
+    if (target && target.partitionId === toPartitionId && target.itemPath) {
+      const position = rest.findIndex((item) => item.path === target.itemPath)
+      if (position >= 0) index = target.after ? position + 1 : position
+    }
+    await act(
+      window.toolset.desktopBoxMoveItem({
+        path: dragged.path,
+        toPartitionId,
+        index
+      })
+    )
+    return
+  }
+
   const files = event.dataTransfer?.files
   if (!files || files.length === 0) return
   const paths: string[] = []
@@ -94,10 +473,24 @@ async function onDrop(event: DragEvent): Promise<void> {
     if (path) paths.push(path)
   }
   if (paths.length === 0) {
-    showError('拿不到拖入文件的路径，请用底部按钮添加')
+    showToast('拿不到拖入文件的路径，请用分区头的 ＋ 按钮添加')
     return
   }
-  applyResult(await window.toolset.desktopBoxAdd(paths))
+  await act(window.toolset.desktopBoxAdd(paths, partitionId))
+}
+
+function isDropBefore(item: DesktopBoxItem, partitionId: string): boolean {
+  const target = dropTarget.value
+  return Boolean(
+    target && target.partitionId === partitionId && target.itemPath === item.path && !target.after
+  )
+}
+
+function isDropAfter(item: DesktopBoxItem, partitionId: string): boolean {
+  const target = dropTarget.value
+  return Boolean(
+    target && target.partitionId === partitionId && target.itemPath === item.path && target.after
+  )
 }
 
 onMounted(() => {
@@ -109,22 +502,50 @@ onMounted(() => {
 
 onUnmounted(() => {
   stopListen?.()
-  if (errorTimer) clearTimeout(errorTimer)
+  if (toastTimer) clearTimeout(toastTimer)
 })
 </script>
 
 <template>
-  <div
-    class="box"
-    :class="{ 'is-drag': dragging, 'is-collapsed': state?.collapsed }"
-    @dragover="onDragOver"
-    @dragleave="onDragLeave"
-    @drop="onDrop"
-  >
+  <div class="box" :class="{ 'is-collapsed': state?.collapsed }" @dragover.prevent @drop.prevent>
     <header class="box-head">
-      <span class="box-title">{{ state?.title ?? '桌面收纳' }}</span>
-      <span v-if="!state?.collapsed" class="box-count">{{ items.length }}</span>
+      <input
+        v-if="editingTitle"
+        ref="titleInput"
+        v-model="titleDraft"
+        class="title-input"
+        type="text"
+        maxlength="30"
+        spellcheck="false"
+        aria-label="重命名窗口"
+        @keydown.enter.prevent="commitWindowTitle"
+        @keydown.esc.prevent="cancelWindowTitle"
+        @blur="commitWindowTitle"
+      />
+      <span v-else class="box-title" title="双击重命名" @dblclick="editWindowTitle">
+        {{ state?.title ?? '桌面收纳' }}
+      </span>
+      <span v-if="!state?.collapsed" class="box-count">{{ totalCount }}</span>
       <span class="box-gap" />
+      <button
+        v-if="!state?.collapsed"
+        class="box-btn"
+        :class="{ 'is-on': searchOpen }"
+        type="button"
+        title="搜索条目"
+        @click="toggleSearch"
+      >
+        搜
+      </button>
+      <button
+        v-if="!state?.collapsed"
+        class="box-btn"
+        type="button"
+        title="更多"
+        @click="openHeaderMenu"
+      >
+        ⋯
+      </button>
       <button
         class="box-btn"
         type="button"
@@ -146,54 +567,172 @@ onUnmounted(() => {
         class="box-btn box-close"
         type="button"
         title="隐藏收纳盒（不删除条目）"
-        @click="hide"
+        @click="hideBox"
       >
         ×
       </button>
     </header>
 
     <template v-if="!state?.collapsed">
-      <div class="box-body">
-        <div v-if="items.length === 0" class="box-empty">
-          <b>把文件 / 文件夹 / 快捷方式拖到这里</b>
-          <span>也可以点下面的按钮添加；双击打开，悬停 × 移出盒子</span>
-        </div>
-        <div v-else class="box-grid">
-          <div
-            v-for="item in items"
-            :key="item.path"
-            class="box-item"
-            :class="{ 'is-missing': !item.exists }"
-            role="button"
-            tabindex="0"
-            :aria-label="`打开 ${item.name}`"
-            :title="`${item.path}\n双击打开，右上角 × 移出盒子`"
-            @dblclick="open(item)"
-            @keydown.enter.prevent="open(item)"
-          >
-            <span class="item-ico">
-              <img v-if="item.icon" :src="item.icon" alt="" draggable="false" />
-              <span v-else class="item-fallback">{{ item.name.slice(0, 1).toUpperCase() }}</span>
-            </span>
-            <span class="item-name">{{ item.name }}</span>
-            <button
-              class="item-x"
-              type="button"
-              title="移出盒子（不删除文件）"
-              @click.stop="remove(item.path)"
-            >
-              ×
-            </button>
-          </div>
-        </div>
+      <div v-if="searchOpen" class="search-row">
+        <input
+          ref="searchInput"
+          v-model="searchQuery"
+          type="search"
+          placeholder="搜索条目…（Esc 关闭）"
+          spellcheck="false"
+          aria-label="搜索条目"
+          @keydown.esc.prevent="closeSearch"
+        />
       </div>
+
+      <div class="box-body">
+        <p v-if="searching && displayPartitions.length === 0" class="box-empty">没有匹配的条目</p>
+        <section
+          v-for="group in displayPartitions"
+          :key="group.id"
+          class="partition"
+          :class="{ 'is-drop': dropTarget?.partitionId === group.id }"
+          @dragover="onPartitionDragOver($event, group.id)"
+          @dragleave="onPartitionDragLeave($event, group.id)"
+          @drop="onPartitionDrop($event, group.id)"
+        >
+          <div v-if="confirmDeleteId === group.id" class="partition-confirm">
+            <span class="partition-confirm-text">
+              删除分区「{{ group.title }}」？只移出条目，不删文件
+            </span>
+            <button
+              class="mini-btn is-danger"
+              type="button"
+              @click="confirmDeletePartition(group.id)"
+            >
+              删除
+            </button>
+            <button class="mini-btn" type="button" @click="confirmDeleteId = null">取消</button>
+          </div>
+          <template v-else>
+            <header class="partition-head" @contextmenu.prevent="openPartitionMenu($event, group)">
+              <input
+                v-if="editingPartitionId === group.id"
+                v-model="partitionDraft"
+                class="title-input"
+                type="text"
+                maxlength="20"
+                spellcheck="false"
+                aria-label="重命名分区"
+                @keydown.enter.prevent="commitPartitionTitle(group)"
+                @keydown.esc.prevent="cancelPartitionTitle"
+                @blur="commitPartitionTitle(group)"
+              />
+              <span
+                v-else
+                class="partition-title"
+                title="双击重命名"
+                @dblclick="startEditPartition(group)"
+              >
+                {{ group.title }}
+              </span>
+              <span class="partition-count">
+                {{
+                  group.total === group.items.length
+                    ? group.total
+                    : `${group.items.length}/${group.total}`
+                }}
+              </span>
+              <span class="partition-gap" />
+              <button
+                class="partition-btn"
+                type="button"
+                title="添加文件到该分区"
+                @click.stop="pickInto(group.id, 'files')"
+              >
+                ＋
+              </button>
+              <button
+                class="partition-btn"
+                type="button"
+                title="分区操作"
+                @click.stop="openPartitionMenu($event, group)"
+              >
+                ⋯
+              </button>
+            </header>
+
+            <div v-if="group.items.length === 0" class="partition-empty">
+              {{ searching ? '没有匹配的条目' : `拖文件到这里添加到「${group.title}」` }}
+            </div>
+            <div v-else class="box-grid">
+              <div
+                v-for="item in group.items"
+                :key="item.path"
+                class="box-item"
+                :class="{
+                  'is-missing': !item.exists,
+                  'is-dragging': dragItem?.path === item.path,
+                  'is-drop-before': isDropBefore(item, group.id),
+                  'is-drop-after': isDropAfter(item, group.id)
+                }"
+                role="button"
+                tabindex="0"
+                :draggable="!searching"
+                :aria-label="`打开 ${item.name}`"
+                :title="`${item.path}\n双击打开，右键或 ⋯ 更多操作`"
+                @dragstart="onItemDragStart($event, item, group.id)"
+                @dragend="onItemDragEnd"
+                @dragover="onItemDragOver($event, item, group.id)"
+                @drop="onPartitionDrop($event, group.id)"
+                @dblclick="openItem(item)"
+                @keydown.enter.prevent="openItem(item)"
+                @contextmenu.prevent="openItemMenu($event, item, group.id)"
+              >
+                <span class="item-ico">
+                  <img v-if="item.icon" :src="item.icon" alt="" draggable="false" />
+                  <span v-else class="item-fallback">
+                    {{ item.name.slice(0, 1).toUpperCase() }}
+                  </span>
+                </span>
+                <span class="item-name">{{ item.name }}</span>
+                <span class="item-actions">
+                  <button
+                    class="item-act"
+                    type="button"
+                    title="条目操作"
+                    @click.stop="openItemMenu($event, item, group.id)"
+                  >
+                    ⋯
+                  </button>
+                  <button
+                    class="item-act is-remove"
+                    type="button"
+                    title="移出盒子（不删除文件）"
+                    @click.stop="removeItem(item.path)"
+                  >
+                    ×
+                  </button>
+                </span>
+              </div>
+            </div>
+          </template>
+        </section>
+      </div>
+
       <footer class="box-foot">
-        <button class="foot-btn" type="button" @click="pick('files')">＋ 文件</button>
-        <button class="foot-btn" type="button" @click="pick('folders')">＋ 文件夹</button>
+        <button class="foot-btn" type="button" @click="newPartition">＋ 新分区</button>
       </footer>
     </template>
 
-    <p v-if="error" class="box-error">{{ error }}</p>
+    <p v-if="toast" class="box-toast" :class="`is-${toast.kind}`" role="status">
+      {{ toast.text }}
+    </p>
+
+    <DesktopBoxMenu
+      v-if="menu"
+      :x="menu.x"
+      :y="menu.y"
+      :items="menu.items"
+      @select="onMenuSelect"
+      @close="menu = null"
+    />
   </div>
 </template>
 
@@ -219,12 +758,25 @@ onUnmounted(() => {
 }
 
 .box-title {
+  -webkit-app-region: no-drag;
   flex: 0 1 auto;
   overflow: hidden;
   font-size: var(--fs-ctl);
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
+  cursor: text;
+}
+
+.title-input {
+  -webkit-app-region: no-drag;
+  flex: 0 1 auto;
+  width: 118px;
+  height: 22px;
+  padding: 0 4px;
+  border-radius: var(--radius-ctl);
+  font-size: var(--fs-ctl);
+  font-weight: 600;
 }
 
 .box-count {
@@ -240,6 +792,7 @@ onUnmounted(() => {
 .box-btn {
   -webkit-app-region: no-drag;
   display: grid;
+  flex: none;
   place-items: center;
   width: var(--ctl-h);
   height: var(--ctl-h);
@@ -275,37 +828,165 @@ onUnmounted(() => {
   color: var(--on-accent);
 }
 
+.search-row {
+  flex: none;
+  padding: 6px 6px 0;
+}
+
+.search-row input {
+  width: 100%;
+}
+
 .box-body {
+  display: flex;
   flex: 1;
+  flex-direction: column;
+  gap: 6px;
   min-height: 0;
   padding: 6px;
   overflow-y: auto;
 }
 
 .box-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  height: 100%;
-  padding: 12px;
-  border: 1px dashed var(--line-2);
-  border-radius: var(--radius-card);
-  background: var(--surface-faint);
+  margin: 0;
+  padding: 24px 12px;
+  color: var(--muted);
+  font-size: var(--fs-meta);
   text-align: center;
 }
 
-.box-empty b {
-  color: var(--muted);
-  font-size: var(--fs-ctl);
-  font-weight: 600;
+.partition {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-card);
+  transition:
+    border-color 0.1s,
+    background 0.1s;
 }
 
-.box-empty span {
+.partition.is-drop {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.partition-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  padding-left: 4px;
+}
+
+.partition-title {
+  flex: 0 1 auto;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: text;
+}
+
+.partition-count {
+  flex: none;
+  color: var(--faint);
+  font-size: var(--fs-caption);
+}
+
+.partition-gap {
+  flex: 1;
+}
+
+.partition-btn {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: var(--radius-ctl);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  line-height: 1;
+  transition:
+    background 0.1s,
+    color 0.1s;
+}
+
+.partition-btn:hover {
+  background: var(--bg-hover);
+  color: var(--ink);
+}
+
+.partition-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.partition-empty {
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  padding: 6px;
+  border: 1px dashed var(--line-2);
+  border-radius: var(--radius-card);
+  background: var(--surface-faint);
   color: var(--dim);
   font-size: var(--fs-caption);
-  line-height: var(--lh-body);
+  text-align: center;
+}
+
+.partition-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 2px;
+}
+
+.partition-confirm-text {
+  flex: 1 1 100%;
+  color: var(--muted);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+}
+
+.mini-btn {
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid var(--ctl-line);
+  border-radius: var(--radius-ctl);
+  background: var(--bg-2);
+  color: var(--muted);
+  font-size: var(--fs-caption);
+  transition:
+    background 0.1s,
+    color 0.1s;
+}
+
+.mini-btn:hover {
+  background: var(--bg-hover);
+  color: var(--ink);
+}
+
+.mini-btn.is-danger {
+  color: var(--danger);
+}
+
+.mini-btn.is-danger:hover {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.mini-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .box-grid {
@@ -336,6 +1017,29 @@ onUnmounted(() => {
 
 .box-item.is-missing {
   opacity: 0.45;
+}
+
+.box-item.is-dragging {
+  opacity: 0.45;
+}
+
+.box-item.is-drop-before::before,
+.box-item.is-drop-after::after {
+  content: '';
+  position: absolute;
+  right: 3px;
+  left: 3px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+}
+
+.box-item.is-drop-before::before {
+  top: -1px;
+}
+
+.box-item.is-drop-after::after {
+  bottom: -1px;
 }
 
 .item-ico {
@@ -374,47 +1078,61 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 
-.item-x {
+.item-actions {
   position: absolute;
-  top: 1px;
-  right: 1px;
+  top: 0;
+  right: 0;
+  display: flex;
+  gap: 1px;
+  opacity: 0;
+  transition: opacity 0.1s;
+}
+
+.box-item:hover .item-actions,
+.box-item:focus-within .item-actions {
+  opacity: 1;
+}
+
+.item-act {
+  display: grid;
+  place-items: center;
   width: 16px;
   height: 16px;
   padding: 0;
-  border-radius: 50%;
+  border-radius: var(--radius-ctl);
   background: var(--bg-active);
   color: var(--muted);
   font-size: var(--fs-caption);
-  line-height: 16px;
-  text-align: center;
-  cursor: pointer;
-  opacity: 0;
+  line-height: 1;
   transition:
-    opacity 0.1s,
     background 0.1s,
     color 0.1s;
 }
 
-.box-item:hover .item-x,
-.item-x:focus-visible {
-  opacity: 1;
+.item-act:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
-.item-x:hover {
+.item-act.is-remove:hover {
   background: var(--danger);
   color: var(--on-accent);
 }
 
+.item-act:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  opacity: 1;
+}
+
 .box-foot {
-  display: flex;
   flex: none;
-  gap: 6px;
   padding: 6px;
   border-top: 1px solid var(--line-1);
 }
 
 .foot-btn {
-  flex: 1;
+  width: 100%;
   height: var(--ctl-h);
   border: 1px solid var(--ctl-line);
   border-radius: var(--radius-ctl);
@@ -436,19 +1154,25 @@ onUnmounted(() => {
   outline-offset: 1px;
 }
 
-.box-error {
+.box-toast {
   position: absolute;
   bottom: 40px;
   left: 50%;
   max-width: 90%;
   margin: 0;
   padding: 4px 10px;
-  border: 1px solid var(--danger);
+  border: 1px solid var(--accent-line);
   border-radius: var(--radius-ctl);
-  background: var(--danger-soft);
-  color: var(--danger);
+  background: var(--accent-soft);
+  color: var(--notice-ink);
   font-size: var(--fs-caption);
   line-height: var(--lh-caption);
   transform: translateX(-50%);
+}
+
+.box-toast.is-error {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+  color: var(--danger);
 }
 </style>

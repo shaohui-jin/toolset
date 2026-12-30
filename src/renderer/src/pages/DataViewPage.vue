@@ -127,6 +127,7 @@ const csvError = ref<string | null>(null)
 const csvQuery = ref('')
 const csvSort = ref<{ column: number; dir: 'asc' | 'desc' } | null>(null)
 const csvPage = ref(0)
+const csvExporting = ref(false)
 
 const schemaName = ref<string | null>(null)
 const schemaResult = shallowRef<JsonSchemaValidationResult | null>(null)
@@ -207,6 +208,7 @@ function resetView(): void {
   csvQuery.value = ''
   csvSort.value = null
   csvPage.value = 0
+  csvExporting.value = false
   schemaName.value = null
   schemaResult.value = null
   schemaError.value = null
@@ -788,6 +790,50 @@ watch(csvQuery, () => {
   csvPage.value = 0
 })
 
+function csvExportName(): string {
+  const current = file.value
+  const raw = current?.source === 'file' ? current.name : 'table'
+  const base =
+    raw
+      .replace(/\.(csv|tsv)$/i, '')
+      .replace(/[\\/:*?"<>|]/g, '_')
+      .trim() || 'table'
+  return `${base}.xlsx`
+}
+
+async function exportCsvAsXlsx(): Promise<void> {
+  const table = csv.value
+  const rows = csvSorted.value
+  if (!table || table.headers.length === 0 || csvExporting.value) return
+  clearMessages()
+  csvExporting.value = true
+  try {
+    const saved = await window.toolset.saveXlsxFile({
+      name: csvExportName(),
+      sheetName: 'CSV',
+      rows: [table.headers, ...rows]
+    })
+    if (!saved.ok) {
+      error.value = saved.error
+      return
+    }
+    if (!saved.data.saved) return
+    const extra: string[] = []
+    if (saved.data.droppedRows > 0) extra.push(`超出 Excel 行上限丢弃 ${saved.data.droppedRows} 行`)
+    if (saved.data.droppedCols > 0) {
+      extra.push(`超出列上限丢弃 ${saved.data.droppedCols} 个单元格`)
+    }
+    if (saved.data.truncatedCells > 0) {
+      extra.push(`${saved.data.truncatedCells} 个超长单元格截到 32767 字符`)
+    }
+    notice.value = `已导出 Excel（${rows.length} 行 × ${table.headers.length} 列）到 ${saved.data.path}${extra.length > 0 ? `；${extra.join('，')}` : ''}`
+  } catch (caught) {
+    error.value = caught instanceof Error ? `导出失败：${caught.message}` : '导出失败'
+  } finally {
+    csvExporting.value = false
+  }
+}
+
 /* ---------- Markdown 复制 ---------- */
 
 function copyMarkdownHtml(): void {
@@ -905,7 +951,7 @@ watch(
     <PageHead
       icon="dataview"
       title="数据查看"
-      sub="打开、拖入或粘贴 JSON / CSV / XML / Markdown / 日志；JSON 与 XML 可折叠搜索，JSON 支持 Schema 校验与生成，XML 支持 XPath 查询与 XSD 校验，CSV 可排序筛选，Markdown 本地渲染预览，日志按级别高亮并可过滤、跟随文件。只读，不改原文件。"
+      sub="打开、拖入或粘贴 JSON / CSV / XML / Markdown / 日志；JSON 与 XML 可折叠搜索，JSON 支持 Schema 校验与生成，XML 支持 XPath 查询与 XSD 校验，CSV 可排序筛选并导出 Excel，Markdown 本地渲染预览，日志按级别高亮并可过滤、跟随文件。只读，不改原文件。"
     >
       <template #actions>
         <button v-if="hasFile" class="ghost" type="button" @click="sendToTextLab">
@@ -1028,6 +1074,15 @@ watch(
             placeholder="过滤：任意列包含…"
             spellcheck="false"
           />
+          <button
+            class="ghost"
+            type="button"
+            :disabled="!csv || csv.headers.length === 0 || csvExporting"
+            title="导出当前筛选、排序后的结果（含表头）为 .xlsx"
+            @click="exportCsvAsXlsx"
+          >
+            {{ csvExporting ? '导出中…' : '导出 Excel' }}
+          </button>
           <span v-if="csv" class="meta">
             {{ csvFiltered.length }} / {{ csv.rows.length }} 行 · 分隔符
             {{ delimiterLabel(csv.delimiter) }}

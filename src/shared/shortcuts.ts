@@ -16,6 +16,7 @@ export type ShortcutScope = 'global' | 'app' | 'file-search' | 'database'
 export type ShortcutId =
   | 'togglePanel'
   | 'togglePanelBackup'
+  | 'toggleDesktopBox'
   | 'openLauncher'
   | 'openSettings'
   | 'fileReveal'
@@ -47,6 +48,14 @@ export const SHORTCUT_DEFS: ShortcutDef[] = [
     name: '备用呼出键',
     desc: '和主呼出键效果相同，主键被占用时可以改用这一枚',
     defaultKey: 'Alt+K',
+    scope: 'global'
+  },
+  {
+    id: 'toggleDesktopBox',
+    group: '全局',
+    name: '显示/隐藏桌面收纳盒',
+    desc: '系统级热键，在任意程序里也能开关桌面悬浮收纳盒；默认未设置',
+    defaultKey: '',
     scope: 'global'
   },
   {

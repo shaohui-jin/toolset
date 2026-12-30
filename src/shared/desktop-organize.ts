@@ -1,4 +1,10 @@
-import type { DesktopCategory, DesktopSkipped } from './contract'
+import type {
+  DesktopCategory,
+  DesktopOrganizeConfig,
+  DesktopRuleCategory,
+  DesktopRules,
+  DesktopSkipped
+} from './contract'
 
 /**
  * 桌面自动归类的纯函数：扩展名 → 类别、目标重名处理、移动计划。
@@ -41,9 +47,17 @@ export const MOVABLE_CATEGORIES: DesktopCategory[] = [
   'other'
 ]
 
-const EXTENSION_CATEGORY: Record<DesktopCategory, string[]> = {
-  folder: [],
-  shortcut: ['lnk', 'url'],
+/** 可编辑分类规则的类别（folder / shortcut 固定，other 为兜底）。 */
+export const RULE_CATEGORIES: DesktopRuleCategory[] = [
+  'image',
+  'document',
+  'archive',
+  'installer',
+  'media'
+]
+
+/** 默认扩展名规则（图片 / 文档 / 压缩包 / 安装包 / 音视频）；other 是兜底类别没有列表。 */
+export const DEFAULT_RULES: DesktopRules = {
   image: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg', 'ico', 'tif', 'tiff', 'avif', 'heic'],
   document: ['txt', 'md', 'pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'csv', 'rtf', 'wps'],
   archive: ['zip', 'rar', '7z', 'tar', 'gz', 'tgz', 'bz2', 'xz'],
@@ -62,8 +76,44 @@ const EXTENSION_CATEGORY: Record<DesktopCategory, string[]> = {
     'wmv',
     'webm',
     'flv'
-  ],
-  other: []
+  ]
+}
+
+export const DEFAULT_ORGANIZE_CONFIG: DesktopOrganizeConfig = {
+  targetDir: null,
+  rules: DEFAULT_RULES
+}
+
+/** 收窄用户配置的规则：小写、去点、去非法字符、跨类别先到先得；空列表回退默认。 */
+export function normalizeDesktopRules(input: unknown): DesktopRules {
+  const raw =
+    input && typeof input === 'object' && !Array.isArray(input)
+      ? (input as Record<string, unknown>)
+      : {}
+  const seen = new Set<string>()
+  const result = {} as DesktopRules
+  for (const category of RULE_CATEGORIES) {
+    const rawList = Array.isArray(raw[category]) ? (raw[category] as unknown[]) : null
+    const list: string[] = []
+    if (rawList) {
+      for (const item of rawList) {
+        if (typeof item !== 'string') continue
+        const ext = item.trim().toLowerCase().replace(/^\.+/, '')
+        if (!/^[a-z0-9+_-]+$/.test(ext)) continue
+        if (seen.has(ext)) continue
+        seen.add(ext)
+        list.push(ext)
+      }
+    }
+    if (list.length > 0) {
+      result[category] = list
+      continue
+    }
+    const fallback = DEFAULT_RULES[category].filter((ext) => !seen.has(ext))
+    for (const ext of fallback) seen.add(ext)
+    result[category] = fallback
+  }
+  return result
 }
 
 const IGNORED_NAMES = new Set(['desktop.ini', 'thumbs.db'])
@@ -89,20 +139,27 @@ export interface DesktopClassifyInput {
   ext: string
 }
 
-export function categoryOf(entry: DesktopClassifyInput): DesktopCategory {
+export function categoryOf(
+  entry: DesktopClassifyInput,
+  rules: DesktopRules = DEFAULT_RULES
+): DesktopCategory {
   if (entry.isDir) return 'folder'
   const ext = entry.ext.toLowerCase()
   if (isShortcutExtension(ext)) return 'shortcut'
-  for (const category of CATEGORY_ORDER) {
-    if (EXTENSION_CATEGORY[category].includes(ext)) return category
+  for (const category of RULE_CATEGORIES) {
+    const list = rules[category] ?? DEFAULT_RULES[category]
+    if (list.includes(ext)) return category
   }
   return 'other'
 }
 
-export function isOrganizable(entry: DesktopClassifyInput): boolean {
+export function isOrganizable(
+  entry: DesktopClassifyInput,
+  rules: DesktopRules = DEFAULT_RULES
+): boolean {
   if (entry.isDir) return false
   if (isIgnoredDesktopName(entry.name)) return false
-  return categoryOf(entry) !== 'shortcut'
+  return categoryOf(entry, rules) !== 'shortcut'
 }
 
 /**
@@ -143,14 +200,16 @@ export interface DesktopMovePlan {
  */
 export function planDesktopMoves(
   entries: DesktopClassifyInput[],
-  existing: Partial<Record<DesktopCategory, string[]>>
+  existing: Partial<Record<DesktopCategory, string[]>>,
+  rules: DesktopRules = DEFAULT_RULES
 ): DesktopMovePlan {
   const taken: Partial<Record<DesktopCategory, Set<string>>> = {}
   for (const category of MOVABLE_CATEGORIES) {
     taken[category] = new Set((existing[category] ?? []).map((item) => item.toLowerCase()))
   }
   const sorted = [...entries].sort((a, b) => {
-    const order = CATEGORY_ORDER.indexOf(categoryOf(a)) - CATEGORY_ORDER.indexOf(categoryOf(b))
+    const order =
+      CATEGORY_ORDER.indexOf(categoryOf(a, rules)) - CATEGORY_ORDER.indexOf(categoryOf(b, rules))
     return order !== 0 ? order : a.name.localeCompare(b.name, 'zh-CN')
   })
   const moves: PlannedMove[] = []
@@ -164,7 +223,7 @@ export function planDesktopMoves(
       skipped.push({ name: entry.name, reason: '文件夹不移动' })
       continue
     }
-    const category = categoryOf(entry)
+    const category = categoryOf(entry, rules)
     if (category === 'shortcut') {
       skipped.push({ name: entry.name, reason: '快捷方式不移动' })
       continue

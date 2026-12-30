@@ -61,6 +61,9 @@ export interface TrayHooks {
   toggleClipboard: () => void
   /** 索引状态文案，直接显示在菜单里。 */
   indexStatus: () => string
+  /** 桌面悬浮收纳盒是否显示中；托盘菜单文案与快捷键都要用。 */
+  isDesktopBoxVisible: () => boolean
+  toggleDesktopBox: () => void
 }
 
 let tray: Tray | null = null
@@ -74,8 +77,18 @@ let quitting = false
 /** 全局热键动作（空闲窗口也能用）对应的 id 与名字。 */
 const GLOBAL_ACTIONS: { id: string; name: string }[] = [
   { id: 'togglePanel', name: '呼出面板' },
-  { id: 'togglePanelBackup', name: '备用呼出键' }
+  { id: 'togglePanelBackup', name: '备用呼出键' },
+  { id: 'toggleDesktopBox', name: '显示/隐藏桌面收纳盒' }
 ]
+
+/** 全局热键按下后按动作分发：只有收纳盒开关单独处理，其余都是呼出面板。 */
+function runGlobalAction(id: string): void {
+  if (id === 'toggleDesktopBox') {
+    hooks?.toggleDesktopBox()
+    return
+  }
+  showPanel()
+}
 
 export function isQuitting(): boolean {
   return quitting
@@ -139,8 +152,16 @@ function rebuildMenu(): void {
   const primary =
     globalStatuses.find((item) => item.id === 'togglePanel' && item.registered) ??
     globalStatuses.find((item) => item.registered)
+  const boxVisible = hooks.isDesktopBoxVisible()
   const menu = Menu.buildFromTemplate([
     { label: '打开面板', accelerator: primary?.accelerator || undefined, click: showPanel },
+    {
+      label: boxVisible ? '隐藏桌面收纳盒' : '显示桌面收纳盒',
+      click: () => {
+        hooks?.toggleDesktopBox()
+        rebuildMenu()
+      }
+    },
     { type: 'separator' },
     {
       label: paused ? '继续记录剪贴板' : '暂停记录剪贴板',
@@ -203,7 +224,7 @@ export function applyGlobalShortcuts(bindings: Record<string, string>): Shortcut
     }
     let ok = false
     try {
-      ok = globalShortcut.register(accel, showPanel)
+      ok = globalShortcut.register(accel, () => runGlobalAction(action.id))
     } catch {
       ok = false
     }

@@ -12,6 +12,7 @@ import {
 } from 'electron'
 import { existsSync, mkdirSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
+import { deflateRawSync } from 'node:zlib'
 import { dirname, join } from 'node:path'
 // 窗口图标：构建期收进 out/，不依赖 exe 的隐式回退，也不依赖 build/ 是否进包。
 import windowIconFile from '../../build/icon.ico?asset'
@@ -31,6 +32,7 @@ import {
   type Result
 } from '../shared/contract'
 import { detectClipboard } from '../shared/clipboard-detect'
+import { XLSX_MAX_ROWS, buildXlsx } from '../shared/xlsx'
 import * as disk from './disk'
 import * as copyHint from './copy-hint'
 import * as settings from './settings'
@@ -41,6 +43,7 @@ import * as hosts from './hosts'
 import * as image from './image'
 import * as recorder from './recorder'
 import * as desktop from './desktop'
+import * as desktopConfig from './desktop-config'
 import * as desktopBox from './desktop-box'
 import * as dataFile from './data-file'
 import * as dataTail from './data-tail'
@@ -555,22 +558,53 @@ function registerIpc(): void {
   handle(IPC.recordSources, async () => recorder.listSources())
   handle(IPC.recordSave, async (payload) => recorder.save(payload as RecordSaveInput))
 
-  /* ---- 桌面整理：悬浮收纳盒 + 一键归类（只移动桌面散落文件，可撤销） ---- */
+  /* ---- 桌面整理：悬浮收纳盒（多分区）+ 一键归类（只移动桌面散落文件，可撤销） ---- */
   const desktopLog = join(app.getPath('userData'), 'desktop-organize-log.json')
+  const desktopConfigFile = join(app.getPath('userData'), 'desktop-organize-config.json')
+  const readDesktopConfig = () => desktopConfig.readConfig(desktopConfigFile)
   handle(IPC.desktopOverview, async () =>
-    desktop.desktopOverview(app.getPath('desktop'), desktopLog)
+    desktop.desktopOverview(app.getPath('desktop'), desktopLog, await readDesktopConfig())
   )
-  handle(IPC.desktopPlan, async () => desktop.planDesktop(app.getPath('desktop')))
-  handle(IPC.desktopApply, async () => desktop.applyDesktop(app.getPath('desktop'), desktopLog))
+  handle(IPC.desktopPlan, async () =>
+    desktop.planDesktop(app.getPath('desktop'), await readDesktopConfig())
+  )
+  handle(IPC.desktopApply, async () =>
+    desktop.applyDesktop(app.getPath('desktop'), desktopLog, await readDesktopConfig())
+  )
   handle(IPC.desktopUndo, async () => desktop.undoDesktop(app.getPath('desktop'), desktopLog))
+  handle(IPC.desktopConfigGet, async () => readDesktopConfig())
+  handle(IPC.desktopConfigSet, async (payload) =>
+    desktopConfig.writeConfig(desktopConfigFile, payload, app.getPath('desktop'))
+  )
+  handle(IPC.desktopPickOrganizeDir, async () => {
+    const result = await dialog.showOpenDialog({
+      title: '选择整理根目录',
+      properties: ['openDirectory']
+    })
+    if (result.canceled || result.filePaths.length === 0) return null
+    return result.filePaths[0] ?? null
+  })
   handle(IPC.desktopBoxState, async () => desktopBox.getState())
   handle(IPC.desktopBoxShow, async (payload) => desktopBox.setVisible(payload))
+  handle(IPC.desktopBoxRename, async (payload) => desktopBox.rename(payload))
   handle(IPC.desktopBoxPick, async (payload) => desktopBox.pick(payload))
   handle(IPC.desktopBoxAdd, async (payload) => desktopBox.add(payload))
   handle(IPC.desktopBoxRemove, async (payload) => desktopBox.remove(payload))
+  handle(IPC.desktopBoxMoveItem, async (payload) => desktopBox.moveItem(payload))
+  handle(IPC.desktopBoxSort, async (payload) => desktopBox.sort(payload))
+  handle(IPC.desktopBoxAddPartition, async () => desktopBox.createPartition())
+  handle(IPC.desktopBoxRenamePartition, async (payload) => desktopBox.renamePartitionTitle(payload))
+  handle(IPC.desktopBoxRemovePartition, async (payload) => desktopBox.deletePartition(payload))
   handle(IPC.desktopBoxCollapsed, async (payload) => desktopBox.setCollapsed(payload))
   handle(IPC.desktopBoxPinned, async (payload) => desktopBox.setPinned(payload))
   handle(IPC.desktopBoxOpen, async (payload) => desktopBox.openItem(payload))
+  handle(IPC.desktopOpenOrganize, async () => {
+    showPanel()
+    if (panelWindow && !panelWindow.isDestroyed()) {
+      panelWindow.webContents.send(IPC.panelOpenTool, { id: 'desktop', params: {} })
+    }
+    return null
+  })
 
   /* ---- hosts：已并入代理页，只剩还原入口 ---- */
   handle(IPC.hostsRestore, async () => hosts.restore())
@@ -984,6 +1018,41 @@ function registerIpc(): void {
     await writeFile(result.filePath, content, 'utf8')
     return { saved: true, path: result.filePath }
   })
+  handle(IPC.fileSaveXlsx, async (payload) => {
+    const value = (payload ?? {}) as { name?: unknown; rows?: unknown; sheetName?: unknown }
+    const rawName = typeof value.name === 'string' ? value.name.trim() : ''
+    const name = rawName.replace(/[\\/:*?"<>|]/g, '_').slice(0, 120) || 'export.xlsx'
+    const rows: (string | number | null)[][] = Array.isArray(value.rows)
+      ? value.rows
+          .slice(0, XLSX_MAX_ROWS + 1)
+          .map((row) =>
+            Array.isArray(row)
+              ? row.map((cell: unknown) =>
+                  typeof cell === 'number' || typeof cell === 'string' ? cell : null
+                )
+              : []
+          )
+      : []
+    const sheetName = typeof value.sheetName === 'string' ? value.sheetName : undefined
+    const result = await dialog.showSaveDialog({
+      title: '导出 Excel',
+      defaultPath: name,
+      filters: [{ name: 'Excel 工作簿', extensions: ['xlsx'] }]
+    })
+    const empty = { saved: false, path: null, droppedRows: 0, droppedCols: 0, truncatedCells: 0 }
+    if (result.canceled || !result.filePath) return empty
+    const built = buildXlsx([{ name: sheetName, rows }], {
+      compress: (raw) => new Uint8Array(deflateRawSync(raw))
+    })
+    await writeFile(result.filePath, built.data)
+    return {
+      saved: true,
+      path: result.filePath,
+      droppedRows: built.droppedRows,
+      droppedCols: built.droppedCols,
+      truncatedCells: built.truncatedCells
+    }
+  })
 
   /* ---- 环境体检：只读汇总；网络诊断：DNS / TCP / TLS ---- */
   handle(IPC.dataPickFile, async () => dataFile.pickDataFile())
@@ -1238,13 +1307,30 @@ function roundedWindowShape(width: number, height: number, radius: number): Rect
   return rects
 }
 
+/**
+ * Windows 上无边框但可缩放的窗口（thickFrame 默认开启）外面自带一圈 DWM 不可见缩放边框：
+ * 左右各 8 DIP、底部 8 DIP、顶部 0（实测内容 1160x760 的窗口，Win32 窗口矩形是 1176x768，
+ * 内容从窗口坐标 (8, 0) 开始）。
+ *
+ * win.setShape() 的矩形是相对整个窗口（含这圈边框）的坐标，而 getContentBounds() 只给内容区尺寸，
+ * 不补偏移的话形状会向左偏 8px：左侧 8px 不可见边框被圈进可见区域，在深色界面上就是一条通高的
+ * 浅灰竖条（看起来像左侧滚动条），同时右侧内容反而被裁掉 8px。
+ */
+const WINDOW_FRAME_INSET = process.platform === 'win32' ? { x: 8, y: 0 } : { x: 0, y: 0 }
+
 function applyWindowShape(win: BrowserWindow): void {
   if (win.isMaximized()) {
     win.setShape([])
     return
   }
   const { width, height } = win.getContentBounds()
-  win.setShape(roundedWindowShape(width, height, windowRadius))
+  const rects = roundedWindowShape(width, height, windowRadius).map((rect) => ({
+    x: rect.x + WINDOW_FRAME_INSET.x,
+    y: rect.y + WINDOW_FRAME_INSET.y,
+    width: rect.width,
+    height: rect.height
+  }))
+  win.setShape(rects)
 }
 
 /**
@@ -1363,6 +1449,10 @@ app.whenReady().then(async () => {
       if (current.scanning) return `正在索引：${current.scannedCount} 个文件`
       if (current.builtAt) return `索引：${current.entries} 个文件`
       return '索引：还没建立'
+    },
+    isDesktopBoxVisible: () => desktopBox.isVisible(),
+    toggleDesktopBox: () => {
+      void desktopBox.setVisible(!desktopBox.isVisible())
     }
   })
   // 全局呼出热键（默认 Alt+Space 与 Alt+K）按用户配置注册；失败的状态留给设置页展示。

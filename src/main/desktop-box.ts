@@ -2,25 +2,37 @@ import { existsSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join } from 'node:path'
 import { BrowserWindow, dialog, screen, shell } from 'electron'
-import { IPC, type DesktopBoxState, type ThemeMode } from '../shared/contract.ts'
+import {
+  IPC,
+  type DesktopBoxMoveInput,
+  type DesktopBoxState,
+  type ThemeMode
+} from '../shared/contract.ts'
 import {
   BOX_COLLAPSED_HEIGHT,
   BOX_MIN_WIDTH,
-  addBoxItems,
+  addItemsToPartition,
+  addPartition,
   defaultBoxState,
-  removeBoxItem,
+  moveBoxItem,
+  removeItemFromPartitions,
+  removePartition,
+  renamePartition,
   sanitizeBoxState,
+  sanitizeBoxTitle,
+  sortPartitionByName,
   type DesktopBoxPersisted
 } from '../shared/desktop-box-state.ts'
 import { buildBoxItems } from './desktop-icons.ts'
-import { isQuitting } from './tray'
+import { isQuitting, refreshTrayMenu } from './tray'
 
 /**
- * 桌面悬浮收纳盒。
+ * 桌面悬浮收纳盒（单窗口多分区）。
  *
  * 独立无边框透明小窗（第三个渲染入口 desktop.html）：可拖动、缩放、折叠、置顶切换；
- * 条目只保存路径引用（不移动原文件），拖入或用对话框添加，双击打开，× 移出。
- * 状态落盘到 userData/desktop-box.json；关闭按钮只是隐藏，重开应用时 visible 为真才显示。
+ * 窗口内分区堆叠，每个分区自己收条目；条目只保存路径引用（不移动原文件），
+ * 拖入或用对话框添加，双击打开，× 移出。状态落盘到 userData/desktop-box.json；
+ * 关闭按钮只是隐藏，重开应用时 visible 为真才显示。
  */
 
 let stateFile = ''
@@ -45,6 +57,11 @@ export async function init(): Promise<void> {
     state = sanitizeBoxState(null)
   }
   if (state.visible) ensureWindow()
+}
+
+/** 托盘与全局快捷键用：当前是否显示。 */
+export function isVisible(): boolean {
+  return state.visible
 }
 
 function resolveBounds(): { x: number; y: number; width: number; height: number } {
@@ -157,19 +174,34 @@ function saveState(): void {
 }
 
 async function snapshotState(): Promise<DesktopBoxState> {
+  // 所有分区的条目合并成一次解析：图标会合成一个 PowerShell 批次，不按分区各起一轮。
+  const allPaths = state.partitions.flatMap((partition) => partition.items)
+  const resolved = await buildBoxItems(allPaths)
+  let offset = 0
+  const partitions = state.partitions.map((partition) => {
+    const items = resolved.slice(offset, offset + partition.items.length)
+    offset += partition.items.length
+    return { id: partition.id, title: partition.title, items }
+  })
   return {
     title: state.title,
     visible: state.visible,
     collapsed: state.collapsed,
     pinned: state.pinned,
     theme: getTheme(),
-    items: await buildBoxItems(state.items)
+    partitions
   }
 }
 
 async function broadcastState(): Promise<void> {
   if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return
   win.webContents.send(IPC.desktopBoxChanged, await snapshotState())
+}
+
+async function commit(): Promise<DesktopBoxState> {
+  saveState()
+  void broadcastState()
+  return snapshotState()
 }
 
 export async function getState(): Promise<DesktopBoxState> {
@@ -186,22 +218,19 @@ export async function setVisible(input: unknown): Promise<DesktopBoxState> {
     win.hide()
   }
   saveState()
+  refreshTrayMenu()
   void broadcastState()
   return snapshotState()
 }
 
-export async function pick(input: unknown): Promise<DesktopBoxState> {
-  const folders = input === 'folders'
-  const result = await dialog.showOpenDialog({
-    title: folders ? '选择要放进收纳盒的文件夹' : '选择要放进收纳盒的文件',
-    properties: folders ? ['openDirectory', 'multiSelections'] : ['openFile', 'multiSelections']
-  })
-  if (result.canceled || result.filePaths.length === 0) return snapshotState()
-  return add(result.filePaths)
+export async function rename(input: unknown): Promise<DesktopBoxState> {
+  if (typeof input !== 'string') return snapshotState()
+  state.title = sanitizeBoxTitle(input)
+  return commit()
 }
 
-export async function add(input: unknown): Promise<DesktopBoxState> {
-  const list = Array.isArray(input) ? input : []
+function validPaths(rawList: unknown): string[] {
+  const list = Array.isArray(rawList) ? rawList : []
   const valid: string[] = []
   for (const raw of list) {
     if (typeof raw !== 'string') continue
@@ -210,20 +239,80 @@ export async function add(input: unknown): Promise<DesktopBoxState> {
     if (!existsSync(target)) continue
     valid.push(target)
   }
+  return valid
+}
+
+async function addToPartition(paths: string[], partitionId: string): Promise<DesktopBoxState> {
+  const valid = validPaths(paths)
   if (valid.length === 0) throw new Error('没有可添加的文件或文件夹')
-  const merged = addBoxItems(state.items, valid)
-  state.items = merged.items
-  saveState()
-  void broadcastState()
-  return snapshotState()
+  const merged = addItemsToPartition(state.partitions, partitionId, valid)
+  if (merged.added === 0) return snapshotState()
+  state.partitions = merged.partitions
+  return commit()
+}
+
+export async function pick(input: unknown): Promise<DesktopBoxState> {
+  const value = input && typeof input === 'object' ? (input as Record<string, unknown>) : {}
+  const folders = value.kind === 'folders'
+  const partitionId = typeof value.partitionId === 'string' ? value.partitionId : ''
+  const result = await dialog.showOpenDialog({
+    title: folders ? '选择要放进收纳盒的文件夹' : '选择要放进收纳盒的文件',
+    properties: folders ? ['openDirectory', 'multiSelections'] : ['openFile', 'multiSelections']
+  })
+  if (result.canceled || result.filePaths.length === 0) return snapshotState()
+  return addToPartition(result.filePaths, partitionId)
+}
+
+export async function add(input: unknown): Promise<DesktopBoxState> {
+  const value = input && typeof input === 'object' ? (input as Record<string, unknown>) : {}
+  const paths = Array.isArray(value.paths) ? (value.paths as string[]) : []
+  const partitionId = typeof value.partitionId === 'string' ? value.partitionId : ''
+  return addToPartition(paths, partitionId)
 }
 
 export async function remove(input: unknown): Promise<DesktopBoxState> {
   if (typeof input !== 'string' || !input.trim()) throw new Error('缺少路径')
-  state.items = removeBoxItem(state.items, input)
-  saveState()
-  void broadcastState()
-  return snapshotState()
+  state.partitions = removeItemFromPartitions(state.partitions, input)
+  return commit()
+}
+
+export async function moveItem(input: unknown): Promise<DesktopBoxState> {
+  if (!input || typeof input !== 'object') throw new Error('参数无效')
+  const value = input as Partial<DesktopBoxMoveInput>
+  if (typeof value.path !== 'string' || !value.path.trim()) throw new Error('缺少路径')
+  if (typeof value.toPartitionId !== 'string') throw new Error('缺少目标分区')
+  state.partitions = moveBoxItem(state.partitions, {
+    path: value.path,
+    toPartitionId: value.toPartitionId,
+    index: typeof value.index === 'number' && Number.isFinite(value.index) ? value.index : 0
+  })
+  return commit()
+}
+
+export async function sort(input: unknown): Promise<DesktopBoxState> {
+  if (typeof input !== 'string' || !input) throw new Error('缺少分区 id')
+  state.partitions = sortPartitionByName(state.partitions, input)
+  return commit()
+}
+
+export async function createPartition(): Promise<DesktopBoxState> {
+  const result = addPartition(state.partitions)
+  state.partitions = result.partitions
+  return commit()
+}
+
+export async function renamePartitionTitle(input: unknown): Promise<DesktopBoxState> {
+  const value = input && typeof input === 'object' ? (input as Record<string, unknown>) : {}
+  if (typeof value.id !== 'string' || !value.id) throw new Error('缺少分区 id')
+  const title = typeof value.title === 'string' ? value.title : ''
+  state.partitions = renamePartition(state.partitions, value.id, title)
+  return commit()
+}
+
+export async function deletePartition(input: unknown): Promise<DesktopBoxState> {
+  if (typeof input !== 'string' || !input) throw new Error('缺少分区 id')
+  state.partitions = removePartition(state.partitions, input)
+  return commit()
 }
 
 export async function setCollapsed(input: unknown): Promise<DesktopBoxState> {
@@ -266,7 +355,9 @@ export async function setPinned(input: unknown): Promise<DesktopBoxState> {
 export async function openItem(input: unknown): Promise<null> {
   if (typeof input !== 'string' || !input.trim()) throw new Error('缺少路径')
   const target = input.trim()
-  const known = state.items.some((item) => item.toLowerCase() === target.toLowerCase())
+  const known = state.partitions.some((partition) =>
+    partition.items.some((item) => item.toLowerCase() === target.toLowerCase())
+  )
   if (!known) throw new Error('这个条目不在收纳盒里')
   if (!existsSync(target)) throw new Error('文件不存在，可能已被移动或删除')
   const message = await shell.openPath(target)

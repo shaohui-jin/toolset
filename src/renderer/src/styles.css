@@ -632,7 +632,7 @@ h2 {
   flex: 1;
   flex-direction: column;
   align-items: center;
-  padding: 14px 18px 12px;
+  padding: 14px 14px 12px;
 }
 
 .home-inner {
@@ -800,7 +800,11 @@ h2 {
   font-weight: 400;
 }
 
-/* 分组泳道：左侧 3px 分组色竖条 + 分组名，右侧固定 200px 磁贴；按容器宽度自动换列 */
+/*
+ * 分组泳道：左侧 3px 分组色竖条 + 分组名，右侧固定 200px 磁贴；按容器宽度自动换列。
+ * 横向尺寸是按默认 1160 宽倒推的：内边距 14×2 + 标签 76 + 间距 8 + 5×200 + 4×8 = 1144，
+ * 即使出现 8px 滚动条也放得下 5 张卡片；否则 5 个工具的分组会折成两行，首页凭空多出滚动条。
+ */
 .ln-list {
   display: flex;
   flex-direction: column;
@@ -810,7 +814,7 @@ h2 {
 .ln-lane {
   display: flex;
   align-items: stretch;
-  gap: 12px;
+  gap: 8px;
 }
 
 .ln-label {
@@ -843,7 +847,7 @@ h2 {
   display: grid;
   flex: 1;
   grid-template-columns: repeat(auto-fill, 200px);
-  gap: 10px;
+  gap: 10px 8px;
   min-width: 0;
   align-content: start;
 }

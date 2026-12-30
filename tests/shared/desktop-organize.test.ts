@@ -1,9 +1,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  DEFAULT_RULES,
   categoryOf,
   extensionOf,
   isIgnoredDesktopName,
+  normalizeDesktopRules,
   planDesktopMoves,
   uniqueTargetName
 } from '../../src/shared/desktop-organize.ts'
@@ -65,4 +67,44 @@ test('桌面移动计划：只规划散落文件，跳过文件夹/快捷方式/
   assert.ok(planned.skipped.some((item) => item.reason === '文件夹不移动'))
   assert.ok(planned.skipped.some((item) => item.reason === '快捷方式不移动'))
   assert.ok(planned.skipped.some((item) => item.reason === '隐藏或系统文件'))
+})
+
+test('规则配置：自定义扩展名清洗、跨类别去重、空列表回退默认', () => {
+  const rules = normalizeDesktopRules({
+    image: ['.PSD', 'psd', 'png', 'bad ext', '???'],
+    document: ['png', 'pdf'],
+    archive: []
+  })
+  assert.deepEqual(rules.image, ['psd', 'png'])
+  assert.deepEqual(rules.document, ['pdf'])
+  assert.deepEqual(rules.archive, DEFAULT_RULES.archive)
+  assert.deepEqual(rules.media, DEFAULT_RULES.media)
+  assert.deepEqual(rules.installer, DEFAULT_RULES.installer)
+
+  // 把 mp4 挪到图片后，音视频的默认回退里不应再包含 mp4
+  const moved = normalizeDesktopRules({ image: ['png', 'mp4'] })
+  assert.ok(moved.image.includes('mp4'))
+  assert.equal(moved.media.includes('mp4'), false)
+
+  assert.deepEqual(normalizeDesktopRules(null), DEFAULT_RULES)
+
+  assert.equal(categoryOf({ name: 'a.psd', isDir: false, ext: 'psd' }, rules), 'image')
+  assert.equal(categoryOf({ name: 'b.pdf', isDir: false, ext: 'pdf' }, rules), 'document')
+  assert.equal(categoryOf({ name: 'c.png', isDir: false, ext: 'png' }, rules), 'image')
+})
+
+test('移动计划：自定义规则生效', () => {
+  const rules = normalizeDesktopRules({ image: ['psd', 'png'] })
+  const planned = planDesktopMoves(
+    [
+      { name: 'cover.PSD', isDir: false, ext: 'psd' },
+      { name: 'note.txt', isDir: false, ext: 'txt' }
+    ],
+    {},
+    rules
+  )
+  assert.deepEqual(
+    planned.moves.map((move) => `${move.name}:${move.category}`),
+    ['cover.PSD:image', 'note.txt:document']
+  )
 })

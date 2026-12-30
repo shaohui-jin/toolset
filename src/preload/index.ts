@@ -8,7 +8,9 @@ import {
   type DataFileContent,
   type DataTailResult,
   type DesktopApplyResult,
+  type DesktopBoxMoveInput,
   type DesktopBoxState,
+  type DesktopOrganizeConfig,
   type DesktopOverview,
   type DesktopPlan,
   type DesktopUndoResult,
@@ -91,6 +93,8 @@ import {
   type Result,
   type SaveTextInput,
   type SaveTextResult,
+  type SaveXlsxInput,
+  type SaveXlsxResult,
   type ToolsetApi,
   type UpdateState
 } from '../shared/contract'
@@ -143,26 +147,48 @@ const toolset: ToolsetApi = {
   recordSave: (input: RecordSaveInput): Promise<Result<RecordSaveResult>> =>
     ipcRenderer.invoke(IPC.recordSave, input),
 
-  /* 桌面整理：悬浮收纳盒 + 一键归类 */
+  /* 桌面整理：悬浮收纳盒（多分区）+ 一键归类 */
   desktopOverview: (): Promise<Result<DesktopOverview>> => ipcRenderer.invoke(IPC.desktopOverview),
   desktopPlan: (): Promise<Result<DesktopPlan>> => ipcRenderer.invoke(IPC.desktopPlan),
   desktopApply: (): Promise<Result<DesktopApplyResult>> => ipcRenderer.invoke(IPC.desktopApply),
   desktopUndo: (): Promise<Result<DesktopUndoResult>> => ipcRenderer.invoke(IPC.desktopUndo),
+  desktopConfigGet: (): Promise<Result<DesktopOrganizeConfig>> =>
+    ipcRenderer.invoke(IPC.desktopConfigGet),
+  desktopConfigSet: (config: DesktopOrganizeConfig): Promise<Result<DesktopOrganizeConfig>> =>
+    ipcRenderer.invoke(IPC.desktopConfigSet, config),
+  desktopPickOrganizeDir: (): Promise<Result<string | null>> =>
+    ipcRenderer.invoke(IPC.desktopPickOrganizeDir),
   desktopBoxState: (): Promise<Result<DesktopBoxState>> => ipcRenderer.invoke(IPC.desktopBoxState),
   desktopBoxShow: (visible: boolean): Promise<Result<DesktopBoxState>> =>
     ipcRenderer.invoke(IPC.desktopBoxShow, visible),
-  desktopBoxPick: (kind: 'files' | 'folders'): Promise<Result<DesktopBoxState>> =>
-    ipcRenderer.invoke(IPC.desktopBoxPick, kind),
-  desktopBoxAdd: (paths: string[]): Promise<Result<DesktopBoxState>> =>
-    ipcRenderer.invoke(IPC.desktopBoxAdd, paths),
+  desktopBoxRename: (title: string): Promise<Result<DesktopBoxState>> =>
+    ipcRenderer.invoke(IPC.desktopBoxRename, title),
+  desktopBoxPick: (
+    kind: 'files' | 'folders',
+    partitionId: string
+  ): Promise<Result<DesktopBoxState>> =>
+    ipcRenderer.invoke(IPC.desktopBoxPick, { kind, partitionId }),
+  desktopBoxAdd: (paths: string[], partitionId: string): Promise<Result<DesktopBoxState>> =>
+    ipcRenderer.invoke(IPC.desktopBoxAdd, { paths, partitionId }),
   desktopBoxRemove: (path: string): Promise<Result<DesktopBoxState>> =>
     ipcRenderer.invoke(IPC.desktopBoxRemove, path),
+  desktopBoxMoveItem: (input: DesktopBoxMoveInput): Promise<Result<DesktopBoxState>> =>
+    ipcRenderer.invoke(IPC.desktopBoxMoveItem, input),
+  desktopBoxSort: (partitionId: string): Promise<Result<DesktopBoxState>> =>
+    ipcRenderer.invoke(IPC.desktopBoxSort, partitionId),
+  desktopBoxAddPartition: (): Promise<Result<DesktopBoxState>> =>
+    ipcRenderer.invoke(IPC.desktopBoxAddPartition),
+  desktopBoxRenamePartition: (id: string, title: string): Promise<Result<DesktopBoxState>> =>
+    ipcRenderer.invoke(IPC.desktopBoxRenamePartition, { id, title }),
+  desktopBoxRemovePartition: (id: string): Promise<Result<DesktopBoxState>> =>
+    ipcRenderer.invoke(IPC.desktopBoxRemovePartition, id),
   desktopBoxCollapsed: (collapsed: boolean): Promise<Result<DesktopBoxState>> =>
     ipcRenderer.invoke(IPC.desktopBoxCollapsed, collapsed),
   desktopBoxPinned: (pinned: boolean): Promise<Result<DesktopBoxState>> =>
     ipcRenderer.invoke(IPC.desktopBoxPinned, pinned),
   desktopBoxOpen: (path: string): Promise<Result<null>> =>
     ipcRenderer.invoke(IPC.desktopBoxOpen, path),
+  desktopOpenOrganize: (): Promise<Result<null>> => ipcRenderer.invoke(IPC.desktopOpenOrganize),
   desktopPathForFile: (file: unknown): string => {
     try {
       return webUtils.getPathForFile(file as Parameters<typeof webUtils.getPathForFile>[0])
@@ -385,6 +411,8 @@ const toolset: ToolsetApi = {
   copyText: (text: string): Promise<Result<null>> => ipcRenderer.invoke(IPC.copyText, text),
   saveTextFile: (input: SaveTextInput): Promise<Result<SaveTextResult>> =>
     ipcRenderer.invoke(IPC.fileSaveText, input),
+  saveXlsxFile: (input: SaveXlsxInput): Promise<Result<SaveXlsxResult>> =>
+    ipcRenderer.invoke(IPC.fileSaveXlsx, input),
   dataPickFile: (): Promise<Result<DataFileContent | null>> => ipcRenderer.invoke(IPC.dataPickFile),
   dataPickXsd: (): Promise<Result<DataFileContent | null>> => ipcRenderer.invoke(IPC.dataPickXsd),
   dataPickSchema: (): Promise<Result<DataFileContent | null>> =>

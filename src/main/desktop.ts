@@ -5,14 +5,18 @@ import type {
   DesktopCategory,
   DesktopFailed,
   DesktopMove,
+  DesktopOrganizeConfig,
   DesktopOverview,
   DesktopPlan,
+  DesktopRunInfo,
   DesktopSkipped,
   DesktopUndoResult
 } from '../shared/contract.ts'
 import {
   CATEGORY_LABELS,
   CATEGORY_ORDER,
+  DEFAULT_ORGANIZE_CONFIG,
+  DEFAULT_RULES,
   MOVABLE_CATEGORIES,
   ORGANIZE_FOLDER,
   categoryOf,
@@ -66,7 +70,15 @@ function isInside(root: string, target: string): boolean {
   return resolved === base || resolved.startsWith(prefix)
 }
 
-export async function scanDesktop(dir: string): Promise<DesktopScanItem[]> {
+export function resolveOrganizeRoot(
+  dir: string,
+  config: DesktopOrganizeConfig = DEFAULT_ORGANIZE_CONFIG
+): string {
+  const root = resolve(dir)
+  return config.targetDir ? resolve(config.targetDir) : join(root, ORGANIZE_FOLDER)
+}
+
+export async function scanDesktop(dir: string, rules = DEFAULT_RULES): Promise<DesktopScanItem[]> {
   const root = await assertDesktopDir(dir)
   const entries = await readdir(root, { withFileTypes: true })
   const items: DesktopScanItem[] = []
@@ -88,7 +100,7 @@ export async function scanDesktop(dir: string): Promise<DesktopScanItem[]> {
       ext,
       size: isDir ? 0 : info.size,
       mtimeMs: info.mtimeMs,
-      category: categoryOf(classify),
+      category: categoryOf(classify, rules),
       movable: !isDir && !isShortcut && !isIgnoredDesktopName(entry.name)
     })
   }
@@ -99,10 +111,12 @@ export async function scanDesktop(dir: string): Promise<DesktopScanItem[]> {
 }
 
 /** 读取整理目录里各分类文件夹当前已有的文件名（不存在或不是目录时当空）。 */
-async function existingNames(root: string): Promise<Partial<Record<DesktopCategory, string[]>>> {
+async function existingNames(
+  organizeRoot: string
+): Promise<Partial<Record<DesktopCategory, string[]>>> {
   const existing: Partial<Record<DesktopCategory, string[]>> = {}
   for (const category of MOVABLE_CATEGORIES) {
-    const folder = join(root, ORGANIZE_FOLDER, CATEGORY_LABELS[category])
+    const folder = join(organizeRoot, CATEGORY_LABELS[category])
     const info = await stat(folder).catch(() => null)
     if (!info || !info.isDirectory()) continue
     existing[category] = await readdir(folder).catch(() => [])
@@ -115,12 +129,15 @@ function toInputs(scan: DesktopScanItem[]): { name: string; isDir: boolean; ext:
 }
 
 /** 生成移动计划；只读，不建目录、不移动。 */
-export async function planDesktop(dir: string): Promise<DesktopPlan> {
+export async function planDesktop(
+  dir: string,
+  config: DesktopOrganizeConfig = DEFAULT_ORGANIZE_CONFIG
+): Promise<DesktopPlan> {
   const root = await assertDesktopDir(dir)
-  const scan = await scanDesktop(root)
-  const existing = await existingNames(root)
-  const planned = planDesktopMoves(toInputs(scan), existing)
-  const organizeRoot = join(root, ORGANIZE_FOLDER)
+  const organizeRoot = resolveOrganizeRoot(root, config)
+  const scan = await scanDesktop(root, config.rules)
+  const existing = await existingNames(organizeRoot)
+  const planned = planDesktopMoves(toInputs(scan), existing, config.rules)
   const moves: DesktopMove[] = planned.moves.map((move) => ({
     from: join(root, move.name),
     to: join(organizeRoot, CATEGORY_LABELS[move.category], move.targetName),
@@ -137,16 +154,20 @@ async function exists(path: string): Promise<boolean> {
 }
 
 /** 按当前桌面内容重新规划并移动；单个文件失败不影响其它文件。 */
-export async function applyDesktop(dir: string, logFile: string): Promise<DesktopApplyResult> {
+export async function applyDesktop(
+  dir: string,
+  logFile: string,
+  config: DesktopOrganizeConfig = DEFAULT_ORGANIZE_CONFIG
+): Promise<DesktopApplyResult> {
   const root = await assertDesktopDir(dir)
-  const organizeRoot = join(root, ORGANIZE_FOLDER)
+  const organizeRoot = resolveOrganizeRoot(root, config)
   const rootInfo = await stat(organizeRoot).catch(() => null)
   if (rootInfo && !rootInfo.isDirectory()) {
-    throw new Error(`桌面上有同名文件「${ORGANIZE_FOLDER}」，无法创建整理目录`)
+    throw new Error(`整理目录被同名文件占用：${organizeRoot}`)
   }
-  const scan = await scanDesktop(root)
-  const existing = await existingNames(root)
-  const planned = planDesktopMoves(toInputs(scan), existing)
+  const scan = await scanDesktop(root, config.rules)
+  const existing = await existingNames(organizeRoot)
+  const planned = planDesktopMoves(toInputs(scan), existing, config.rules)
   const taken: Partial<Record<DesktopCategory, Set<string>>> = {}
   for (const category of MOVABLE_CATEGORIES) {
     taken[category] = new Set((existing[category] ?? []).map((name) => name.toLowerCase()))
@@ -230,17 +251,23 @@ export async function undoDesktop(dir: string, logFile: string): Promise<Desktop
   return { restored, skipped }
 }
 
-export async function desktopOverview(dir: string, logFile: string): Promise<DesktopOverview> {
+export async function desktopOverview(
+  dir: string,
+  logFile: string,
+  config: DesktopOrganizeConfig = DEFAULT_ORGANIZE_CONFIG
+): Promise<DesktopOverview> {
   const root = await assertDesktopDir(dir)
-  const scan = await scanDesktop(root)
+  const scan = await scanDesktop(root, config.rules)
   const runs = await readRuns(logFile)
-  const last = runs[runs.length - 1]
+  const history: DesktopRunInfo[] = [...runs]
+    .reverse()
+    .map((run) => ({ at: run.at, count: run.moves.length }))
   return {
     dir: root,
-    organizeRoot: join(root, ORGANIZE_FOLDER),
+    organizeRoot: resolveOrganizeRoot(root, config),
     total: scan.length,
     movable: scan.filter((item) => item.movable).length,
-    lastRun: last ? { at: last.at, count: last.moves.length } : null
+    runs: history
   }
 }
 
