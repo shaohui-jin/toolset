@@ -39,6 +39,24 @@ test('识别 JSON：对象和数组都算，Actions 指向格式化', () => {
   assert.equal(detectClipboard('{bad json'), null)
 })
 
+test('识别 XML：能解析的整段 XML 给格式化与数据查看两个动作', () => {
+  const text = '<?xml version="1.0"?><root><item id="1">店铺</item></root>'
+  const hint = detectClipboard(text)
+  assert.ok(hint)
+  assert.equal(hint.kind, 'xml')
+  assert.equal(hint.actions.length, 2)
+  assert.equal(hint.actions[0]!.toolId, 'text')
+  assert.equal(hint.actions[0]!.params?.tool, 'xml-format')
+  assert.equal(hint.actions[1]!.toolId, 'dataview')
+  assert.equal(hint.actions[1]!.params?.text, text)
+  // 标签不完整 / 多根 HTML 片段不算 XML，不打扰人
+  assert.equal(detectClipboard('<div>plain'), null)
+  assert.equal(detectClipboard('<div>a</div><div>b</div>'), null)
+  assert.equal(detectClipboard('<3'), null)
+  // 自闭合单标签是合法 XML
+  assert.equal(detectClipboard('<root/>')?.kind, 'xml')
+})
+
 test('识别链接：网络诊断；带 %XX 时多一个解码动作', () => {
   const plain = detectClipboard('https://example.com:8443/api/v1?a=1')
   assert.ok(plain)

@@ -1096,8 +1096,10 @@ export interface DataFileContent {
 export type TunnelProvider = 'localhost.run' | 'pinggy' | 'custom'
 
 export interface TunnelStartInput {
-  /** 要被暴露的本机端口。 */
-  targetPort: number
+  /** 要暴露的本机端口；和 staticDir 二选一（都提供时优先 staticDir）。 */
+  targetPort?: number
+  /** 要共享给公网的只读目录；填了它就不再转发某个本机端口。 */
+  staticDir?: string
   /** 默认 pinggy：免费档通常比 localhost.run 快；也支持 localhost.run 与 custom。 */
   provider?: TunnelProvider
   /** custom 时的 SSH 目标，如 user@example.com 或 user@example.com:2222。 */
@@ -1109,8 +1111,12 @@ export interface TunnelStartInput {
 }
 
 export interface TunnelSession {
-  /** 被转发的本机端口。 */
-  targetPort: number
+  /** 被转发的本机端口；共享目录模式为 null。 */
+  targetPort: number | null
+  /** 共享目录的绝对路径（目录模式）。 */
+  staticDir?: string
+  /** 共享目录的文件夹名，界面展示用。 */
+  staticName?: string
   /** 本机临时反向代理端口，只监听 127.0.0.1。 */
   proxyPort: number
   provider: TunnelProvider
@@ -1135,7 +1141,7 @@ export type CopyHintStyle = 'card' | 'pill'
 
 /** 复制提示支持的内容类型，与 clipboard-detect 识别出的 kind 一一对应。 */
 export type CopyHintKind =
-  'json' | 'jwt' | 'url' | 'target' | 'path' | 'timestamp' | 'base64' | 'color'
+  'json' | 'xml' | 'jwt' | 'url' | 'target' | 'path' | 'timestamp' | 'base64' | 'color'
 
 /** 界面主题：亮色（默认）或暗色。 */
 export type ThemeMode = 'light' | 'dark'
@@ -1684,6 +1690,8 @@ export interface ToolsetApi {
   dataPickFile: () => Promise<Result<DataFileContent | null>>
   /** 弹出文件选择框读取 XSD 文件，用于校验当前 XML。 */
   dataPickXsd: () => Promise<Result<DataFileContent | null>>
+  /** 弹出文件选择框读取 JSON Schema 文件，用于校验当前 JSON。 */
+  dataPickSchema: () => Promise<Result<DataFileContent | null>>
 
   /* 环境体检：只读汇总，不修任何东西 */
   healthCheck: () => Promise<Result<HealthReport>>
@@ -1697,6 +1705,8 @@ export interface ToolsetApi {
   tunnelStart: (input: TunnelStartInput) => Promise<Result<TunnelSession>>
   tunnelStop: () => Promise<Result<null>>
   tunnelStatus: () => Promise<Result<TunnelSession | null>>
+  /** 弹出文件夹选择框，返回选中的目录路径（取消返回 null）。 */
+  tunnelPickDir: () => Promise<Result<string | null>>
 
   /* 设置与复制提示 */
   settingsGet: () => Promise<Result<Settings>>
@@ -1902,12 +1912,14 @@ export const IPC = {
   fileSaveText: 'file:save-text',
   dataPickFile: 'data:pick-file',
   dataPickXsd: 'data:pick-xsd',
+  dataPickSchema: 'data:pick-schema',
   healthCheck: 'health:check',
   healthSnapshot: 'health:snapshot',
   netDiag: 'net:diag',
   tunnelStart: 'tunnel:start',
   tunnelStop: 'tunnel:stop',
   tunnelStatus: 'tunnel:status',
+  tunnelPickDir: 'tunnel:pick-dir',
   settingsGet: 'settings:get',
   settingsSet: 'settings:set',
   shortcutsStatus: 'shortcuts:status',

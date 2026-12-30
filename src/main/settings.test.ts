@@ -13,6 +13,7 @@ import { defaultShortcuts } from '../shared/shortcuts.ts'
 
 const ALL_KINDS = {
   json: true,
+  xml: true,
   jwt: true,
   url: true,
   target: true,
@@ -31,7 +32,7 @@ const DEFAULTS: Settings = {
   shortcuts: defaultShortcuts()
 }
 
-test('默认亮色主题、所有开关与支持内容都是开的：复制提示开、卡片样式、八项全选', () => {
+test('默认亮色主题、所有开关与支持内容都是开的：复制提示开、卡片样式、九项全选', () => {
   assert.deepEqual(DEFAULT_SETTINGS, DEFAULTS)
   assert.deepEqual(sanitizeSettings(null), DEFAULTS)
   assert.deepEqual(sanitizeSettings(undefined), DEFAULTS)

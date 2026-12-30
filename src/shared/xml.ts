@@ -599,6 +599,51 @@ function formatElement(element: XmlElement, depth: number): string {
   return `${pad}${open}>\n${inner}\n${pad}</${element.name}>`
 }
 
+function compactNode(node: XmlNode): string {
+  if (node.type === 'text') return escapeXmlText(node.value)
+  if (node.type === 'cdata') return `<![CDATA[${node.value}]]>`
+  if (node.type === 'comment') return `<!--${node.value}-->`
+  if (node.type === 'pi') return `<?${node.target}${node.value ? ` ${node.value}` : ''}?>`
+  const open = `<${node.name}${serializeAttributes(node)}`
+  const hasElementChild = node.children.some((child) => child.type === 'element')
+  const children: XmlNode[] = []
+  for (const child of node.children) {
+    if (child.type === 'text') {
+      if (hasElementChild) {
+        // 元素之间用于排版的纯空白文本去掉
+        if (child.value.trim() !== '') children.push(child)
+      } else {
+        // 叶子元素的文本去掉首尾排版空白
+        const trimmed = child.value.trim()
+        if (trimmed !== '') children.push({ ...child, value: trimmed })
+      }
+    } else {
+      children.push(child)
+    }
+  }
+  if (children.length === 0) return `${open}/>`
+  return `${open}>${children.map(compactNode).join('')}</${node.name}>`
+}
+
+/** 压缩输出：去掉排版空白，保留声明、注释与处理指令。 */
+export function minifyXmlDocument(doc: XmlDocument): string {
+  const parts: string[] = []
+  if (doc.declaration) {
+    const attrs = [`version="${escapeXmlAttribute(doc.declaration.version)}"`]
+    if (doc.declaration.encoding) {
+      attrs.push(`encoding="${escapeXmlAttribute(doc.declaration.encoding)}"`)
+    }
+    if (doc.declaration.standalone) {
+      attrs.push(`standalone="${escapeXmlAttribute(doc.declaration.standalone)}"`)
+    }
+    parts.push(`<?xml ${attrs.join(' ')}?>`)
+  }
+  for (const node of doc.prolog) parts.push(compactNode(node))
+  parts.push(compactNode(doc.root))
+  for (const node of doc.epilog) parts.push(compactNode(node))
+  return parts.join('')
+}
+
 /** 格式化输出（复制用）：保留声明与根外的注释 / 处理指令。 */
 export function formatXmlDocument(doc: XmlDocument): string {
   const lines: string[] = []

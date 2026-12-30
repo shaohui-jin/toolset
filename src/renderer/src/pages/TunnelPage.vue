@@ -69,6 +69,9 @@ interface Candidate {
 }
 
 const targetPort = ref('')
+const mode = ref<'port' | 'dir'>('port')
+const staticDir = ref('')
+const pickingDir = ref(false)
 const provider = ref<TunnelProvider>(savedProvider())
 const customTarget = ref('')
 const customRemotePort = ref('')
@@ -154,14 +157,36 @@ function beginPolling(): void {
   }, 3000)
 }
 
+async function pickDir(): Promise<void> {
+  if (pickingDir.value) return
+  clearMessages()
+  pickingDir.value = true
+  const result = await window.toolset.tunnelPickDir()
+  pickingDir.value = false
+  if (!result.ok) {
+    error.value = result.error
+    return
+  }
+  if (result.data) staticDir.value = result.data
+}
+
 async function start(): Promise<void> {
   if (starting.value) return
   clearMessages()
-  const raw = targetPort.value.trim()
-  const port = Number(raw)
-  if (!raw || !Number.isInteger(port) || port < 1 || port > 65535) {
-    error.value = '请输入 1–65535 之间的端口号'
-    return
+  const isDir = mode.value === 'dir'
+  let port = 0
+  if (isDir) {
+    if (!staticDir.value) {
+      error.value = '请选择要共享的文件夹'
+      return
+    }
+  } else {
+    const raw = targetPort.value.trim()
+    port = Number(raw)
+    if (!raw || !Number.isInteger(port) || port < 1 || port > 65535) {
+      error.value = '请输入 1–65535 之间的端口号'
+      return
+    }
   }
   if (provider.value === 'custom' && !customTarget.value.trim()) {
     error.value = '请填写自定义 SSH 目标，例如 user@example.com'
@@ -170,7 +195,7 @@ async function start(): Promise<void> {
   starting.value = true
   const remotePortText = customRemotePort.value.trim()
   const result = await window.toolset.tunnelStart({
-    targetPort: port,
+    ...(isDir ? { staticDir: staticDir.value } : { targetPort: port }),
     provider: provider.value,
     customTarget: customTarget.value,
     customRemotePort: remotePortText ? Number(remotePortText) : undefined,
@@ -182,7 +207,7 @@ async function start(): Promise<void> {
     return
   }
   session.value = result.data
-  targetPort.value = String(port)
+  if (result.data.targetPort !== null) targetPort.value = String(result.data.targetPort)
   beginPolling()
 }
 
@@ -197,7 +222,13 @@ async function stop(): Promise<void> {
     return
   }
   endPolling()
-  if (session.value) targetPort.value = String(session.value.targetPort)
+  if (session.value) {
+    if (session.value.targetPort !== null) targetPort.value = String(session.value.targetPort)
+    if (session.value.staticDir) {
+      mode.value = 'dir'
+      staticDir.value = session.value.staticDir
+    }
+  }
   session.value = null
   notice.value = '已停止隧道'
   void loadPorts()
@@ -233,7 +264,11 @@ onMounted(async () => {
   if (status.ok && status.data) {
     session.value = status.data
     provider.value = status.data.provider
-    targetPort.value = String(status.data.targetPort)
+    if (status.data.targetPort !== null) targetPort.value = String(status.data.targetPort)
+    if (status.data.staticDir) {
+      mode.value = 'dir'
+      staticDir.value = status.data.staticDir
+    }
     beginPolling()
   }
   await loadPorts()
@@ -247,10 +282,16 @@ onBeforeUnmount(endPolling)
     <PageHead
       icon="tunnel"
       title="SSH 隧道"
-      sub="把本机跑着的端口通过 SSH 反向隧道暴露到公网，手机用流量也能扫码打开；不用改项目配置，停止即关闭。"
+      sub="把本机端口或一个文件夹通过 SSH 反向隧道暴露到公网，手机用流量也能扫码打开；不用改项目配置，停止即关闭。"
     >
       <template #actions>
-        <button class="ghost" type="button" :disabled="loadingPorts" @click="refreshPorts">
+        <button
+          v-if="mode === 'port'"
+          class="ghost"
+          type="button"
+          :disabled="loadingPorts"
+          @click="refreshPorts"
+        >
           {{ loadingPorts ? '刷新中' : '刷新端口' }}
         </button>
       </template>
@@ -262,7 +303,8 @@ onBeforeUnmount(endPolling)
     <div v-if="session" class="tunnel-card">
       <div class="tunnel-head">
         <span class="badge tunnel-on">运行中</span>
-        <b>本机 {{ session.targetPort }}</b>
+        <b v-if="session.staticDir">目录 {{ session.staticName || session.staticDir }}</b>
+        <b v-else>本机 {{ session.targetPort }}</b>
         <span class="tunnel-arrow">→</span>
         <span>公网（{{ PROVIDER_LABEL[session.provider] }}）</span>
         <span class="tunnel-grow" />
@@ -285,14 +327,25 @@ onBeforeUnmount(endPolling)
             <span class="meta">临时地址 · 停止后立即失效</span>
           </div>
           <p class="meta">
-            链接对公网可见，只转发这一个本机端口；其他人拿到链接也能打开，演示完记得停止。
+            {{
+              session.staticDir
+                ? '只读共享这一个目录；链接对公网可见，其他人拿到链接也能打开，用完记得停止。'
+                : '链接对公网可见，只转发这一个本机端口；其他人拿到链接也能打开，演示完记得停止。'
+            }}
           </p>
         </div>
       </div>
     </div>
 
     <div v-else class="tunnel-card tunnel-setup">
-      <div class="tunnel-form">
+      <div class="seg tunnel-mode" role="group" aria-label="共享内容">
+        <button type="button" :aria-pressed="mode === 'port'" @click="mode = 'port'">
+          本机端口
+        </button>
+        <button type="button" :aria-pressed="mode === 'dir'" @click="mode = 'dir'">共享目录</button>
+      </div>
+
+      <div v-if="mode === 'port'" class="tunnel-form">
         <label class="tunnel-label" for="tunnel-target-port">要暴露的本机端口</label>
         <input
           id="tunnel-target-port"
@@ -308,10 +361,23 @@ onBeforeUnmount(endPolling)
           {{ starting ? '正在建立隧道…' : '开启隧道' }}
         </button>
       </div>
+      <div v-else class="tunnel-dir">
+        <button class="ghost" type="button" :disabled="pickingDir" @click="pickDir">
+          {{ pickingDir ? '选择中…' : '选择文件夹' }}
+        </button>
+        <code class="tunnel-dir-path" :title="staticDir">{{ staticDir || '未选择文件夹' }}</code>
+        <button
+          class="ghost primary"
+          type="button"
+          :disabled="starting || !staticDir"
+          @click="start"
+        >
+          {{ starting ? '正在建立隧道…' : '开启隧道' }}
+        </button>
+      </div>
       <p class="hint">
         用系统自带 ssh
-        建隧道，无需装客户端；首次连接自动接受主机指纹。免费中继在境外，首屏会慢一些，构建后的页面比
-        dev server 快很多；停止或重启会换新地址。
+        建隧道，无需装客户端；首次连接自动接受主机指纹。免费中继在境外，首屏会慢一些；共享目录会临时起一个只读静态服务（目录浏览、常见文件类型、Range），停止后立即关闭。
       </p>
 
       <div class="tunnel-providers">
@@ -360,7 +426,7 @@ onBeforeUnmount(endPolling)
         </p>
       </div>
 
-      <div class="tunnel-cands">
+      <div v-if="mode === 'port'" class="tunnel-cands">
         <div class="tunnel-cands-head">
           <b>正在监听的开发端口</b>
           <span class="meta">{{ candidates.length }} 个</span>
@@ -510,6 +576,34 @@ onBeforeUnmount(endPolling)
 
 .tunnel-setup .hint {
   margin: 8px 0 0;
+}
+
+.tunnel-mode {
+  margin-bottom: 12px;
+}
+
+.tunnel-dir {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.tunnel-dir-path {
+  flex: 1;
+  min-width: 180px;
+  padding: 6px 10px;
+  overflow: hidden;
+  border: 1px dashed var(--line-2);
+  border-radius: 6px;
+  background: var(--bg-1);
+  color: var(--muted);
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-size: var(--fs-meta);
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: text;
 }
 
 .tunnel-providers {

@@ -962,6 +962,7 @@ function registerIpc(): void {
   /* ---- 环境体检：只读汇总；网络诊断：DNS / TCP / TLS ---- */
   handle(IPC.dataPickFile, async () => dataFile.pickDataFile())
   handle(IPC.dataPickXsd, async () => dataFile.pickXsdFile())
+  handle(IPC.dataPickSchema, async () => dataFile.pickSchemaFile())
   handle(IPC.healthCheck, async () => health.check())
   handle(IPC.healthSnapshot, async () => envSnapshot.collect())
   handle(IPC.netDiag, async (payload) => network.diagnose(payload))
@@ -973,6 +974,13 @@ function registerIpc(): void {
     return null
   })
   handle(IPC.tunnelStatus, async () => sshTunnel.status())
+  handle(IPC.tunnelPickDir, async () => {
+    const picked = await dialog.showOpenDialog({
+      title: '选择要共享的文件夹',
+      properties: ['openDirectory']
+    })
+    return picked.canceled || picked.filePaths.length === 0 ? null : picked.filePaths[0]!
+  })
 
   /* ---- 系统视图：列表只读；已装软件可启动官方卸载程序 ---- */
   handle(IPC.sysServices, async () => sysview.services())

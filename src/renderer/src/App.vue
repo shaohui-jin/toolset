@@ -47,6 +47,7 @@ const settings = ref<Settings>({
   copyHintStyle: 'card',
   copyHintKinds: {
     json: true,
+    xml: true,
     jwt: true,
     url: true,
     target: true,

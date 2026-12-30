@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import http from 'node:http'
 import net from 'node:net'
 import { gunzipSync, gzipSync } from 'node:zlib'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import {
   buildTunnelArgs,
   explainSshError,
@@ -441,6 +443,19 @@ test('start：非法输入与服务未启动时直接拒绝，不残留状态', 
     () => start({ targetPort: port, provider: 'localhost.run' }),
     /没有服务在监听/
   )
+  await stop()
+  assert.equal(status(), null)
+})
+
+test('start：共享目录不存在或不是目录时拒绝', async () => {
+  const missing = join(tmpdir(), `toolset-no-such-dir-${Date.now()}-${Math.random()}`)
+  await assert.rejects(() => start({ staticDir: missing }), /目录不存在或不是文件夹/)
+  // 共享目录模式不要求填端口，但仍会校验服务商相关的自定义参数
+  await assert.rejects(
+    () => start({ staticDir: missing, provider: 'custom', customTarget: '-oProxy=x' }),
+    /user@host/
+  )
+  await assert.rejects(() => start({ staticDir: missing, provider: 'nope' }), /不支持的隧道服务/)
   await stop()
   assert.equal(status(), null)
 })

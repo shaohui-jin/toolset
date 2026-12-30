@@ -79,6 +79,17 @@ body {
   letter-spacing: -0.02em;
 }
 
+.hint-card[data-kind='xml'] .hint-badge {
+  background: #e2f4f1;
+  color: #0d6b63;
+  font-size: 10px;
+}
+
+.hint-card[data-theme='dark'][data-kind='xml'] .hint-badge {
+  background: rgba(45, 178, 166, 0.18);
+  color: #83e0d6;
+}
+
 .hint-card[data-kind='jwt'] .hint-badge {
   background: #f1ebfa;
   color: #5b3a99;

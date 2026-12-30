@@ -4,12 +4,13 @@
  * 纯函数，不引 electron 也不读剪贴板：输入当前剪贴板文本，
  * 输出一行摘要和可执行的快捷动作（跳去对应工具 / 直接打开位置 / 复制文本）。
  *
- * 识别八种一眼能认出的形态：JWT、JSON、http(s) 链接、host:port、
+ * 识别九种一眼能认出的形态：JWT、JSON、XML、http(s) 链接、host:port、
  * Windows 路径、时间戳、颜色值、Base64。规则宁可漏报不误报，
  * 认不出就返回 null，不在首页打扰人。
  */
 
 import type { CopyHintKind } from './contract'
+import { parseXml } from './xml.ts'
 
 export interface ClipAction {
   label: string
@@ -90,6 +91,18 @@ function isJsonObject(text: string): boolean {
   try {
     const value = JSON.parse(trimmed) as unknown
     return value !== null && typeof value === 'object'
+  } catch {
+    return false
+  }
+}
+
+/** 像 XML 且能真正解析通过：只有一份结构，避免把 HTML 片段或普通尖括号文本当 XML。 */
+function isXmlSnippet(text: string): boolean {
+  if (text.length < 4 || text.length > MAX_LEN) return false
+  if (!/^<[A-Za-z_?!]/.test(text)) return false
+  try {
+    parseXml(text)
+    return true
   } catch {
     return false
   }
@@ -192,6 +205,19 @@ export function detectClipboard(raw: string): ClipHint | null {
       shortTitle: 'JSON · 可格式化',
       preview: previewOf(text),
       actions: [{ label: '格式化 JSON', toolId: 'text', params: { tool: 'json-format', text } }]
+    }
+  }
+
+  if (isXmlSnippet(text)) {
+    return {
+      kind: 'xml',
+      title: '剪贴板里是一段 XML',
+      shortTitle: 'XML · 可查看',
+      preview: previewOf(text),
+      actions: [
+        { label: '格式化 XML', toolId: 'text', params: { tool: 'xml-format', text } },
+        { label: '在数据查看中打开', toolId: 'dataview', params: { text } }
+      ]
     }
   }
 

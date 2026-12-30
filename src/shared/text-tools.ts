@@ -5,6 +5,8 @@
  * YAML / TOML 只覆盖常见写法：映射、列表、标量。认不出就报错，不猜。
  */
 
+import { formatXmlDocument, minifyXmlDocument, parseXml } from './xml.ts'
+
 export type TextToolId =
   | 'json-format'
   | 'json-minify'
@@ -13,6 +15,8 @@ export type TextToolId =
   | 'json-toml'
   | 'toml-json'
   | 'json-ts'
+  | 'xml-format'
+  | 'xml-minify'
   | 'base64-encode'
   | 'base64-decode'
   | 'url-encode'
@@ -102,6 +106,22 @@ export const TEXT_TOOLS: TextToolDef[] = [
     hint: '生成 TypeScript 类型',
     placeholder: '{"id":1,"name":"店铺"}',
     action: '生成'
+  },
+  {
+    id: 'xml-format',
+    group: 'XML',
+    name: 'XML 格式化',
+    hint: '缩进展开，报错带行列号',
+    placeholder: '<root><item id="1">店铺</item></root>',
+    action: '格式化'
+  },
+  {
+    id: 'xml-minify',
+    group: 'XML',
+    name: 'XML 压缩',
+    hint: '去掉多余空白',
+    placeholder: '<root>\n  <item id="1">店铺</item>\n</root>',
+    action: '压缩'
   },
   {
     id: 'base64-encode',
@@ -1070,6 +1090,10 @@ export function runTextTool(id: TextToolId, input: TextToolInput): TextToolResul
       return { output: JSON.stringify(parseToml(text), null, 2) }
     case 'json-ts':
       return { output: jsonToTs(text) }
+    case 'xml-format':
+      return { output: formatXmlDocument(parseXml(text)) }
+    case 'xml-minify':
+      return { output: minifyXmlDocument(parseXml(text)) }
     case 'base64-encode':
       return { output: encodeBase64(text) }
     case 'base64-decode':

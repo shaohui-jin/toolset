@@ -57,3 +57,16 @@ export async function pickXsdFile(): Promise<DataFileContent | null> {
   if (result.canceled || result.filePaths.length === 0) return null
   return readDataFile(result.filePaths[0]!)
 }
+
+export async function pickSchemaFile(): Promise<DataFileContent | null> {
+  const result = await dialog.showOpenDialog({
+    title: '选择 JSON Schema 文件',
+    properties: ['openFile'],
+    filters: [
+      { name: 'JSON Schema', extensions: ['json'] },
+      { name: '所有文件', extensions: ['*'] }
+    ]
+  })
+  if (result.canceled || result.filePaths.length === 0) return null
+  return readDataFile(result.filePaths[0]!)
+}

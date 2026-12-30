@@ -1,7 +1,8 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, writeFileSync } from 'node:fs'
+import { stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import type { TunnelProvider, TunnelSession, TunnelStartInput } from '../shared/contract'
 import {
   buildTunnelArgs,
@@ -13,6 +14,7 @@ import {
   type ParsedCustomTarget
 } from '../shared/tunnel.ts'
 import { startProxy, type ProxyHandle } from './tunnel-proxy.ts'
+import { startStaticServer, type StaticServerHandle } from './static-server.ts'
 
 /**
  * SSH 隧道预览：用系统自带 ssh 的反向转发把本机端口暴露到公网。
@@ -27,7 +29,8 @@ const URL_TIMEOUT_MS = 30_000
 const CUSTOM_URL_GRACE_MS = 1_500
 
 interface NormalizedStart {
-  targetPort: number
+  targetPort: number | null
+  staticDir: string | null
   provider: TunnelProvider
   custom?: ParsedCustomTarget
   customRemotePort: number
@@ -36,11 +39,13 @@ interface NormalizedStart {
 
 interface ActiveTunnel {
   session: TunnelSession
+  staticDir: string | null
   custom?: ParsedCustomTarget
   customRemotePort: number
   customUrl: string
   child: ChildProcess
   proxy: ProxyHandle
+  staticServer: StaticServerHandle | null
 }
 
 let state: ActiveTunnel | null = null
@@ -57,15 +62,18 @@ function normalizeStart(input: unknown): NormalizedStart {
   const raw = (
     typeof input === 'object' && input !== null ? input : {}
   ) as Partial<TunnelStartInput>
-  const targetPort = parsePort(raw.targetPort)
+  const staticDir = typeof raw.staticDir === 'string' ? raw.staticDir.trim() : ''
+  const targetPort = staticDir ? null : parsePort(raw.targetPort)
   let provider: TunnelProvider = 'pinggy'
   if (raw.provider !== undefined) {
     if (!PROVIDERS.includes(raw.provider)) throw new Error('不支持的隧道服务')
     provider = raw.provider
   }
+  let custom: ParsedCustomTarget | undefined
+  let customRemotePort = 80
+  let customUrl = ''
   if (provider === 'custom') {
-    const custom = parseCustomTarget(typeof raw.customTarget === 'string' ? raw.customTarget : '')
-    let customRemotePort = 80
+    custom = parseCustomTarget(typeof raw.customTarget === 'string' ? raw.customTarget : '')
     if (raw.customRemotePort !== undefined && raw.customRemotePort !== null) {
       const value = Number(raw.customRemotePort)
       if (!Number.isInteger(value) || value < 1 || value > 65535) {
@@ -73,10 +81,16 @@ function normalizeStart(input: unknown): NormalizedStart {
       }
       customRemotePort = value
     }
-    const customUrl = normalizeCustomUrl(typeof raw.customUrl === 'string' ? raw.customUrl : '')
-    return { targetPort, provider, custom, customRemotePort, customUrl }
+    customUrl = normalizeCustomUrl(typeof raw.customUrl === 'string' ? raw.customUrl : '')
   }
-  return { targetPort, provider, customRemotePort: 80, customUrl: '' }
+  return {
+    targetPort,
+    staticDir: staticDir || null,
+    provider,
+    custom,
+    customRemotePort,
+    customUrl
+  }
 }
 
 function sameCustom(a?: ParsedCustomTarget, b?: ParsedCustomTarget): boolean {
@@ -222,6 +236,7 @@ export async function start(input: unknown): Promise<TunnelSession> {
   if (
     state &&
     state.session.targetPort === target.targetPort &&
+    state.staticDir === target.staticDir &&
     state.session.provider === target.provider &&
     sameCustom(state.custom, target.custom) &&
     state.customRemotePort === target.customRemotePort &&
@@ -231,9 +246,23 @@ export async function start(input: unknown): Promise<TunnelSession> {
   }
   await stop()
 
-  const proxy = await startProxy(target.targetPort)
+  let staticServer: StaticServerHandle | null = null
+  let staticDir: string | null = null
+  let proxy: ProxyHandle | null = null
   let child: ChildProcess | null = null
   try {
+    if (target.staticDir) {
+      const info = await stat(target.staticDir).catch(() => null)
+      if (!info || !info.isDirectory()) {
+        throw new Error(`目录不存在或不是文件夹：${target.staticDir}`)
+      }
+      staticDir = resolve(target.staticDir)
+      staticServer = await startStaticServer(staticDir)
+    }
+
+    const proxyTargetPort = staticServer ? staticServer.port : target.targetPort!
+    proxy = await startProxy(proxyTargetPort)
+
     const sshPath = resolveSshPath()
     if (!sshPath) {
       throw new Error('没有找到 ssh.exe，请先在 Windows「可选功能」里启用 OpenSSH 客户端')
@@ -250,25 +279,33 @@ export async function start(input: unknown): Promise<TunnelSession> {
       env: tunnelEnv(target.provider)
     })
     const url = await waitForTunnelUrl(child, target.provider, target.customUrl)
+    const session: TunnelSession = {
+      targetPort: target.targetPort,
+      proxyPort: proxy.port,
+      provider: target.provider,
+      url,
+      startedAt: Date.now()
+    }
+    if (staticDir) {
+      session.staticDir = staticDir
+      session.staticName = basename(staticDir)
+    }
     const active: ActiveTunnel = {
-      session: {
-        targetPort: target.targetPort,
-        proxyPort: proxy.port,
-        provider: target.provider,
-        url,
-        startedAt: Date.now()
-      },
+      session,
+      staticDir,
       custom: target.custom,
       customRemotePort: target.customRemotePort,
       customUrl: target.customUrl,
       child,
-      proxy
+      proxy,
+      staticServer
     }
     state = active
     child.on('exit', () => {
       if (state === active) {
         state = null
-        void proxy.close()
+        void proxy?.close()
+        if (staticServer) void staticServer.close()
       }
     })
     return active.session
@@ -280,7 +317,8 @@ export async function start(input: unknown): Promise<TunnelSession> {
         /* 已经退出 */
       }
     }
-    await proxy.close()
+    if (proxy) await proxy.close()
+    if (staticServer) await staticServer.close()
     throw error
   }
 }
@@ -300,6 +338,7 @@ export async function stop(): Promise<void> {
     /* 已经退出 */
   }
   await active.proxy.close()
+  if (active.staticServer) await active.staticServer.close()
 }
 
 export function status(): TunnelSession | null {

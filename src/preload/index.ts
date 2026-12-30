@@ -339,6 +339,8 @@ const toolset: ToolsetApi = {
     ipcRenderer.invoke(IPC.fileSaveText, input),
   dataPickFile: (): Promise<Result<DataFileContent | null>> => ipcRenderer.invoke(IPC.dataPickFile),
   dataPickXsd: (): Promise<Result<DataFileContent | null>> => ipcRenderer.invoke(IPC.dataPickXsd),
+  dataPickSchema: (): Promise<Result<DataFileContent | null>> =>
+    ipcRenderer.invoke(IPC.dataPickSchema),
   healthCheck: (): Promise<Result<HealthReport>> => ipcRenderer.invoke(IPC.healthCheck),
   healthSnapshot: (): Promise<Result<string>> => ipcRenderer.invoke(IPC.healthSnapshot),
   netDiag: (target: string): Promise<Result<NetDiagnosis>> =>
@@ -347,6 +349,7 @@ const toolset: ToolsetApi = {
     ipcRenderer.invoke(IPC.tunnelStart, input),
   tunnelStop: (): Promise<Result<null>> => ipcRenderer.invoke(IPC.tunnelStop),
   tunnelStatus: (): Promise<Result<TunnelSession | null>> => ipcRenderer.invoke(IPC.tunnelStatus),
+  tunnelPickDir: (): Promise<Result<string | null>> => ipcRenderer.invoke(IPC.tunnelPickDir),
 
   /* 设置与复制提示 */
   settingsGet: (): Promise<Result<Settings>> => ipcRenderer.invoke(IPC.settingsGet),

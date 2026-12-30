@@ -16,6 +16,7 @@ const rootEl = ref<HTMLElement | null>(null)
 
 const BADGES: Record<CopyHintPayload['kind'], string> = {
   json: '{ }',
+  xml: 'XML',
   jwt: 'JWT',
   url: 'URL',
   target: '主机',

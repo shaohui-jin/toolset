@@ -54,6 +54,7 @@ const STYLE_OPTIONS: { id: CopyHintStyle; name: string; desc: string }[] = [
 /** 复制提示支持的内容类型；界面逐项列出，默认全部勾选开启。 */
 const HINT_KINDS: { id: CopyHintKind; name: string; desc: string }[] = [
   { id: 'json', name: 'JSON', desc: '格式化 JSON' },
+  { id: 'xml', name: 'XML', desc: '格式化 XML / 数据查看' },
   { id: 'jwt', name: 'JWT', desc: '解码，只显示前缀' },
   { id: 'url', name: 'http(s) 链接', desc: '网络诊断，含解码 URL' },
   { id: 'target', name: 'host:port', desc: '网络诊断' },

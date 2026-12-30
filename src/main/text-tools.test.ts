@@ -15,6 +15,22 @@ test('命名转换给出四种写法', () => {
   assert.match(result.output, /shop-order-id/)
 })
 
+test('XML 格式化与压缩', () => {
+  const formatted = runTextTool('xml-format', {
+    text: '<?xml version="1.0"?><root><item id="1">店铺</item><empty/></root>'
+  }).output
+  assert.match(
+    formatted,
+    /^<\?xml version="1.0"\?>\n<root>\n {2}<item id="1">店铺<\/item>\n {2}<empty\/>\n<\/root>\n$/
+  )
+
+  const minified = runTextTool('xml-minify', {
+    text: '<root>\n  <item>\n    店铺\n  </item>\n  <empty/>\n</root>'
+  }).output
+  assert.match(minified, /^<root><item>店铺<\/item><empty\/><\/root>$/)
+  assert.throws(() => runTextTool('xml-format', { text: '<root><item></root>' }), /不匹配/)
+})
+
 test('字符数和 UTF-8 字节分开', () => {
   const result = runTextTool('text-count', { text: '店铺' })
   assert.match(result.output, /字符数：2/)

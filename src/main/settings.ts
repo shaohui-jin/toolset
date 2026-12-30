@@ -11,6 +11,7 @@ import { defaultShortcuts, mergeShortcuts, sanitizeShortcuts } from '../shared/s
 /** 复制提示支持的内容类型；默认全部勾选开启。 */
 const HINT_KINDS: CopyHintKind[] = [
   'json',
+  'xml',
   'jwt',
   'url',
   'target',
@@ -23,6 +24,7 @@ const HINT_KINDS: CopyHintKind[] = [
 function allHintKinds(): Record<CopyHintKind, boolean> {
   return {
     json: true,
+    xml: true,
     jwt: true,
     url: true,
     target: true,

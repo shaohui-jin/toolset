@@ -26,11 +26,18 @@ const outputEl = ref<HTMLElement | null>(null)
 
 const tool = computed(() => TEXT_TOOLS.find((item) => item.id === toolId.value) ?? TEXT_TOOLS[0]!)
 
-/** 输出是 JSON 且可以直接进树形查看的几个工具。 */
-const JSON_VIEW_TOOLS: TextToolId[] = ['json-format', 'json-minify', 'yaml-json', 'toml-json']
+/** 输出是 JSON / XML 且可以直接进树形查看的几个工具。 */
+const VIEW_TOOLS: TextToolId[] = [
+  'json-format',
+  'json-minify',
+  'yaml-json',
+  'toml-json',
+  'xml-format',
+  'xml-minify'
+]
 
 const canOpenInViewer = computed(
-  () => output.value.trim() !== '' && JSON_VIEW_TOOLS.includes(toolId.value)
+  () => output.value.trim() !== '' && VIEW_TOOLS.includes(toolId.value)
 )
 
 function openInViewer(): void {

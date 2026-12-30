@@ -20,6 +20,11 @@ import {
   type JsonKind
 } from '../../../shared/data-viewer'
 import {
+  generateJsonSchemaText,
+  validateJsonSchema,
+  type JsonSchemaValidationResult
+} from '../../../shared/json-schema'
+import {
   buildXmlIndex,
   childElements,
   elementText,
@@ -109,6 +114,11 @@ const csvQuery = ref('')
 const csvSort = ref<{ column: number; dir: 'asc' | 'desc' } | null>(null)
 const csvPage = ref(0)
 
+const schemaName = ref<string | null>(null)
+const schemaResult = shallowRef<JsonSchemaValidationResult | null>(null)
+const schemaError = ref<string | null>(null)
+const schemaLoading = ref(false)
+
 const xmlDoc = shallowRef<XmlDocument | null>(null)
 const xmlError = ref<string | null>(null)
 const xmlExpanded = ref<Set<string>>(new Set())
@@ -157,6 +167,10 @@ function resetView(): void {
   csvQuery.value = ''
   csvSort.value = null
   csvPage.value = 0
+  schemaName.value = null
+  schemaResult.value = null
+  schemaError.value = null
+  schemaLoading.value = false
   xmlDoc.value = null
   xmlError.value = null
   xmlExpanded.value = new Set()
@@ -416,6 +430,41 @@ function collapseJson(): void {
 function copyFormattedJson(): void {
   if (!jsonReady.value) return
   void copyToClipboard(JSON.stringify(jsonValue.value, null, 2), '格式化 JSON')
+}
+
+function copyGeneratedSchema(): void {
+  if (!jsonReady.value) return
+  void copyToClipboard(generateJsonSchemaText(jsonValue.value), 'JSON Schema')
+}
+
+async function pickSchema(): Promise<void> {
+  if (!jsonReady.value || schemaLoading.value) return
+  clearMessages()
+  schemaError.value = null
+  schemaLoading.value = true
+  const result = await window.toolset.dataPickSchema()
+  schemaLoading.value = false
+  if (!result.ok) {
+    schemaError.value = result.error
+    return
+  }
+  if (!result.data) return
+  schemaName.value = result.data.name
+  let schema: unknown
+  try {
+    schema = JSON.parse(result.data.content) as unknown
+  } catch (caught) {
+    schemaResult.value = null
+    schemaError.value = `Schema 解析失败：${caught instanceof Error ? caught.message : '不是合法 JSON'}`
+    return
+  }
+  schemaResult.value = validateJsonSchema(schema, jsonValue.value)
+}
+
+function clearSchema(): void {
+  schemaName.value = null
+  schemaResult.value = null
+  schemaError.value = null
 }
 
 /* ---------- XML 树、搜索、XPath 与 XSD ---------- */
@@ -700,7 +749,7 @@ watch(
     <PageHead
       icon="dataview"
       title="数据查看"
-      sub="打开、拖入或粘贴 JSON / CSV / XML；JSON 与 XML 可折叠搜索，XML 支持 XPath 查询与 XSD 校验，CSV 可排序筛选。只读，不改原文件。"
+      sub="打开、拖入或粘贴 JSON / CSV / XML；JSON 与 XML 可折叠搜索，JSON 支持 Schema 校验与生成，XML 支持 XPath 查询与 XSD 校验，CSV 可排序筛选。只读，不改原文件。"
     >
       <template #actions>
         <button v-if="hasFile" class="ghost" type="button" @click="sendToTextLab">
@@ -778,6 +827,23 @@ watch(
           />
           <button class="ghost" type="button" :disabled="!jsonReady" @click="copyFormattedJson">
             复制 JSON
+          </button>
+          <button
+            class="ghost"
+            type="button"
+            :disabled="!jsonReady || schemaLoading"
+            @click="pickSchema"
+          >
+            {{ schemaLoading ? '校验中…' : '校验 Schema' }}
+          </button>
+          <button
+            class="ghost"
+            type="button"
+            :disabled="!jsonReady"
+            title="按当前 JSON 推断 Schema 并复制"
+            @click="copyGeneratedSchema"
+          >
+            生成 Schema
           </button>
           <button class="texty" type="button" :disabled="!jsonReady" @click="collapseJson">
             折叠全部
@@ -860,6 +926,37 @@ watch(
           </div>
           <p v-if="xsdResult.warnings.length" class="meta dv-xsd-warn">
             未校验的结构：{{ xsdResult.warnings.join('；') }}
+          </p>
+        </template>
+      </div>
+
+      <div
+        v-if="kind === 'json' && (schemaResult || schemaError)"
+        class="dv-xsd"
+        :class="{ ok: schemaResult?.valid, bad: schemaResult && !schemaResult.valid }"
+      >
+        <div class="dv-xsd-head">
+          <b v-if="schemaError">Schema 校验失败</b>
+          <b v-else-if="schemaResult?.valid">Schema 校验通过</b>
+          <b v-else>Schema 校验未通过</b>
+          <span v-if="schemaName" class="meta">{{ schemaName }}</span>
+          <span v-if="schemaResult && !schemaResult.valid" class="meta">
+            {{ schemaResult.issues.length }} 处问题
+          </span>
+          <span v-if="schemaResult?.truncated" class="meta">仅显示前 200 条</span>
+          <span class="dv-grow" />
+          <button class="texty" type="button" @click="clearSchema">关闭</button>
+        </div>
+        <p v-if="schemaError" class="dv-xsd-error">{{ schemaError }}</p>
+        <template v-else-if="schemaResult">
+          <div v-if="!schemaResult.valid" class="dv-xsd-issues">
+            <div v-for="(issue, index) in schemaResult.issues" :key="index" class="dv-xsd-issue">
+              <code class="dv-match-path" :title="issue.path">{{ issue.path }}</code>
+              <span class="dv-xsd-msg">{{ issue.message }}</span>
+            </div>
+          </div>
+          <p v-if="schemaResult.warnings.length" class="meta dv-xsd-warn">
+            未校验的结构：{{ schemaResult.warnings.join('；') }}
           </p>
         </template>
       </div>
