@@ -27,7 +27,8 @@ export default tseslint.config(
   ...tseslint.configs.recommended,
 
   {
-    files: ['src/main/**/*.ts', 'src/preload/**/*.ts', 'electron.vite.config.ts'],
+    // 主进程、preload 与单测都跑在 Node 环境（单测在 tests/ 下，由 node --test 执行）。
+    files: ['src/main/**/*.ts', 'src/preload/**/*.ts', 'tests/**/*.ts', 'electron.vite.config.ts'],
     languageOptions: {
       ecmaVersion: 2022,
       sourceType: 'module',

@@ -16,7 +16,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test:hooks": "node --test scripts/hooks/*.test.mjs",
-    "test:units": "node --test \"src/main/**/*.test.ts\"",
+    "test:units": "node --test \"tests/**/*.test.ts\"",
     "verify": "npm run format:check && npm run lint && npm run typecheck && npm run test:hooks && npm run test:units && npm run build",
     "pack:win": "node scripts/pack-win.mjs",
     "pack:dir": "node scripts/pack-win.mjs --dir",
