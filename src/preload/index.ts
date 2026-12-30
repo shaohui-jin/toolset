@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import {
   IPC,
   type ArchiveListing,
@@ -7,6 +7,11 @@ import {
   type ClipItem,
   type DataFileContent,
   type DataTailResult,
+  type DesktopApplyResult,
+  type DesktopBoxState,
+  type DesktopOverview,
+  type DesktopPlan,
+  type DesktopUndoResult,
   type ContentSearchOptions,
   type ContentSearchResult,
   type CopyHintPayload,
@@ -137,6 +142,40 @@ const toolset: ToolsetApi = {
   recordSources: (): Promise<Result<RecordSourceInfo[]>> => ipcRenderer.invoke(IPC.recordSources),
   recordSave: (input: RecordSaveInput): Promise<Result<RecordSaveResult>> =>
     ipcRenderer.invoke(IPC.recordSave, input),
+
+  /* 桌面整理：悬浮收纳盒 + 一键归类 */
+  desktopOverview: (): Promise<Result<DesktopOverview>> => ipcRenderer.invoke(IPC.desktopOverview),
+  desktopPlan: (): Promise<Result<DesktopPlan>> => ipcRenderer.invoke(IPC.desktopPlan),
+  desktopApply: (): Promise<Result<DesktopApplyResult>> => ipcRenderer.invoke(IPC.desktopApply),
+  desktopUndo: (): Promise<Result<DesktopUndoResult>> => ipcRenderer.invoke(IPC.desktopUndo),
+  desktopBoxState: (): Promise<Result<DesktopBoxState>> => ipcRenderer.invoke(IPC.desktopBoxState),
+  desktopBoxShow: (visible: boolean): Promise<Result<DesktopBoxState>> =>
+    ipcRenderer.invoke(IPC.desktopBoxShow, visible),
+  desktopBoxPick: (kind: 'files' | 'folders'): Promise<Result<DesktopBoxState>> =>
+    ipcRenderer.invoke(IPC.desktopBoxPick, kind),
+  desktopBoxAdd: (paths: string[]): Promise<Result<DesktopBoxState>> =>
+    ipcRenderer.invoke(IPC.desktopBoxAdd, paths),
+  desktopBoxRemove: (path: string): Promise<Result<DesktopBoxState>> =>
+    ipcRenderer.invoke(IPC.desktopBoxRemove, path),
+  desktopBoxCollapsed: (collapsed: boolean): Promise<Result<DesktopBoxState>> =>
+    ipcRenderer.invoke(IPC.desktopBoxCollapsed, collapsed),
+  desktopBoxPinned: (pinned: boolean): Promise<Result<DesktopBoxState>> =>
+    ipcRenderer.invoke(IPC.desktopBoxPinned, pinned),
+  desktopBoxOpen: (path: string): Promise<Result<null>> =>
+    ipcRenderer.invoke(IPC.desktopBoxOpen, path),
+  desktopPathForFile: (file: unknown): string => {
+    try {
+      return webUtils.getPathForFile(file as Parameters<typeof webUtils.getPathForFile>[0])
+    } catch {
+      return ''
+    }
+  },
+  onDesktopBoxState: (listener: (state: DesktopBoxState) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, state: DesktopBoxState): void =>
+      listener(state)
+    ipcRenderer.on(IPC.desktopBoxChanged, handler)
+    return () => ipcRenderer.removeListener(IPC.desktopBoxChanged, handler)
+  },
 
   /* hosts：已并入代理页，只剩还原入口 */
   hostsRestore: (): Promise<Result<HostsApplyResult>> => ipcRenderer.invoke(IPC.hostsRestore),

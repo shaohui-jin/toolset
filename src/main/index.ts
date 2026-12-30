@@ -40,6 +40,8 @@ import * as recommend from './recommend'
 import * as hosts from './hosts'
 import * as image from './image'
 import * as recorder from './recorder'
+import * as desktop from './desktop'
+import * as desktopBox from './desktop-box'
 import * as dataFile from './data-file'
 import * as dataTail from './data-tail'
 import * as sshTunnel from './ssh-tunnel'
@@ -552,6 +554,23 @@ function registerIpc(): void {
   /* ---- 屏幕录制：列可录来源、保存 webm ---- */
   handle(IPC.recordSources, async () => recorder.listSources())
   handle(IPC.recordSave, async (payload) => recorder.save(payload as RecordSaveInput))
+
+  /* ---- 桌面整理：悬浮收纳盒 + 一键归类（只移动桌面散落文件，可撤销） ---- */
+  const desktopLog = join(app.getPath('userData'), 'desktop-organize-log.json')
+  handle(IPC.desktopOverview, async () =>
+    desktop.desktopOverview(app.getPath('desktop'), desktopLog)
+  )
+  handle(IPC.desktopPlan, async () => desktop.planDesktop(app.getPath('desktop')))
+  handle(IPC.desktopApply, async () => desktop.applyDesktop(app.getPath('desktop'), desktopLog))
+  handle(IPC.desktopUndo, async () => desktop.undoDesktop(app.getPath('desktop'), desktopLog))
+  handle(IPC.desktopBoxState, async () => desktopBox.getState())
+  handle(IPC.desktopBoxShow, async (payload) => desktopBox.setVisible(payload))
+  handle(IPC.desktopBoxPick, async (payload) => desktopBox.pick(payload))
+  handle(IPC.desktopBoxAdd, async (payload) => desktopBox.add(payload))
+  handle(IPC.desktopBoxRemove, async (payload) => desktopBox.remove(payload))
+  handle(IPC.desktopBoxCollapsed, async (payload) => desktopBox.setCollapsed(payload))
+  handle(IPC.desktopBoxPinned, async (payload) => desktopBox.setPinned(payload))
+  handle(IPC.desktopBoxOpen, async (payload) => desktopBox.openItem(payload))
 
   /* ---- hosts：已并入代理页，只剩还原入口 ---- */
   handle(IPC.hostsRestore, async () => hosts.restore())
@@ -1171,6 +1190,7 @@ function registerIpc(): void {
     if (before.theme !== next.theme && panelWindow && !panelWindow.isDestroyed()) {
       panelWindow.setBackgroundColor(panelBackgroundColor(next.theme === 'dark'))
     }
+    if (before.theme !== next.theme) desktopBox.refreshTheme()
     return next
   })
   handle(IPC.shortcutsStatus, async () => shortcutStatus())
@@ -1318,6 +1338,13 @@ app.whenReady().then(async () => {
   await settings.load()
   registerIpc()
 
+  // 桌面悬浮收纳盒：读上次的状态，之前是显示的就直接出现（关闭只是隐藏，可再从工具页打开）。
+  desktopBox.configure({
+    file: join(app.getPath('userData'), 'desktop-box.json'),
+    theme: () => settings.get().theme
+  })
+  await desktopBox.init()
+
   const win = createWindow()
   panelWindow = win
   win.on('closed', () => {
@@ -1403,6 +1430,7 @@ app.on('window-all-closed', () => {
 app.on('before-quit', () => {
   clip.stop()
   copyHint.destroy()
+  desktopBox.destroy()
   void sshTunnel.stop()
   teardownTray()
 })

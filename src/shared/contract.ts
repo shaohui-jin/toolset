@@ -349,6 +349,72 @@ export interface RecordSaveResult {
   size: number
 }
 
+/* ---------- 桌面整理与悬浮收纳盒 ---------- */
+
+export type DesktopCategory =
+  'folder' | 'shortcut' | 'image' | 'document' | 'archive' | 'installer' | 'media' | 'other'
+
+export interface DesktopSkipped {
+  name: string
+  reason: string
+}
+
+export interface DesktopMove {
+  from: string
+  to: string
+  category: DesktopCategory
+}
+
+export interface DesktopPlan {
+  moves: DesktopMove[]
+  skipped: DesktopSkipped[]
+}
+
+/** 执行阶段失败的文件（与计划阶段跳过的 reason 区分开）。 */
+export interface DesktopFailed {
+  name: string
+  error: string
+}
+
+export interface DesktopApplyResult {
+  moved: number
+  failed: DesktopFailed[]
+}
+
+export interface DesktopUndoResult {
+  restored: number
+  skipped: DesktopSkipped[]
+}
+
+/** 桌面整理工具页总览（不含列表，页面只看数量与上次整理）。 */
+export interface DesktopOverview {
+  dir: string
+  /** 一键整理的目标根目录：<桌面>\整理 */
+  organizeRoot: string
+  total: number
+  movable: number
+  /** 最近一次可撤销的整理；没有时为 null */
+  lastRun: { at: string; count: number } | null
+}
+
+export interface DesktopBoxItem {
+  path: string
+  name: string
+  /** 路径当前是否还存在；被删/被移走的条目标灰但可移出。 */
+  exists: boolean
+  icon: string | null
+}
+
+/** 桌面悬浮收纳盒状态（推给小窗与工具页共用）。 */
+export interface DesktopBoxState {
+  title: string
+  visible: boolean
+  collapsed: boolean
+  pinned: boolean
+  theme: 'light' | 'dark'
+  items: DesktopBoxItem[]
+}
+
 /* ---------- hosts ---------- */
 
 /**
@@ -1544,6 +1610,23 @@ export interface ToolsetApi {
   recordSources: () => Promise<Result<RecordSourceInfo[]>>
   recordSave: (input: RecordSaveInput) => Promise<Result<RecordSaveResult>>
 
+  /* 桌面整理：悬浮收纳盒 + 一键归类 */
+  desktopOverview: () => Promise<Result<DesktopOverview>>
+  desktopPlan: () => Promise<Result<DesktopPlan>>
+  desktopApply: () => Promise<Result<DesktopApplyResult>>
+  desktopUndo: () => Promise<Result<DesktopUndoResult>>
+  desktopBoxState: () => Promise<Result<DesktopBoxState>>
+  desktopBoxShow: (visible: boolean) => Promise<Result<DesktopBoxState>>
+  desktopBoxPick: (kind: 'files' | 'folders') => Promise<Result<DesktopBoxState>>
+  desktopBoxAdd: (paths: string[]) => Promise<Result<DesktopBoxState>>
+  desktopBoxRemove: (path: string) => Promise<Result<DesktopBoxState>>
+  desktopBoxCollapsed: (collapsed: boolean) => Promise<Result<DesktopBoxState>>
+  desktopBoxPinned: (pinned: boolean) => Promise<Result<DesktopBoxState>>
+  desktopBoxOpen: (path: string) => Promise<Result<null>>
+  /** 拖放的 File 取真实路径（preload 里的 webUtils.getPathForFile），不走 IPC、同步返回。 */
+  desktopPathForFile: (file: unknown) => string
+  onDesktopBoxState: (listener: (state: DesktopBoxState) => void) => () => void
+
   /* npm 源 */
   registryState: () => Promise<Result<RegistryState>>
   registryTest: () => Promise<Result<RegistrySpeed[]>>
@@ -1867,6 +1950,19 @@ export const IPC = {
   imageSave: 'image:save',
   recordSources: 'record:sources',
   recordSave: 'record:save',
+  desktopOverview: 'desktop:overview',
+  desktopPlan: 'desktop:plan',
+  desktopApply: 'desktop:apply',
+  desktopUndo: 'desktop:undo',
+  desktopBoxState: 'desktop-box:state',
+  desktopBoxShow: 'desktop-box:show',
+  desktopBoxPick: 'desktop-box:pick',
+  desktopBoxAdd: 'desktop-box:add',
+  desktopBoxRemove: 'desktop-box:remove',
+  desktopBoxCollapsed: 'desktop-box:collapsed',
+  desktopBoxPinned: 'desktop-box:pinned',
+  desktopBoxOpen: 'desktop-box:open',
+  desktopBoxChanged: 'desktop-box:changed',
   hostsRestore: 'hosts:restore',
   dbInstances: 'db:instances',
   dbSaveInstance: 'db:save-instance',

@@ -1988,27 +1988,27 @@ watch(
 .dv-md :deep(h1) {
   padding-bottom: 6px;
   border-bottom: 1px solid var(--line-1);
-  font-size: 20px;
+  font-size: var(--fs-h1);
 }
 
 .dv-md :deep(h2) {
   padding-bottom: 4px;
   border-bottom: 1px solid var(--line-1);
-  font-size: 17px;
+  font-size: var(--fs-hero);
 }
 
 .dv-md :deep(h3) {
-  font-size: 15px;
+  font-size: var(--fs-title);
 }
 
 .dv-md :deep(h4) {
-  font-size: 13px;
+  font-size: var(--fs-body);
 }
 
 .dv-md :deep(h5),
 .dv-md :deep(h6) {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-body);
 }
 
 .dv-md :deep(p) {
@@ -2041,7 +2041,7 @@ watch(
 .dv-md :deep(code) {
   padding: 1px 5px;
   border: 1px solid var(--code-line);
-  border-radius: 4px;
+  border-radius: var(--radius-ctl);
   background: var(--code-bg);
   color: var(--code-ink);
   font-family: 'Cascadia Mono', Consolas, monospace;
@@ -2053,7 +2053,7 @@ watch(
   padding: 10px 12px;
   overflow: auto;
   border: 1px solid var(--code-line);
-  border-radius: 6px;
+  border-radius: var(--radius-card);
   background: var(--code-bg);
   line-height: 1.6;
 }
@@ -2062,7 +2062,7 @@ watch(
   padding: 0;
   border: 0;
   background: transparent;
-  font-size: 12px;
+  font-size: var(--fs-ctl);
   white-space: pre;
 }
 
@@ -2129,7 +2129,7 @@ watch(
   overflow: auto;
   font-family: 'Cascadia Mono', Consolas, monospace;
   font-size: var(--fs-meta);
-  line-height: 19px;
+  line-height: var(--lh-body);
 }
 
 .dv-log-row {

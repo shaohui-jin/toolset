@@ -1,0 +1,42 @@
+/*
+ * 桌面悬浮收纳盒的窗口级样式。
+ *
+ * 复用主应用的 styles.css（主题变量、字体、按钮重置、全局滚动条与焦点样式），
+ * 这里只写透明窗口本体、圆角与背景，不再自建一套配色和滚动条。
+ */
+
+html,
+body,
+#box-root {
+  width: 100%;
+  height: 100%;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: transparent;
+}
+
+.box {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-shell);
+  background: var(--bg-2);
+  background: color-mix(in srgb, var(--bg-2) 94%, transparent);
+  color: var(--ink);
+  transition:
+    border-color 0.1s,
+    background 0.1s;
+}
+
+.box.is-drag {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}

@@ -14,7 +14,7 @@ export interface ToolDef {
   id: string
   name: string
   hint: string
-  /** 侧栏分组。项多起来之后需要分段，否则一眼看不出哪些是查本机的。 */
+  /** 侧栏分组。按作用对象划分，同组的东西放在一起一眼能看出来。 */
   group: string
   /** 图标 id，对应 tools/icons.ts 里的键。 */
   icon: string
@@ -30,18 +30,10 @@ export interface ToolDef {
  */
 export const tools: ToolDef[] = [
   {
-    id: 'clipboard',
-    name: '剪贴板',
-    hint: '文本图片历史，搜索置顶回填',
-    group: '随手',
-    icon: 'clipboard',
-    load: () => import('../pages/ClipboardPage.vue')
-  },
-  {
     id: 'filesearch',
     name: '文件搜索',
     hint: '按文件名或内容搜，可算哈希',
-    group: '随手',
+    group: '文件与数据',
     icon: 'search',
     load: () => import('../pages/FileSearchPage.vue')
   },
@@ -49,7 +41,7 @@ export const tools: ToolDef[] = [
     id: 'archive',
     name: '压缩包',
     hint: '不解压看内部，挑单个文件提取',
-    group: '随手',
+    group: '文件与数据',
     icon: 'archive',
     load: () => import('../pages/ArchivePage.vue')
   },
@@ -57,7 +49,7 @@ export const tools: ToolDef[] = [
     id: 'text',
     name: '文本实验台',
     hint: 'JSON / XML、编解码等 31 个工具',
-    group: '随手',
+    group: '文件与数据',
     icon: 'text',
     load: () => import('../pages/TextPage.vue')
   },
@@ -65,49 +57,58 @@ export const tools: ToolDef[] = [
     id: 'dataview',
     name: '数据查看',
     hint: 'JSON/CSV/XML/Markdown/日志',
-    group: '随手',
+    group: '文件与数据',
     icon: 'dataview',
     load: () => import('../pages/DataViewPage.vue')
   },
   {
-    id: 'network',
-    name: '网络诊断',
-    hint: 'DNS、端口、HTTPS 证书与请求',
-    group: '随手',
-    icon: 'network',
-    load: () => import('../pages/NetworkPage.vue')
+    id: 'image',
+    name: '图片压缩',
+    hint: '批量转 WebP / 限宽，原图不动',
+    group: '文件与数据',
+    icon: 'image',
+    load: () => import('../pages/ImagePage.vue')
   },
   {
     id: 'projects',
     name: '项目',
     hint: '项目状态、跑脚本、就绪检查',
-    group: '工作',
+    group: '研发',
     icon: 'projects',
     load: () => import('../pages/ProjectsPage.vue')
-  },
-  {
-    id: 'tunnel',
-    name: 'SSH 隧道',
-    hint: '本机端口 / 目录转公网，扫码访问',
-    group: '工作',
-    icon: 'tunnel',
-    load: () => import('../pages/TunnelPage.vue')
-  },
-  {
-    id: 'jenkins',
-    name: 'Jenkins',
-    hint: '选 job 填参数直接打包，不用开网页',
-    group: '工作',
-    icon: 'jenkins',
-    load: () => import('../pages/JenkinsPage.vue')
   },
   {
     id: 'database',
     name: '数据库',
     hint: '多库浏览、跑 SQL、筛选与导出',
-    group: '工作',
+    group: '研发',
     icon: 'database',
     load: () => import('../pages/DbPage.vue')
+  },
+  {
+    id: 'jenkins',
+    name: 'Jenkins',
+    hint: '选 job 填参数直接打包，不用开网页',
+    group: '研发',
+    icon: 'jenkins',
+    load: () => import('../pages/JenkinsPage.vue')
+  },
+  {
+    id: 'docker',
+    name: 'Docker',
+    hint: '容器列表、启停、看日志',
+    group: '研发',
+    icon: 'docker',
+    badge: '测试',
+    load: () => import('../pages/DockerPage.vue')
+  },
+  {
+    id: 'node',
+    name: 'Node 版本',
+    hint: '多版本切换、安装、卸载、换镜像',
+    group: '研发',
+    icon: 'node',
+    load: () => import('../pages/NodePage.vue')
   },
   {
     id: 'health',
@@ -126,14 +127,6 @@ export const tools: ToolDef[] = [
     load: () => import('../pages/LocalPage.vue')
   },
   {
-    id: 'node',
-    name: 'Node 版本',
-    hint: '多版本切换、安装、卸载、换镜像',
-    group: '本机',
-    icon: 'node',
-    load: () => import('../pages/NodePage.vue')
-  },
-  {
     id: 'cert',
     name: '证书查看',
     hint: '本机证书到期查看，只读不改',
@@ -142,43 +135,58 @@ export const tools: ToolDef[] = [
     load: () => import('../pages/CertPage.vue')
   },
   {
-    id: 'docker',
-    name: 'Docker',
-    hint: '容器列表、启停、看日志',
+    id: 'disk',
+    name: '磁盘清理',
+    hint: '缓存清理、目录浏览与大目录迁移',
     group: '本机',
-    icon: 'docker',
-    badge: '测试',
-    load: () => import('../pages/DockerPage.vue')
+    icon: 'disk',
+    load: () => import('../pages/DiskPage.vue')
+  },
+  {
+    id: 'network',
+    name: '网络诊断',
+    hint: 'DNS、端口、HTTPS 证书与请求',
+    group: '网络',
+    icon: 'network',
+    load: () => import('../pages/NetworkPage.vue')
+  },
+  {
+    id: 'tunnel',
+    name: 'SSH 隧道',
+    hint: '本机端口 / 目录转公网，扫码访问',
+    group: '网络',
+    icon: 'tunnel',
+    load: () => import('../pages/TunnelPage.vue')
   },
   {
     id: 'env',
     name: '代理',
     hint: '系统/git/npm 代理、npm 源与 hosts',
-    group: '环境',
+    group: '网络',
     icon: 'proxy',
     load: () => import('../pages/EnvPage.vue')
   },
   {
-    id: 'disk',
-    name: '磁盘清理',
-    hint: '缓存清理、目录浏览与大目录迁移',
-    group: '环境',
-    icon: 'disk',
-    load: () => import('../pages/DiskPage.vue')
+    id: 'clipboard',
+    name: '剪贴板',
+    hint: '文本图片历史，搜索置顶回填',
+    group: '桌面',
+    icon: 'clipboard',
+    load: () => import('../pages/ClipboardPage.vue')
   },
   {
-    id: 'image',
-    name: '图片压缩',
-    hint: '批量转 WebP / 限宽，原图不动',
-    group: '资源',
-    icon: 'image',
-    load: () => import('../pages/ImagePage.vue')
+    id: 'desktop',
+    name: '桌面整理',
+    hint: '悬浮收纳盒、桌面一键归类与撤销',
+    group: '桌面',
+    icon: 'desktop',
+    load: () => import('../pages/DesktopPage.vue')
   },
   {
     id: 'record',
     name: '屏幕录制',
     hint: '录屏幕或窗口，预览后存 WebM',
-    group: '资源',
+    group: '桌面',
     icon: 'record',
     load: () => import('../pages/RecorderPage.vue')
   }
@@ -186,11 +194,11 @@ export const tools: ToolDef[] = [
 
 /** 首页泳道左侧的分组色：只做 3px 竖条，不铺大面积。 */
 const GROUP_COLORS: Record<string, string> = {
-  随手: '#0a66c2',
-  工作: '#0e7c74',
+  文件与数据: '#0a66c2',
+  研发: '#0e7c74',
   本机: '#9a6700',
-  环境: '#6b4ea8',
-  资源: '#b0447a'
+  网络: '#6b4ea8',
+  桌面: '#b0447a'
 }
 
 export function groupColor(name: string): string {

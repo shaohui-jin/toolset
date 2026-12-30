@@ -240,9 +240,6 @@ onUnmounted(() => {
       sub="选一个屏幕或窗口录成 webm 视频；停录后先本地预览，确认再保存到文件。"
     >
       <template #actions>
-        <select v-model="quality" class="ctl-sm" :disabled="recording" title="视频码率">
-          <option v-for="item in BITRATES" :key="item.id" :value="item.id">{{ item.name }}</option>
-        </select>
         <button
           class="ghost"
           type="button"
@@ -268,6 +265,15 @@ onUnmounted(() => {
 
     <p v-if="error" class="notice danger">{{ error }}</p>
     <p v-if="notice" class="notice">{{ notice }}</p>
+
+    <div class="toolbar">
+      <label class="checkline">
+        <span>录制码率</span>
+        <select v-model="quality" :disabled="recording" title="视频码率">
+          <option v-for="item in BITRATES" :key="item.id" :value="item.id">{{ item.name }}</option>
+        </select>
+      </label>
+    </div>
 
     <p v-if="recording" class="notice loading-line">
       <span class="rec-dot" aria-hidden="true" />
@@ -384,7 +390,7 @@ onUnmounted(() => {
   display: block;
   width: 100%;
   aspect-ratio: 16 / 9;
-  border-radius: 4px;
+  border-radius: var(--radius-ctl);
   background: var(--bg-1);
   object-fit: cover;
 }
@@ -437,7 +443,7 @@ onUnmounted(() => {
 .rec-video {
   width: 100%;
   max-height: 420px;
-  border-radius: 4px;
+  border-radius: var(--radius-ctl);
   background: #000;
 }
 </style>

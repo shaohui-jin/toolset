@@ -19,9 +19,10 @@ export default defineConfig({
     build: {
       rollupOptions: {
         input: {
-          // 主面板 + 复制提示小窗两个独立入口，小窗不加载整个应用 bundle。
+          // 主面板 + 复制提示小窗 + 桌面收纳盒三个独立入口，小窗不加载整个应用 bundle。
           index: resolve('src/renderer/index.html'),
-          hint: resolve('src/renderer/hint.html')
+          hint: resolve('src/renderer/hint.html'),
+          desktop: resolve('src/renderer/desktop.html')
         }
       }
     }
