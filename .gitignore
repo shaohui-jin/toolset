@@ -7,4 +7,5 @@ release/
 .DS_Store
 .idea/
 .workbuddy-ai/
+.trae/
 .shots/
