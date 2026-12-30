@@ -53,7 +53,7 @@ const STYLE_OPTIONS: { id: CopyHintStyle; name: string; desc: string }[] = [
 
 /** 复制提示支持的内容类型；界面逐项列出，默认全部勾选开启。 */
 const HINT_KINDS: { id: CopyHintKind; name: string; desc: string }[] = [
-  { id: 'json', name: 'JSON', desc: '格式化 JSON' },
+  { id: 'json', name: 'JSON', desc: '格式化 JSON / 数据查看' },
   { id: 'xml', name: 'XML', desc: '格式化 XML / 数据查看' },
   { id: 'jwt', name: 'JWT', desc: '解码，只显示前缀' },
   { id: 'url', name: 'http(s) 链接', desc: '网络诊断，含解码 URL' },
@@ -403,6 +403,7 @@ onUnmounted(() => {
               :key="tool.id"
               class="feat-row"
               :class="{ off: disabled.has(tool.id) }"
+              :title="`${tool.name} · ${tool.hint}`"
             >
               <span class="feat-ico"><ToolIcon :id="tool.icon" /></span>
               <div class="feat-text">
@@ -872,28 +873,36 @@ onUnmounted(() => {
   background: var(--line-1);
 }
 
+/* 功能开关：三列卡片网格，与「支持的内容」保持同一套排版 */
 .feat-list {
-  overflow: hidden;
-  border: 1px solid var(--line-1);
-  border-radius: 8px;
-  background: var(--bg-2);
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px 8px;
+}
+
+@media (max-width: 980px) {
+  .feat-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .feat-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 7px;
+  min-width: 0;
   min-height: 44px;
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--line-1);
-  transition: background 0.1s;
-}
-
-.feat-row:last-child {
-  border-bottom: 0;
+  padding: 6px 9px;
+  border: 1px solid var(--line-1);
+  border-radius: 6px;
+  background: var(--bg-2);
+  transition:
+    border-color 0.12s,
+    background 0.12s;
 }
 
 .feat-row:hover {
+  border-color: var(--line-2);
   background: var(--row-hover);
 }
 

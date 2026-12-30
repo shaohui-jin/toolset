@@ -5,6 +5,7 @@
  * YAML / TOML 只覆盖常见写法：映射、列表、标量。认不出就报错，不猜。
  */
 
+import { decodeBase64, decodeBase64Url, encodeBase64 } from './codec.ts'
 import { formatXmlDocument, minifyXmlDocument, parseXml } from './xml.ts'
 
 export type TextToolId =
@@ -330,23 +331,12 @@ function utf8Bytes(text: string): number {
   return new TextEncoder().encode(text).length
 }
 
-function encodeBase64(text: string): string {
-  const bytes = new TextEncoder().encode(text)
-  let bin = ''
-  for (const byte of bytes) bin += String.fromCharCode(byte)
-  return btoa(bin)
-}
-
-function decodeBase64(text: string): string {
+function decodeBase64Text(text: string): string {
   const clean = text.replace(/\s+/g, '')
   if (!clean) fail('请输入 Base64')
-  try {
-    const bin = atob(clean)
-    const bytes = Uint8Array.from(bin, (ch) => ch.charCodeAt(0))
-    return new TextDecoder().decode(bytes)
-  } catch {
-    fail('Base64 无法解码')
-  }
+  const decoded = decodeBase64(clean)
+  if (decoded === null) fail('Base64 无法解码')
+  return decoded
 }
 
 function htmlEncode(text: string): string {
@@ -767,8 +757,9 @@ function jsonToTs(text: string): string {
 }
 
 function decodeJwtPart(part: string): unknown {
-  const padded = part.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((part.length + 3) % 4)
-  return parseJson(decodeBase64(padded))
+  const decoded = decodeBase64Url(part)
+  if (decoded === null) fail('Base64 无法解码')
+  return parseJson(decoded)
 }
 
 function parseTime(text: string): Date {
@@ -1097,7 +1088,7 @@ export function runTextTool(id: TextToolId, input: TextToolInput): TextToolResul
     case 'base64-encode':
       return { output: encodeBase64(text) }
     case 'base64-decode':
-      return { output: decodeBase64(text) }
+      return { output: decodeBase64Text(text) }
     case 'url-encode':
       return { output: encodeURIComponent(text) }
     case 'url-decode':

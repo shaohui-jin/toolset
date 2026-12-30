@@ -10,6 +10,7 @@
  */
 
 import type { CopyHintKind } from './contract'
+import { decodeBase64, decodeBase64Url } from './codec.ts'
 import { parseXml } from './xml.ts'
 
 export interface ClipAction {
@@ -49,18 +50,6 @@ function previewOf(text: string, mask = false): string {
   return line.length > PREVIEW_LEN ? `${line.slice(0, PREVIEW_LEN)}…` : line
 }
 
-function decodeBase64Url(part: string): string | null {
-  try {
-    const base64 = part.replace(/-/g, '+').replace(/_/g, '/')
-    const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4)
-    const binary = atob(padded)
-    const bytes = Uint8Array.from(binary, (ch) => ch.charCodeAt(0))
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-  } catch {
-    return null
-  }
-}
-
 const B64URL = /^[A-Za-z0-9_-]+$/
 
 /** 三段式，且 header / payload 都能 base64url 解码成 JSON，header 里带 alg。 */
@@ -71,8 +60,8 @@ export function isJwt(text: string): boolean {
   if (!headerPart || !payloadPart) return false
   if (!B64URL.test(headerPart) || !B64URL.test(payloadPart)) return false
   if (signaturePart && !B64URL.test(signaturePart)) return false
-  const header = decodeBase64Url(headerPart)
-  const payload = decodeBase64Url(payloadPart)
+  const header = decodeBase64Url(headerPart, true)
+  const payload = decodeBase64Url(payloadPart, true)
   if (!header || !payload) return false
   try {
     const head = JSON.parse(header) as unknown
@@ -164,14 +153,8 @@ function isColor(text: string): boolean {
 export function decodeReadableBase64(text: string): string | null {
   if (text.length < 8 || text.length > 4096 || text.length % 4 !== 0) return null
   if (!/^[A-Za-z0-9+/]+={0,2}$/.test(text)) return null
-  let decoded: string
-  try {
-    const binary = atob(text)
-    const bytes = Uint8Array.from(binary, (ch) => ch.charCodeAt(0))
-    decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-  } catch {
-    return null
-  }
+  const decoded = decodeBase64(text, true)
+  if (decoded === null) return null
   if (decoded.trim().length < 2 || decoded.length > 2048) return null
   for (const ch of decoded) {
     const code = ch.codePointAt(0)!
@@ -204,7 +187,10 @@ export function detectClipboard(raw: string): ClipHint | null {
       title: '剪贴板里是一段 JSON',
       shortTitle: 'JSON · 可格式化',
       preview: previewOf(text),
-      actions: [{ label: '格式化 JSON', toolId: 'text', params: { tool: 'json-format', text } }]
+      actions: [
+        { label: '格式化 JSON', toolId: 'text', params: { tool: 'json-format', text } },
+        { label: '在数据查看中打开', toolId: 'dataview', params: { text } }
+      ]
     }
   }
 

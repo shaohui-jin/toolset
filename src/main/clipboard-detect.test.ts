@@ -24,13 +24,17 @@ test('识别 JWT：给出解码动作，预览只留前缀', () => {
   assert.equal(hint.preview.includes(JWT), false)
 })
 
-test('识别 JSON：对象和数组都算，Actions 指向格式化', () => {
+test('识别 JSON：对象和数组都算，给出格式化与数据查看两个动作', () => {
   for (const text of ['{"name":"店铺"}', '[\n  {"id": 1}\n]']) {
     const hint = detectClipboard(text)
     assert.ok(hint)
     assert.equal(hint.kind, 'json')
+    assert.equal(hint.actions.length, 2)
+    assert.equal(hint.actions[0]!.toolId, 'text')
     assert.equal(hint.actions[0]!.params?.tool, 'json-format')
     assert.equal(hint.actions[0]!.params?.text, text.trim())
+    assert.equal(hint.actions[1]!.toolId, 'dataview')
+    assert.equal(hint.actions[1]!.params?.text, text.trim())
   }
   // 标量 JSON 不当成「一段 JSON」打扰人
   assert.equal(detectClipboard('123'), null)

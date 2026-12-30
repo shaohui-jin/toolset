@@ -32,7 +32,7 @@ export const tools: ToolDef[] = [
   {
     id: 'clipboard',
     name: '剪贴板',
-    hint: '历史记录，关掉窗口也在记',
+    hint: '文本图片历史，搜索置顶回填',
     group: '随手',
     icon: 'clipboard',
     load: () => import('../pages/ClipboardPage.vue')
@@ -40,7 +40,7 @@ export const tools: ToolDef[] = [
   {
     id: 'filesearch',
     name: '文件搜索',
-    hint: '按文件名或内容搜本机文件',
+    hint: '按文件名或内容搜，可算哈希',
     group: '随手',
     icon: 'search',
     load: () => import('../pages/FileSearchPage.vue')
@@ -48,7 +48,7 @@ export const tools: ToolDef[] = [
   {
     id: 'archive',
     name: '压缩包',
-    hint: '不解压就能看内部、挑单个文件',
+    hint: '不解压看内部，挑单个文件提取',
     group: '随手',
     icon: 'archive',
     load: () => import('../pages/ArchivePage.vue')
@@ -56,7 +56,7 @@ export const tools: ToolDef[] = [
   {
     id: 'text',
     name: '文本实验台',
-    hint: 'JSON、编解码、时间戳，打开就能用',
+    hint: 'JSON / XML、编解码等 31 个工具',
     group: '随手',
     icon: 'text',
     load: () => import('../pages/TextPage.vue')
@@ -64,7 +64,7 @@ export const tools: ToolDef[] = [
   {
     id: 'dataview',
     name: '数据查看',
-    hint: '大 JSON 折叠搜索、CSV 表格筛选',
+    hint: 'JSON/CSV/XML/Markdown/日志',
     group: '随手',
     icon: 'dataview',
     load: () => import('../pages/DataViewPage.vue')
@@ -72,7 +72,7 @@ export const tools: ToolDef[] = [
   {
     id: 'network',
     name: '网络诊断',
-    hint: 'DNS 解析、端口连通、远端 HTTPS 证书',
+    hint: 'DNS、端口、HTTPS 证书与请求',
     group: '随手',
     icon: 'network',
     load: () => import('../pages/NetworkPage.vue')
@@ -80,7 +80,7 @@ export const tools: ToolDef[] = [
   {
     id: 'projects',
     name: '项目',
-    hint: '一屏看各项目状态，直接跑脚本',
+    hint: '项目状态、跑脚本、就绪检查',
     group: '工作',
     icon: 'projects',
     load: () => import('../pages/ProjectsPage.vue')
@@ -88,7 +88,7 @@ export const tools: ToolDef[] = [
   {
     id: 'tunnel',
     name: 'SSH 隧道',
-    hint: '本机端口转发到公网，手机扫码访问',
+    hint: '本机端口 / 目录转公网，扫码访问',
     group: '工作',
     icon: 'tunnel',
     load: () => import('../pages/TunnelPage.vue')
@@ -104,7 +104,7 @@ export const tools: ToolDef[] = [
   {
     id: 'database',
     name: '数据库',
-    hint: '连 PostgreSQL / MySQL / SQLite，浏览表、跑 SQL',
+    hint: '多库浏览、跑 SQL、筛选与导出',
     group: '工作',
     icon: 'database',
     load: () => import('../pages/DbPage.vue')
@@ -112,7 +112,7 @@ export const tools: ToolDef[] = [
   {
     id: 'health',
     name: '环境体检',
-    hint: '一页看这台机器能不能直接干活',
+    hint: '只读诊断，报告可复制 / 导出快照',
     group: '本机',
     icon: 'health',
     load: () => import('../pages/HealthPage.vue')
@@ -120,7 +120,7 @@ export const tools: ToolDef[] = [
   {
     id: 'local',
     name: '端口与服务',
-    hint: '端口、服务、启动项、计划任务、已装软件',
+    hint: '端口进程、服务、启动项与软件残留',
     group: '本机',
     icon: 'system',
     load: () => import('../pages/LocalPage.vue')
@@ -128,7 +128,7 @@ export const tools: ToolDef[] = [
   {
     id: 'node',
     name: 'Node 版本',
-    hint: '列出、切换、安装、卸载',
+    hint: '多版本切换、安装、卸载、换镜像',
     group: '本机',
     icon: 'node',
     load: () => import('../pages/NodePage.vue')
@@ -136,7 +136,7 @@ export const tools: ToolDef[] = [
   {
     id: 'cert',
     name: '证书查看',
-    hint: '本机证书与到期时间，只读',
+    hint: '本机证书到期查看，只读不改',
     group: '本机',
     icon: 'cert',
     load: () => import('../pages/CertPage.vue')
@@ -153,7 +153,7 @@ export const tools: ToolDef[] = [
   {
     id: 'env',
     name: '代理',
-    hint: '系统 / git / npm 代理、npm 源、hosts，五项各自独立',
+    hint: '系统/git/npm 代理、npm 源与 hosts',
     group: '环境',
     icon: 'proxy',
     load: () => import('../pages/EnvPage.vue')
@@ -161,7 +161,7 @@ export const tools: ToolDef[] = [
   {
     id: 'disk',
     name: '磁盘清理',
-    hint: '缓存与大目录的体积扫描',
+    hint: '缓存清理、目录浏览与大目录迁移',
     group: '环境',
     icon: 'disk',
     load: () => import('../pages/DiskPage.vue')
@@ -169,7 +169,7 @@ export const tools: ToolDef[] = [
   {
     id: 'image',
     name: '图片压缩',
-    hint: '转 webp / 限尺寸',
+    hint: '批量转 WebP / 限宽，原图不动',
     group: '资源',
     icon: 'image',
     load: () => import('../pages/ImagePage.vue')
@@ -177,7 +177,7 @@ export const tools: ToolDef[] = [
   {
     id: 'record',
     name: '屏幕录制',
-    hint: '选屏幕或窗口，录成 webm',
+    hint: '录屏幕或窗口，预览后存 WebM',
     group: '资源',
     icon: 'record',
     load: () => import('../pages/RecorderPage.vue')
