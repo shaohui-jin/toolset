@@ -272,8 +272,18 @@ onUnmounted(() => {
         <span class="tb-title">工具集</span>
       </div>
       <div class="window-controls">
-        <button type="button" title="最小化" @click="minimize">最小化</button>
         <button
+          class="tb-gear"
+          type="button"
+          :title="settingsButtonTitle"
+          aria-label="设置"
+          @click="openSettings('features')"
+        >
+          <ToolIcon id="settings" />
+        </button>
+        <button class="win-btn min" type="button" title="最小化" @click="minimize">最小化</button>
+        <button
+          class="win-btn max"
           type="button"
           :title="maximized ? '还原' : '最大化'"
           :aria-label="maximized ? '还原' : '最大化'"
@@ -282,7 +292,7 @@ onUnmounted(() => {
         >
           {{ maximized ? '还原' : '最大化' }}
         </button>
-        <button type="button" class="close" title="关闭" @click="closeWindow">关闭</button>
+        <button class="win-btn close" type="button" title="关闭" @click="closeWindow">关闭</button>
       </div>
     </header>
 
@@ -291,25 +301,6 @@ onUnmounted(() => {
       <section v-show="view === 'home'" class="view-home">
         <div class="home">
           <div class="home-inner">
-            <div class="home-top">
-              <div class="home-brand">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-                  <rect x="3.4" y="4.4" width="17.2" height="15.2" rx="3.4" />
-                  <path d="M8 9.4h8M8 13.6h5" stroke-linecap="round" />
-                </svg>
-                工具集
-              </div>
-              <button
-                class="home-gear"
-                type="button"
-                :title="settingsButtonTitle"
-                aria-label="设置"
-                @click="openSettings('features')"
-              >
-                <ToolIcon id="settings" />
-              </button>
-            </div>
-
             <button
               class="cmd-home"
               type="button"
@@ -393,12 +384,12 @@ onUnmounted(() => {
                     :title="tool.hint"
                     @click="openTool(tool.id)"
                   >
-                    <span class="tile-ico"><ToolIcon :id="tool.icon" /></span>
-                    <span v-if="tool.badge" class="tile-badge">{{ tool.badge }}</span>
-                    <span class="tile-txt">
+                    <span class="tile-head">
+                      <span class="tile-ico"><ToolIcon :id="tool.icon" /></span>
                       <span class="tile-name">{{ tool.name }}</span>
-                      <span class="tile-sub">{{ tool.hint }}</span>
                     </span>
+                    <span v-if="tool.badge" class="tile-badge">{{ tool.badge }}</span>
+                    <span class="tile-sub">{{ tool.hint }}</span>
                   </button>
                 </div>
               </div>

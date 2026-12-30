@@ -450,7 +450,34 @@ h2 {
   -webkit-app-region: no-drag;
 }
 
-.window-controls button {
+.window-controls .tb-gear {
+  display: grid;
+  place-items: center;
+  align-self: center;
+  width: 30px;
+  height: 24px;
+  margin-right: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  transition:
+    background 0.1s,
+    color 0.1s;
+}
+
+.window-controls .tb-gear .nav-icon {
+  width: 16px;
+  height: 16px;
+}
+
+.window-controls .tb-gear:hover {
+  background: var(--bg-hover);
+  color: var(--ink);
+}
+
+.window-controls .win-btn {
   position: relative;
   display: grid;
   place-items: center;
@@ -468,7 +495,7 @@ h2 {
     color 0.1s;
 }
 
-.window-controls button::before {
+.window-controls .win-btn::before {
   content: '';
   position: absolute;
   top: 50%;
@@ -480,11 +507,11 @@ h2 {
   transform: translate(-50%, -50%);
 }
 
-.window-controls button:first-child::before {
+.window-controls .win-btn.min::before {
   transform: translate(-50%, calc(-50% + 0.5px));
 }
 
-.window-controls button:nth-child(2)::before {
+.window-controls .win-btn.max::before {
   width: 10px;
   height: 10px;
   border: 1.4px solid currentColor;
@@ -493,14 +520,14 @@ h2 {
   box-sizing: border-box;
 }
 
-.window-controls button:nth-child(2)[data-restore='true']::before {
+.window-controls .win-btn.max[data-restore='true']::before {
   width: 8px;
   height: 8px;
   transform: translate(-50%, -50%) translate(1.5px, 1.5px);
   background: transparent;
 }
 
-.window-controls button:nth-child(2)[data-restore='true']::after {
+.window-controls .win-btn.max[data-restore='true']::after {
   content: '';
   position: absolute;
   top: 50%;
@@ -513,7 +540,7 @@ h2 {
   transform: translate(-50%, -50%) translate(-1.5px, -1.5px);
 }
 
-.window-controls button.close::before {
+.window-controls .win-btn.close::before {
   width: 11px;
   height: 1.4px;
   border: 0;
@@ -521,7 +548,7 @@ h2 {
   transform: translate(-50%, -50%) rotate(-45deg);
 }
 
-.window-controls button.close::after {
+.window-controls .win-btn.close::after {
   content: '';
   position: absolute;
   top: 50%;
@@ -533,12 +560,12 @@ h2 {
   transform: translate(-50%, -50%) rotate(45deg);
 }
 
-.window-controls button:hover {
+.window-controls .win-btn:hover {
   background: var(--bg-hover);
   color: var(--ink);
 }
 
-.window-controls .close:hover {
+.window-controls .win-btn.close:hover {
   background: #c42b1c;
   color: #ffffff;
 }
@@ -574,58 +601,10 @@ h2 {
 
 .home-inner {
   display: flex;
+  flex: 1;
   flex-direction: column;
   width: 100%;
-  max-width: 1124px;
-}
-
-.home-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  height: 30px;
-  margin-bottom: 10px;
-}
-
-.home-brand {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--muted);
-  font-size: var(--fs-title);
-  line-height: 20px;
-  font-weight: 650;
-  letter-spacing: 0.06em;
-}
-
-.home-brand svg {
-  width: 18px;
-  height: 18px;
-  color: var(--accent);
-}
-
-.home-gear {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--faint);
-  transition:
-    background 0.1s,
-    color 0.1s;
-}
-
-.home-gear:hover {
-  background: var(--bg-hover);
-  color: var(--ink);
-}
-
-.home-gear .nav-icon {
-  width: 17px;
-  height: 17px;
+  min-width: 0;
 }
 
 .cmd-home {
@@ -785,7 +764,7 @@ h2 {
   font-weight: 400;
 }
 
-/* 分组泳道：左侧 3px 分组色竖条 + 分组名，右侧 5 列磁贴；超出自动换行 */
+/* 分组泳道：左侧 3px 分组色竖条 + 分组名，右侧固定 200px 磁贴；按容器宽度自动换列 */
 .ln-list {
   display: flex;
   flex-direction: column;
@@ -827,17 +806,19 @@ h2 {
 .ln-tools {
   display: grid;
   flex: 1;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, 200px);
   gap: 10px;
   min-width: 0;
+  align-content: start;
 }
 
 .ln-tile {
   position: relative;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  height: 84px;
+  justify-content: center;
+  gap: 4px;
+  height: 58px;
   padding: 10px 12px;
   border: 1px solid var(--line-1);
   border-radius: 8px;
@@ -862,17 +843,29 @@ h2 {
   outline-offset: 1px;
 }
 
+.ln-tile .tile-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ln-tile:has(.tile-badge) .tile-head {
+  padding-right: 32px;
+}
+
 .ln-tile .tile-ico {
   display: flex;
-  width: 24px;
-  height: 24px;
+  flex: none;
+  width: 20px;
+  height: 20px;
   color: var(--ink);
   transition: color 0.1s;
 }
 
 .ln-tile .tile-ico .nav-icon {
-  width: 24px;
-  height: 24px;
+  width: 20px;
+  height: 20px;
   opacity: 1;
 }
 
@@ -880,21 +873,18 @@ h2 {
   color: var(--accent);
 }
 
-.ln-tile .tile-txt {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
 .ln-tile .tile-name {
+  min-width: 0;
+  overflow: hidden;
   color: var(--ink);
   font-size: 13px;
   line-height: 17px;
   font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ln-tile .tile-sub {
-  margin-top: 1px;
   overflow: hidden;
   color: var(--muted);
   font-size: 10px;
@@ -919,7 +909,7 @@ h2 {
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 84px;
+  height: 58px;
   border: 1px dashed var(--line-2);
   border-radius: 8px;
   background: var(--surface-faint);
@@ -933,9 +923,8 @@ h2 {
   justify-content: space-between;
   flex: none;
   width: 100%;
-  max-width: 1124px;
-  margin-top: 16px;
-  padding-top: 2px;
+  margin-top: auto;
+  padding-top: 16px;
 }
 
 .foot-stat {
