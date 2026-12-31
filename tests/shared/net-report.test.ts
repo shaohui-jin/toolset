@@ -40,6 +40,7 @@ function sample(overrides: Partial<NetDiagnosis> = {}): NetDiagnosis {
       headers: [{ name: 'content-type', value: 'text/html' }],
       error: null
     },
+    localContext: null,
     checkedAt: 1_700_000_000_000,
     ...overrides
   }

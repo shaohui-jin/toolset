@@ -61,6 +61,20 @@ export function formatDiagnosisSummary(result: NetDiagnosis): string {
     lines.push(`TCP：不可达${result.tcp.error ? `（${result.tcp.error}）` : ''}`)
   }
 
+  if (result.localContext) {
+    const ctx = result.localContext
+    lines.push(
+      ctx.hostsHits.length > 0 ? `hosts：命中 ${ctx.hostsHits.join('；')}` : 'hosts：未命中'
+    )
+    if (ctx.systemProxy.enable) {
+      const server = ctx.systemProxy.server || '（地址为空）'
+      lines.push(`系统代理：已启用 ${server}${ctx.bypassed ? '（目标在忽略列表）' : ''}`)
+      lines.push('说明：本次探测为直连，不经过系统代理')
+    } else {
+      lines.push('系统代理：未启用')
+    }
+  }
+
   if (result.tls?.cert) {
     lines.push(`TLS：${result.tls.protocol ?? '—'} / ${result.tls.cipher ?? '—'}`)
     lines.push(certLine('证书', result.tls.cert))

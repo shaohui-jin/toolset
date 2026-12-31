@@ -11,12 +11,22 @@ import { MAX_DATA_FILE_BYTES, decodeDataBytes } from '../shared/data-viewer.ts'
  * 解析与渲染都在渲染进程，这里不解析内容。
  */
 
+/** 大 CSV / TSV 不整份读入：标记为 paged，由 csv-pager 按页读取。 */
+function isCsvName(name: string): boolean {
+  const lower = name.toLowerCase()
+  return lower.endsWith('.csv') || lower.endsWith('.tsv')
+}
+
 export async function readDataFile(filePath: string): Promise<DataFileContent> {
   const target = typeof filePath === 'string' ? filePath.trim() : ''
   if (!target) throw new Error('缺少文件路径')
   const info = await stat(target)
   if (!info.isFile()) throw new Error('选中的不是文件')
   if (info.size > MAX_DATA_FILE_BYTES) {
+    const name = basename(target)
+    if (isCsvName(name)) {
+      return { path: target, name, size: info.size, content: '', encoding: '', paged: true }
+    }
     throw new Error(
       `文件超过 ${Math.round(MAX_DATA_FILE_BYTES / 1024 / 1024)} MB，暂不打开；可用文件编辑器查看`
     )

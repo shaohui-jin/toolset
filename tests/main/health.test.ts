@@ -84,6 +84,8 @@ function makeIndex(overrides: Partial<IndexStatus> = {}): IndexStatus {
     entries: 1200,
     builtAt: NOW,
     scanning: false,
+    refreshing: false,
+    watching: false,
     scannedCount: 0,
     currentRoot: '',
     error: null,

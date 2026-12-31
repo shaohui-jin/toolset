@@ -229,6 +229,45 @@ watch(
       </div>
 
       <div class="net-grid">
+        <!-- 本机上下文：hosts 与系统代理 -->
+        <section v-if="result.localContext" class="net-card net-card-wide">
+          <div class="net-card-head">
+            <b>本机上下文</b>
+            <span class="meta">本次诊断是直连，浏览器默认走系统代理</span>
+          </div>
+          <div class="net-ctx">
+            <div class="net-ctx-row">
+              <span class="badge muted">hosts</span>
+              <template v-if="result.localContext.hostsHits.length">
+                <code
+                  v-for="(line, index) in result.localContext.hostsHits"
+                  :key="index"
+                  class="net-code"
+                >
+                  {{ line }}
+                </code>
+              </template>
+              <span v-else class="meta">未命中 hosts，按系统 DNS 解析</span>
+            </div>
+            <div class="net-ctx-row">
+              <span class="badge muted">系统代理</span>
+              <template v-if="result.localContext.systemProxy.enable">
+                <code class="net-code">
+                  {{ result.localContext.systemProxy.server || '（地址为空）' }}
+                </code>
+                <span class="meta">
+                  {{
+                    result.localContext.bypassed
+                      ? '目标在忽略列表，浏览器也直连'
+                      : '浏览器走它，本次诊断直连'
+                  }}
+                </span>
+              </template>
+              <span v-else class="meta">未启用</span>
+            </div>
+          </div>
+        </section>
+
         <!-- DNS -->
         <section class="net-card">
           <div class="net-card-head">

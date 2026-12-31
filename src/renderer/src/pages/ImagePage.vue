@@ -1,14 +1,18 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, inject, onMounted, ref, watch } from 'vue'
 import type { ImageFormat, PickedImage } from '../../../shared/contract'
 import PageHead from '../components/PageHead.vue'
+import { ToolPayloadKey, type ToolPayload } from '../tools/nav'
 
 /**
  * 图片压缩。
  *
  * 编解码放在渲染进程：Chromium 自带 webp 编码，比在 Node 侧塞一个 sharp 省事得多，
  * 也不用为这个功能增加原生依赖。主进程只负责读文件给我、把我编码好的字节写回去。
+ * 也支持被别的页面（如压缩包「查看」）按路径带进来直接预览。
  */
+
+const payload = inject(ToolPayloadKey, null)
 
 interface Row {
   source: PickedImage
@@ -138,16 +142,8 @@ async function encode(row: Row): Promise<void> {
   }
 }
 
-async function pick(): Promise<void> {
-  error.value = null
-  notice.value = null
-  const result = await window.toolset.imagePick()
-  if (!result.ok) {
-    error.value = result.error
-    return
-  }
-  if (result.data.length === 0) return
-  const added: Row[] = result.data.map((source) => ({
+function addPicked(list: PickedImage[]): Row[] {
+  const added: Row[] = list.map((source) => ({
     source,
     width: 0,
     height: 0,
@@ -161,8 +157,51 @@ async function pick(): Promise<void> {
     error: null
   }))
   rows.value = [...rows.value, ...added]
+  return added
+}
+
+async function pick(): Promise<void> {
+  error.value = null
+  notice.value = null
+  const result = await window.toolset.imagePick()
+  if (!result.ok) {
+    error.value = result.error
+    return
+  }
+  if (result.data.length === 0) return
+  addPicked(result.data)
   await compressAll()
 }
+
+/** 被其他页面按路径带进来（如压缩包提取后「查看」）：直接读图、压缩并打开预览。 */
+async function openFromPath(path: string): Promise<void> {
+  error.value = null
+  notice.value = null
+  const result = await window.toolset.imagePickPaths([path])
+  if (!result.ok) {
+    error.value = result.error
+    return
+  }
+  if (result.data.length === 0) {
+    error.value = '这个文件不是可预览的图片格式（支持 png / jpg / gif / webp / bmp）'
+    return
+  }
+  const added = addPicked(result.data)
+  await compressAll()
+  if (added[0]) previewRow.value = added[0]
+}
+
+function applyPayload(value: ToolPayload | null): void {
+  if (!value) return
+  const path = typeof value.path === 'string' ? value.path.trim() : ''
+  if (path) void openFromPath(path)
+}
+
+onMounted(() => applyPayload(payload?.value ?? null))
+watch(
+  () => payload?.value,
+  (value) => applyPayload(value ?? null)
+)
 
 async function compressAll(): Promise<void> {
   if (busy.value) return

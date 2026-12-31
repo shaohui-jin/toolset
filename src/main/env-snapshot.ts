@@ -18,8 +18,8 @@ function osLabel(): string {
   return `${name} ${os.release()} (${os.arch()})`
 }
 
-/** 采集并生成快照 Markdown。 */
-export async function collect(): Promise<string> {
+/** 采集当前环境的结构化快照（不格式化），供导出 Markdown 与快照对比共用。 */
+export async function collectData(): Promise<SnapshotData> {
   const [report, nvm, proxyState, path] = await Promise.all([
     health.check().catch(() => null),
     readSnapshot().catch(() => null),
@@ -38,7 +38,7 @@ export async function collect(): Promise<string> {
   }
 
   const gitItem = report?.items.find((item) => item.id === 'git')
-  const data: SnapshotData = {
+  return {
     generatedAt: Date.now(),
     os: osLabel(),
     nodeCurrent: nvm?.current ?? null,
@@ -57,5 +57,9 @@ export async function collect(): Promise<string> {
     globalPackages,
     report
   }
-  return formatSnapshot(data)
+}
+
+/** 采集并生成快照 Markdown。 */
+export async function collect(): Promise<string> {
+  return formatSnapshot(await collectData())
 }

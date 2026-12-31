@@ -1060,6 +1060,36 @@ export interface FileHit {
   mtime: number
 }
 
+/** 一组内容完全相同的文件（按 SHA-256 判定）。 */
+export interface DuplicateGroup {
+  /** 内容哈希，界面不直接展示，用作分组键。 */
+  hash: string
+  /** 单个文件的大小。 */
+  size: number
+  files: DuplicateFile[]
+  /** 只留一份的话能省下的字节数：size × (files - 1)。 */
+  wastedBytes: number
+}
+
+export interface DuplicateFile {
+  path: string
+  name: string
+  size: number
+  mtime: number
+}
+
+/** 重复文件扫描结果。只按索引里的文件算，不新扫盘。 */
+export interface DuplicateScanResult {
+  groups: DuplicateGroup[]
+  /** 同体积、值得算哈希的候选文件数。 */
+  candidates: number
+  /** 实际算了哈希的文件数。 */
+  hashed: number
+  /** 达到文件数或总字节上限，还有候选没算。 */
+  truncated: boolean
+  elapsedMs: number
+}
+
 /* ---------- 代码内容搜索 ---------- */
 
 /** 按文件内容搜索的选项；不建常驻索引，按需扫描指定目录。 */
@@ -1134,6 +1164,10 @@ export interface IndexStatus {
   /** 建立时间。null 表示还没建过。 */
   builtAt: number | null
   scanning: boolean
+  /** 正在按文件变化做增量刷新。 */
+  refreshing: boolean
+  /** 是否在监听文件变化；false 时索引只在手动重建时更新。 */
+  watching: boolean
   /** 已扫到的条数，扫描过程中增长。 */
   scannedCount: number
   /** 正在扫哪个根目录。 */
@@ -1165,6 +1199,47 @@ export interface HealthReport {
   checkedAt: number
   items: HealthItem[]
   counts: Record<HealthLevel, number>
+}
+
+/* ---------- 环境体检快照：落盘 + 前后对比 ---------- */
+
+export interface HealthSnapshotCounts {
+  ok: number
+  warn: number
+  error: number
+  unknown: number
+}
+
+export interface HealthSnapshotSummary {
+  id: string
+  at: number
+  counts: HealthSnapshotCounts | null
+  nodeCurrent: string | null
+  gitVersion: string | null
+  registry: string | null
+  packages: number
+  pathEntries: number | null
+}
+
+export type HealthDiffDirection = 'better' | 'worse' | 'neutral'
+
+export interface HealthDiffEntry {
+  kind: 'added' | 'removed' | 'changed'
+  /** 所属板块：系统 / 运行时 / 代理与 npm 源 / PATH / 全局 npm 包 / 体检项。 */
+  section: string
+  label: string
+  before: string
+  after: string
+  direction: HealthDiffDirection
+}
+
+export interface HealthSnapshotDiff {
+  baseline: HealthSnapshotSummary
+  /** 对比对象是另一份已保存快照时给出；与当前实时状态对比时为 null。 */
+  current: HealthSnapshotSummary | null
+  currentAt: number
+  entries: HealthDiffEntry[]
+  summary: { better: number; worse: number; neutral: number }
 }
 
 /* ---------- 网络诊断 ---------- */
@@ -1223,6 +1298,21 @@ export interface NetHttpInfo {
   error: string | null
 }
 
+/**
+ * 诊断时顺带读到的本机上下文，用来解释「浏览器能开、这里不通」。
+ *
+ * 本应用发出的探测是直连，不走系统代理；浏览器默认走系统代理。
+ * 两边不一致时，差的就是这里列出来的东西。全部只读，不写任何配置。
+ */
+export interface NetLocalContext {
+  /** hosts 文件里命中该主机的行（已去掉注释），没有命中为空数组。 */
+  hostsHits: string[]
+  /** 系统代理原始状态。 */
+  systemProxy: { enable: boolean; server: string; override: string }
+  /** 目标是否落在系统代理的忽略列表里（命中时浏览器也直连）。 */
+  bypassed: boolean
+}
+
 /** 到某个 host:port 的诊断结果。某一项失败不影响其他项。 */
 export interface NetDiagnosis {
   host: string
@@ -1237,6 +1327,8 @@ export interface NetDiagnosis {
   tlsError: string | null
   /** HTTP 探测；目标看起来不像 HTTP 服务、或 TCP 不通时为 null。 */
   http: NetHttpInfo | null
+  /** 本机上下文；读取失败时为 null。 */
+  localContext: NetLocalContext | null
   checkedAt: number
 }
 
@@ -1250,6 +1342,36 @@ export interface DataFileContent {
   content: string
   /** 识别出的编码名称，界面展示用。 */
   encoding: string
+  /** 大 CSV 走分页读取：content 为空，需再用 dataCsvOpen / dataCsvPage 取数。 */
+  paged?: boolean
+}
+
+/** 大 CSV 分页打开后的信息（只含索引与表头，不含数据行）。 */
+export interface CsvPagedInfo {
+  path: string
+  name: string
+  size: number
+  encoding: string
+  delimiter: string
+  /** 已索引的数据行数（不含表头）；truncated 为 true 时只是前 totalRows 行。 */
+  totalRows: number
+  headers: string[]
+  /** 记录数超过索引上限，只索引了前 totalRows 行。 */
+  truncated: boolean
+}
+
+export interface CsvPageInput {
+  path: string
+  /** 0 起始的页号。 */
+  page: number
+  pageSize: number
+}
+
+export interface CsvPageResult {
+  /** 实际返回的页号（入参越界时收窄后的值）。 */
+  page: number
+  totalRows: number
+  rows: string[][]
 }
 
 /** 日志跟随轮询的结果：文件没变时 changed 为 false、file 为 null。 */
@@ -1676,6 +1798,8 @@ export interface ToolsetApi {
 
   /* 图片压缩 */
   imagePick: () => Promise<Result<PickedImage[]>>
+  /** 直接读取指定路径的图片（压缩包提取后的临时文件等），不弹选择框。 */
+  imagePickPaths: (paths: string[]) => Promise<Result<PickedImage[]>>
   imageSave: (input: ImageSaveInput) => Promise<Result<ImageSaveResult>>
 
   /* 屏幕录制 */
@@ -1867,6 +1991,8 @@ export interface ToolsetApi {
   contentSearch: (options: ContentSearchOptions) => Promise<Result<ContentSearchResult>>
   /** 取消正在进行的按内容搜索。 */
   contentSearchCancel: () => Promise<Result<null>>
+  /** 在索引里找重复文件：按体积分桶后算 SHA-256，只读。 */
+  duplicatesScan: () => Promise<Result<DuplicateScanResult>>
   onIndexProgress: (listener: (status: IndexStatus) => void) => () => void
 
   /* 文件动作：打开、定位、复制路径 */
@@ -1888,17 +2014,31 @@ export interface ToolsetApi {
   saveXlsxFile: (input: SaveXlsxInput) => Promise<Result<SaveXlsxResult>>
   /** 弹出文件选择框并读取 JSON / CSV / XML 文本（超过上限会报错）。 */
   dataPickFile: () => Promise<Result<DataFileContent | null>>
+  /** 直接按路径读取数据文件（压缩包提取后的临时文件等），不弹选择框。 */
+  dataReadFile: (path: string) => Promise<Result<DataFileContent>>
   /** 弹出文件选择框读取 XSD 文件，用于校验当前 XML。 */
   dataPickXsd: () => Promise<Result<DataFileContent | null>>
   /** 弹出文件选择框读取 JSON Schema 文件，用于校验当前 JSON。 */
   dataPickSchema: () => Promise<Result<DataFileContent | null>>
   /** 日志「跟随文件」轮询：文件变了才返回新内容。 */
   dataTailFile: (path: string) => Promise<Result<DataTailResult>>
+  /** 分页打开大 CSV：扫描记录边界并返回表头与总行数，不把整份文件读进内存。 */
+  dataCsvOpen: (path: string) => Promise<Result<CsvPagedInfo>>
+  /** 按页读取大 CSV 的数据行。 */
+  dataCsvPage: (input: CsvPageInput) => Promise<Result<CsvPageResult>>
 
   /* 环境体检：只读汇总，不修任何东西 */
   healthCheck: () => Promise<Result<HealthReport>>
   /** 生成开发环境快照 Markdown（运行时、PATH、代理、全局包等）。 */
   healthSnapshot: () => Promise<Result<string>>
+  /** 已保存的环境快照列表（新的在前）。 */
+  healthSnapshots: () => Promise<Result<HealthSnapshotSummary[]>>
+  /** 保存当前环境快照（保留最近 20 份），返回最新列表。 */
+  healthSnapshotSave: () => Promise<Result<HealthSnapshotSummary[]>>
+  /** 以 beforeId 为基准对比：不传 afterId 时与当前实时环境对比。 */
+  healthSnapshotDiff: (beforeId: string, afterId?: string) => Promise<Result<HealthSnapshotDiff>>
+  /** 删除一份已保存的快照，返回最新列表。 */
+  healthSnapshotRemove: (id: string) => Promise<Result<HealthSnapshotSummary[]>>
 
   /* 网络诊断：DNS、TCP 连通、远端 TLS 证书 */
   netDiag: (target: string) => Promise<Result<NetDiagnosis>>
@@ -2030,6 +2170,7 @@ export const IPC = {
   updateInstall: 'update:install',
   updateChanged: 'update:changed',
   imagePick: 'image:pick',
+  imagePickPaths: 'image:pick-paths',
   imageSave: 'image:save',
   recordSources: 'record:sources',
   recordSave: 'record:save',
@@ -2128,6 +2269,7 @@ export const IPC = {
   indexSearch: 'index:search',
   indexContentSearch: 'index:content-search',
   indexContentCancel: 'index:content-cancel',
+  indexDuplicates: 'index:duplicates',
   indexProgress: 'index:progress',
   fileOpen: 'file:open',
   fileReveal: 'file:reveal',
@@ -2138,11 +2280,18 @@ export const IPC = {
   fileSaveText: 'file:save-text',
   fileSaveXlsx: 'file:save-xlsx',
   dataPickFile: 'data:pick-file',
+  dataReadFile: 'data:read-file',
   dataPickXsd: 'data:pick-xsd',
   dataPickSchema: 'data:pick-schema',
   dataTailFile: 'data:tail-file',
+  dataCsvOpen: 'data:csv-open',
+  dataCsvPage: 'data:csv-page',
   healthCheck: 'health:check',
   healthSnapshot: 'health:snapshot',
+  healthSnapshots: 'health:snapshots',
+  healthSnapshotSave: 'health:snapshot-save',
+  healthSnapshotDiff: 'health:snapshot-diff',
+  healthSnapshotRemove: 'health:snapshot-remove',
   netDiag: 'net:diag',
   tunnelStart: 'tunnel:start',
   tunnelStop: 'tunnel:stop',

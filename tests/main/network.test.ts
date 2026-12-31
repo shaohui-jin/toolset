@@ -11,6 +11,7 @@ import {
   parseTarget,
   probeHttp,
   resolveHttpProbe,
+  shouldSkipTls,
   type PeerCertNode
 } from '../../src/main/network.ts'
 
@@ -222,4 +223,15 @@ test('probeHttp：跟随重定向并带回状态码、耗时与响应头', async
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()))
   }
+})
+
+test('shouldSkipTls：只有明确写 http:// 才跳过 TLS 握手', () => {
+  assert.equal(shouldSkipTls('http://example.com'), true)
+  assert.equal(shouldSkipTls('HTTP://example.com:8080/a'), true)
+  assert.equal(shouldSkipTls('  http://example.com  '), true)
+  assert.equal(shouldSkipTls('https://example.com'), false)
+  assert.equal(shouldSkipTls('example.com'), false)
+  assert.equal(shouldSkipTls('example.com:80'), false)
+  assert.equal(shouldSkipTls('httpbin.org'), false)
+  assert.equal(shouldSkipTls(null), false)
 })

@@ -1,14 +1,18 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, inject, ref } from 'vue'
 import type { ArchiveEntry, ArchiveListing } from '../../../shared/contract'
+import { archiveViewKind } from '../../../shared/archive-view'
 import PageHead from '../components/PageHead.vue'
+import { OpenToolKey } from '../tools/nav'
 
 /**
  * 压缩包直接浏览。
  *
- * 不先解压就能看内部结构，挑一个文件单独提取。
- * 一个 2GB 的包整包解压要几分钟，而用户往往只想看里面某一个文件。
+ * 不先解压就能看内部结构，挑一个文件单独提取；「查看」把单个文件提取到临时目录后
+ * 直接送数据查看（配置 / 文本）或图片页预览，回答「这个 jar 里的配置写了什么」。
  */
+
+const openTool = inject(OpenToolKey, null)
 
 const listing = ref<ArchiveListing | null>(null)
 const error = ref<string | null>(null)
@@ -88,6 +92,35 @@ async function extractOne(item: ArchiveEntry): Promise<void> {
   }
 }
 
+/**
+ * 提取单个文件并直接查看：图片送图片页预览，配置 / 文本送数据查看，二进制只给提取路径。
+ * 复用单文件提取（只落临时目录），不整包解压。
+ */
+async function viewEntry(item: ArchiveEntry): Promise<void> {
+  const current = listing.value
+  if (!current || item.dir || busy.value) return
+  busy.value = true
+  error.value = null
+  notice.value = null
+  const result = await window.toolset.archiveExtractOne(current.path, item.path)
+  busy.value = false
+  if (!result.ok) {
+    error.value = result.error
+    return
+  }
+  const tempPath = result.data
+  const target = archiveViewKind(item.path)
+  if (target === 'binary') {
+    notice.value = `二进制文件已提取到：${tempPath}`
+    return
+  }
+  if (!openTool) {
+    notice.value = `已提取到：${tempPath}`
+    return
+  }
+  openTool(target === 'image' ? 'image' : 'dataview', { path: tempPath })
+}
+
 async function extractAll(): Promise<void> {
   const current = listing.value
   if (!current) return
@@ -121,7 +154,7 @@ function indentOf(path: string): number {
     <PageHead
       icon="archive"
       title="压缩包"
-      sub="不先解压就能看内部结构，挑一个文件单独提取。也可以直接把包拖进来。"
+      sub="不先解压就能看内部结构，挑一个文件单独提取或直接「查看」（配置 / 文本送数据查看，图片直接预览）。也可以直接把包拖进来。"
     >
       <template #actions>
         <button class="ghost primary" type="button" :disabled="busy" @click="pick">
@@ -177,6 +210,16 @@ function indentOf(path: string): number {
           <span class="rowmeta">{{ item.dir ? '目录' : formatSize(item.size) }}</span>
           <span v-if="!item.dir" class="meta">{{ item.path }}</span>
         </span>
+        <button
+          v-if="!item.dir"
+          class="texty"
+          type="button"
+          :disabled="busy"
+          title="提取后直接在数据查看 / 图片页打开（二进制文件只给提取路径）"
+          @click.stop="viewEntry(item)"
+        >
+          查看
+        </button>
         <button
           v-if="!item.dir"
           class="texty"

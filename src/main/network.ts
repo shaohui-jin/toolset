@@ -192,6 +192,16 @@ export function buildChain(leaf: PeerCertNode, now = Date.now()): NetTlsCert[] {
 }
 
 /**
+ * 明确写了 `http://` 的目标跳过 TLS 握手。
+ *
+ * 只看协议前缀，不看端口：`http://example.com:8443` 也是明文，握手只会得到
+ * 「协议不对」的假故障。`https://` 与裸 host:port 照常握手。
+ */
+export function shouldSkipTls(input: unknown): boolean {
+  return typeof input === 'string' && /^http:\/\//i.test(input.trim())
+}
+
+/**
  * 决定这次诊断要不要做 HTTP 探测，以及探测哪个 URL。
  *
  * 写了 http(s):// 的按原地址（去掉账号密码）；否则只在常见 HTTP 端口上补一次，
@@ -473,7 +483,7 @@ export async function diagnose(input: unknown): Promise<NetDiagnosis> {
   let httpInfo: NetHttpInfo | null = null
   if (tcp.ok) {
     // 明确写了 http:// 的目标不做 TLS 握手，避免把「协议不对」当成证书故障。
-    const skipTls = typeof input === 'string' && /^http:/ //////i.test(input.trim())
+    const skipTls = shouldSkipTls(input)
     const [tlsResult, httpResult] = await Promise.allSettled([
       skipTls ? Promise.resolve<NetTlsInfo | null>(null) : probeTls(host, port),
       httpUrl ? probeHttp(httpUrl) : Promise.resolve<NetHttpInfo | null>(null)
@@ -493,6 +503,8 @@ export async function diagnose(input: unknown): Promise<NetDiagnosis> {
     tls: tlsInfo,
     tlsError,
     http: httpInfo,
+    // 本机上下文要读 hosts 与注册表，由主进程在拿到结果后补上；这里只发网络探测。
+    localContext: null,
     checkedAt: Date.now()
   }
 }

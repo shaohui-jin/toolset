@@ -47,6 +47,7 @@ import {
 } from '../../../shared/xml'
 import { evaluateXPath, type XPathResult } from '../../../shared/xml-xpath'
 import { validateAgainstXsd, type XsdValidationResult } from '../../../shared/xml-xsd'
+import type { CsvPagedInfo } from '../../../shared/contract'
 import PageHead from '../components/PageHead.vue'
 import { OpenToolKey, ToolPayloadKey, type ToolPayload } from '../tools/nav'
 
@@ -82,6 +83,8 @@ interface LoadedFile {
   size: number
   encoding: string
   content: string
+  /** 大 CSV：content 为空，按页从主进程读取。 */
+  paged?: boolean
 }
 
 interface JsonRow {
@@ -129,6 +132,14 @@ const csvSort = ref<{ column: number; dir: 'asc' | 'desc' } | null>(null)
 const csvPage = ref(0)
 const csvExporting = ref(false)
 
+/** 大 CSV 分页模式（主进程按字节偏移读页，不整份载入）。 */
+const csvPaged = ref<CsvPagedInfo | null>(null)
+const csvPagedRows = ref<string[][]>([])
+const csvPagedPage = ref(0)
+const csvPagedLoading = ref(false)
+const csvPagedError = ref<string | null>(null)
+let csvPagedToken = 0
+
 const schemaName = ref<string | null>(null)
 const schemaResult = shallowRef<JsonSchemaValidationResult | null>(null)
 const schemaError = ref<string | null>(null)
@@ -154,6 +165,13 @@ const logFollow = ref(false)
 const logBodyEl = ref<HTMLElement | null>(null)
 
 const hasFile = computed(() => file.value !== null)
+
+const displayEncoding = computed(() => csvPaged.value?.encoding || file.value?.encoding || '')
+
+const canExportCsv = computed(() => {
+  if (csvPaged.value) return csvPagedHeaders.value.length > 0 && csvPagedRows.value.length > 0
+  return Boolean(csv.value && csv.value.headers.length > 0)
+})
 
 const mdHeadingCount = computed(() => (mdHtml.value.match(/<h[1-6][ >]/g) ?? []).length)
 
@@ -209,6 +227,12 @@ function resetView(): void {
   csvSort.value = null
   csvPage.value = 0
   csvExporting.value = false
+  csvPagedToken += 1
+  csvPaged.value = null
+  csvPagedRows.value = []
+  csvPagedPage.value = 0
+  csvPagedLoading.value = false
+  csvPagedError.value = null
   schemaName.value = null
   schemaResult.value = null
   schemaError.value = null
@@ -236,6 +260,11 @@ function parseCurrent(): void {
   const current = file.value
   if (!current) return
   error.value = null
+  if (current.paged) {
+    // 大 CSV：整份内容没读进渲染进程，只能按 CSV 分页查看。
+    if (kind.value === 'csv') void openPagedCsv(current.path)
+    return
+  }
   if (kind.value === 'json') {
     jsonValue.value = null
     jsonReady.value = false
@@ -280,7 +309,12 @@ function parseCurrent(): void {
   csvError.value = null
   csv.value = null
   try {
-    csv.value = parseCsv(current.content, { maxRows: MAX_CSV_ROWS })
+    const table = parseCsv(current.content, { maxRows: MAX_CSV_ROWS })
+    csv.value = table
+    // 超过 5000 行的文件有路径时自动切到分页模式，让后面的行也能看到。
+    if (table.truncated && current.source === 'file' && current.path) {
+      void openPagedCsv(current.path)
+    }
   } catch (caught) {
     csvError.value = caught instanceof Error ? `CSV 解析失败：${caught.message}` : 'CSV 解析失败'
   }
@@ -313,6 +347,22 @@ async function onDrop(event: DragEvent): Promise<void> {
   if (!dropped || loading.value) return
   clearMessages()
   if (dropped.size > MAX_DATA_FILE_BYTES) {
+    // 大 CSV 只要有本地路径就能分页读取（拖进来的文件用 preload 取真实路径）。
+    const droppedPath = /\.(csv|tsv)$/i.test(dropped.name)
+      ? window.toolset.desktopPathForFile(dropped)
+      : ''
+    if (droppedPath) {
+      loadContent({
+        source: 'file',
+        path: droppedPath,
+        name: dropped.name,
+        size: dropped.size,
+        encoding: '',
+        content: '',
+        paged: true
+      })
+      return
+    }
     error.value = `文件超过 ${Math.round(MAX_DATA_FILE_BYTES / 1024 / 1024)} MB，暂不打开`
     return
   }
@@ -392,7 +442,7 @@ function onWindowPaste(event: ClipboardEvent): void {
 /** 把当前查看的文本带去文本实验台继续加工。 */
 function sendToTextLab(): void {
   const current = file.value
-  if (!current || !openTool) return
+  if (!current || current.paged || !openTool) return
   openTool('text', {
     tool: kind.value === 'json' ? 'json-format' : 'text-count',
     text: current.content
@@ -401,7 +451,25 @@ function sendToTextLab(): void {
 
 function applyPayload(value: ToolPayload): void {
   const text = typeof value.text === 'string' ? value.text : ''
-  if (text) loadPasted(text)
+  if (text) {
+    loadPasted(text)
+    return
+  }
+  // 压缩包「查看」等场景按路径直接打开（临时提取出来的文件）。
+  const path = typeof value.path === 'string' ? value.path.trim() : ''
+  if (path) void openPath(path)
+}
+
+async function openPath(path: string): Promise<void> {
+  clearMessages()
+  loading.value = true
+  const result = await window.toolset.dataReadFile(path)
+  loading.value = false
+  if (!result.ok) {
+    error.value = result.error
+    return
+  }
+  loadContent({ ...result.data, source: 'file' })
 }
 
 function switchKind(next: DataFileKind): void {
@@ -766,6 +834,83 @@ const csvRowOffset = computed(() => {
   return page * CSV_PAGE_SIZE
 })
 
+/* ---------- 大 CSV 分页（主进程按字节偏移读页） ---------- */
+
+const csvPagedTotalPages = computed(() => {
+  const info = csvPaged.value
+  if (!info) return 1
+  return Math.max(1, Math.ceil(info.totalRows / CSV_PAGE_SIZE))
+})
+
+const csvPagedHeaders = computed<string[]>(() => {
+  const info = csvPaged.value
+  if (!info) return []
+  let width = info.headers.length
+  for (const row of csvPagedRows.value) width = Math.max(width, row.length)
+  const out = info.headers.slice()
+  for (let i = out.length; i < width; i++) out.push(`列 ${i + 1}`)
+  return out
+})
+
+const csvPagedRowOffset = computed(() => csvPagedPage.value * CSV_PAGE_SIZE)
+
+async function openPagedCsv(path: string): Promise<void> {
+  const token = ++csvPagedToken
+  csvPaged.value = null
+  csvPagedRows.value = []
+  csvPagedPage.value = 0
+  csvPagedError.value = null
+  csvPagedLoading.value = true
+  const result = await window.toolset.dataCsvOpen(path)
+  if (token !== csvPagedToken) return
+  if (!result.ok) {
+    csvPagedLoading.value = false
+    csvPagedError.value = result.error
+    return
+  }
+  csvPaged.value = result.data
+  csvPagedLoading.value = false
+  if (result.data.totalRows > 0) await fetchCsvPagedPage(0)
+}
+
+async function fetchCsvPagedPage(page: number): Promise<void> {
+  const info = csvPaged.value
+  if (!info) return
+  const totalPages = Math.max(1, Math.ceil(info.totalRows / CSV_PAGE_SIZE))
+  const target = Math.max(0, Math.min(page, totalPages - 1))
+  const token = ++csvPagedToken
+  csvPagedLoading.value = true
+  csvPagedError.value = null
+  const result = await window.toolset.dataCsvPage({
+    path: info.path,
+    page: target,
+    pageSize: CSV_PAGE_SIZE
+  })
+  if (token !== csvPagedToken) return
+  csvPagedLoading.value = false
+  if (!result.ok) {
+    csvPagedError.value = result.error
+    return
+  }
+  csvPagedPage.value = result.data.page
+  csvPagedRows.value = result.data.rows
+}
+
+function prevCsvPagedPage(): void {
+  if (csvPagedLoading.value) return
+  const target = Math.max(0, Math.min(csvPagedPage.value, csvPagedTotalPages.value - 1) - 1)
+  if (target !== csvPagedPage.value) void fetchCsvPagedPage(target)
+}
+
+function nextCsvPagedPage(): void {
+  if (csvPagedLoading.value) return
+  const target = Math.min(
+    csvPagedTotalPages.value - 1,
+    Math.min(csvPagedPage.value, csvPagedTotalPages.value - 1) + 1
+  )
+  if (target !== csvPagedPage.value) void fetchCsvPagedPage(target)
+}
+
 function toggleCsvSort(column: number): void {
   if (csvSort.value?.column === column) {
     csvSort.value = { column, dir: csvSort.value.dir === 'asc' ? 'desc' : 'asc' }
@@ -802,16 +947,16 @@ function csvExportName(): string {
 }
 
 async function exportCsvAsXlsx(): Promise<void> {
-  const table = csv.value
-  const rows = csvSorted.value
-  if (!table || table.headers.length === 0 || csvExporting.value) return
+  const headers = csvPaged.value ? csvPagedHeaders.value : csv.value?.headers
+  const rows = csvPaged.value ? csvPagedRows.value : csvSorted.value
+  if (!headers || headers.length === 0 || csvExporting.value) return
   clearMessages()
   csvExporting.value = true
   try {
     const saved = await window.toolset.saveXlsxFile({
       name: csvExportName(),
       sheetName: 'CSV',
-      rows: [table.headers, ...rows]
+      rows: [headers, ...rows]
     })
     if (!saved.ok) {
       error.value = saved.error
@@ -826,7 +971,8 @@ async function exportCsvAsXlsx(): Promise<void> {
     if (saved.data.truncatedCells > 0) {
       extra.push(`${saved.data.truncatedCells} 个超长单元格截到 32767 字符`)
     }
-    notice.value = `已导出 Excel（${rows.length} 行 × ${table.headers.length} 列）到 ${saved.data.path}${extra.length > 0 ? `；${extra.join('，')}` : ''}`
+    const scope = csvPaged.value ? '当前页' : ''
+    notice.value = `已导出 Excel（${scope}${rows.length} 行 × ${headers.length} 列）到 ${saved.data.path}${extra.length > 0 ? `；${extra.join('，')}` : ''}`
   } catch (caught) {
     error.value = caught instanceof Error ? `导出失败：${caught.message}` : '导出失败'
   } finally {
@@ -951,10 +1097,10 @@ watch(
     <PageHead
       icon="dataview"
       title="数据查看"
-      sub="打开、拖入或粘贴 JSON / CSV / XML / Markdown / 日志；JSON 与 XML 可折叠搜索，JSON 支持 Schema 校验与生成，XML 支持 XPath 查询与 XSD 校验，CSV 可排序筛选并导出 Excel，Markdown 本地渲染预览，日志按级别高亮并可过滤、跟随文件。只读，不改原文件。"
+      sub="打开、拖入或粘贴 JSON / CSV / XML / Markdown / 日志；JSON 与 XML 可折叠搜索，JSON 支持 Schema 校验与生成，XML 支持 XPath 查询与 XSD 校验，CSV 可排序筛选并导出 Excel（大 CSV 自动按页读取），Markdown 本地渲染预览，日志按级别高亮并可过滤、跟随文件。只读，不改原文件。"
     >
       <template #actions>
-        <button v-if="hasFile" class="ghost" type="button" @click="sendToTextLab">
+        <button v-if="hasFile && !file?.paged" class="ghost" type="button" @click="sendToTextLab">
           发到文本实验台
         </button>
         <button class="ghost" type="button" :disabled="loading" @click="pasteFromClipboard">
@@ -972,8 +1118,9 @@ watch(
     <div v-if="!hasFile" class="dv-drop" @click="pick">
       <b>把 JSON / CSV / XML / Markdown / 日志文件拖到这里，或直接按 Ctrl+V 粘贴</b>
       <span
-        >也可以点右上角「打开文件」「粘贴剪贴板」；从 Excel 复制的表格也能直接看。最大
-        {{ Math.round(MAX_DATA_FILE_BYTES / 1024 / 1024) }} MB，只读不改原文件</span
+        >也可以点右上角「打开文件」「粘贴剪贴板」；从 Excel 复制的表格也能直接看。普通文件最大
+        {{ Math.round(MAX_DATA_FILE_BYTES / 1024 / 1024) }} MB，更大的 CSV / TSV
+        会自动按页读取；只读不改原文件</span
       >
     </div>
 
@@ -989,11 +1136,14 @@ watch(
             file.source === 'paste' ? file.content.length.toLocaleString() : formatSize(file.size)
           }}</b>
         </div>
-        <div v-if="file.source === 'file'" class="fact">
-          编码<b>{{ file.encoding }}</b>
+        <div v-if="file.source === 'file' && displayEncoding" class="fact">
+          编码<b>{{ displayEncoding }}</b>
         </div>
         <div v-if="kind === 'csv' && csv" class="fact">
           规模<b>{{ csv.rows.length }} 行 × {{ csv.headers.length }} 列</b>
+        </div>
+        <div v-else-if="kind === 'csv' && csvPaged" class="fact">
+          规模<b>{{ csvPaged.totalRows.toLocaleString() }} 行 × {{ csvPagedHeaders.length }} 列</b>
         </div>
         <div v-else-if="kind === 'json' && jsonReady" class="fact">
           根节点<b>{{ jsonKindOf(jsonValue) }}</b>
@@ -1017,19 +1167,39 @@ watch(
 
       <div class="dv-bar">
         <div class="seg" role="group" aria-label="解析为">
-          <button type="button" :aria-pressed="kind === 'json'" @click="switchKind('json')">
+          <button
+            type="button"
+            :aria-pressed="kind === 'json'"
+            :disabled="Boolean(file.paged)"
+            @click="switchKind('json')"
+          >
             JSON
           </button>
           <button type="button" :aria-pressed="kind === 'csv'" @click="switchKind('csv')">
             CSV
           </button>
-          <button type="button" :aria-pressed="kind === 'xml'" @click="switchKind('xml')">
+          <button
+            type="button"
+            :aria-pressed="kind === 'xml'"
+            :disabled="Boolean(file.paged)"
+            @click="switchKind('xml')"
+          >
             XML
           </button>
-          <button type="button" :aria-pressed="kind === 'md'" @click="switchKind('md')">
+          <button
+            type="button"
+            :aria-pressed="kind === 'md'"
+            :disabled="Boolean(file.paged)"
+            @click="switchKind('md')"
+          >
             Markdown
           </button>
-          <button type="button" :aria-pressed="kind === 'log'" @click="switchKind('log')">
+          <button
+            type="button"
+            :aria-pressed="kind === 'log'"
+            :disabled="Boolean(file.paged)"
+            @click="switchKind('log')"
+          >
             日志
           </button>
         </div>
@@ -1071,19 +1241,28 @@ watch(
             v-model="csvQuery"
             class="dv-filter"
             type="search"
-            placeholder="过滤：任意列包含…"
+            :placeholder="csvPaged ? '分页模式不支持整表过滤' : '过滤：任意列包含…'"
             spellcheck="false"
+            :disabled="Boolean(csvPaged)"
           />
           <button
             class="ghost"
             type="button"
-            :disabled="!csv || csv.headers.length === 0 || csvExporting"
-            title="导出当前筛选、排序后的结果（含表头）为 .xlsx"
+            :disabled="!canExportCsv || csvExporting"
+            :title="
+              csvPaged
+                ? '导出当前页（含表头）为 .xlsx'
+                : '导出当前筛选、排序后的结果（含表头）为 .xlsx'
+            "
             @click="exportCsvAsXlsx"
           >
-            {{ csvExporting ? '导出中…' : '导出 Excel' }}
+            {{ csvExporting ? '导出中…' : csvPaged ? '导出本页' : '导出 Excel' }}
           </button>
-          <span v-if="csv" class="meta">
+          <span v-if="csvPaged" class="meta">
+            {{ csvPaged.totalRows.toLocaleString() }} 行 · 分页读取 · 分隔符
+            {{ delimiterLabel(csvPaged.delimiter) }}
+          </span>
+          <span v-else-if="csv" class="meta">
             {{ csvFiltered.length }} / {{ csv.rows.length }} 行 · 分隔符
             {{ delimiterLabel(csv.delimiter) }}
           </span>
@@ -1286,6 +1465,79 @@ watch(
       <!-- CSV -->
       <template v-else-if="kind === 'csv'">
         <p v-if="csvError" class="notice danger">{{ csvError }}</p>
+        <p v-if="csvPagedError" class="notice danger">{{ csvPagedError }}</p>
+        <template v-if="csvPaged">
+          <p v-if="csvPaged.truncated" class="notice">
+            文件行数超过索引上限，只索引并显示前 {{ csvPaged.totalRows.toLocaleString() }} 行。
+          </p>
+          <p v-if="csvPaged.headers.length === 0" class="empty">文件是空的，没有可显示的表头</p>
+          <template v-else>
+            <div class="dv-body">
+              <div class="dv-table-wrap">
+                <table class="dv-table">
+                  <thead>
+                    <tr>
+                      <th class="dv-rowno">#</th>
+                      <th v-for="(header, index) in csvPagedHeaders" :key="`${index}-${header}`">
+                        <span class="dv-th-name" :title="header">{{ header }}</span>
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr
+                      v-for="(row, rowIndex) in csvPagedRows"
+                      :key="`${csvPagedPage}-${rowIndex}`"
+                    >
+                      <td class="dv-rowno">{{ csvPagedRowOffset + rowIndex + 1 }}</td>
+                      <td
+                        v-for="(cell, cellIndex) in row"
+                        :key="cellIndex"
+                        :title="cell"
+                        :class="{ 'is-null': cell === '' }"
+                      >
+                        {{ cell === '' ? '—' : cell }}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+                <p v-if="csvPaged.totalRows === 0" class="empty dv-table-empty">
+                  文件只有表头，没有数据行
+                </p>
+                <p
+                  v-else-if="csvPagedLoading && csvPagedRows.length === 0"
+                  class="empty dv-table-empty"
+                >
+                  正在读取…
+                </p>
+              </div>
+            </div>
+            <div v-if="csvPaged.totalRows > 0" class="dv-pager">
+              <button
+                class="texty"
+                type="button"
+                :disabled="csvPagedLoading || csvPagedPage <= 0"
+                @click="prevCsvPagedPage"
+              >
+                上一页
+              </button>
+              <span class="meta">
+                第 {{ csvPagedPage + 1 }} / {{ csvPagedTotalPages }} 页 · 每页
+                {{ CSV_PAGE_SIZE }} 行 · 共 {{ csvPaged.totalRows.toLocaleString() }} 行{{
+                  csvPagedLoading ? ' · 读取中…' : ''
+                }}
+              </span>
+              <button
+                class="texty"
+                type="button"
+                :disabled="csvPagedLoading || csvPagedPage >= csvPagedTotalPages - 1"
+                @click="nextCsvPagedPage"
+              >
+                下一页
+              </button>
+            </div>
+          </template>
+        </template>
+        <p v-else-if="csvPagedLoading" class="empty">正在扫描大文件并建立行索引…</p>
         <template v-else-if="csv">
           <p v-if="csv.truncated" class="notice">
             数据行超过 {{ MAX_CSV_ROWS }} 行，只解析并显示前 {{ MAX_CSV_ROWS }} 行。
@@ -1359,6 +1611,7 @@ watch(
             </div>
           </template>
         </template>
+        <p v-else-if="file.paged" class="empty">大文件分页读取未成功，见上方错误说明</p>
       </template>
 
       <!-- XML -->

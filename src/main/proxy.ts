@@ -12,7 +12,8 @@ import type {
   ProxyPlan,
   ProxyProfile,
   ProxyState,
-  ProxyTarget
+  ProxyTarget,
+  SystemProxyRaw
 } from '../shared/contract'
 import { readGitProxy, readIniKey, writeGitKey, writeIniKey } from './ini'
 import {
@@ -126,6 +127,17 @@ async function readSystem(): Promise<SystemProxyRawInternal> {
   } catch {
     return { enable: 0, server: '', override: '' }
   }
+}
+
+/**
+ * 只读：系统代理的原始状态。
+ *
+ * 给网络诊断的本机上下文用 —— 诊断是直连，浏览器走系统代理，
+ * 两边不一致时要能说清楚「浏览器走的是哪个代理」。
+ */
+export async function systemProxyRaw(): Promise<SystemProxyRaw> {
+  const raw = await readSystem()
+  return { enable: raw.enable !== 0, server: raw.server, override: raw.override }
 }
 
 /**

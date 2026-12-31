@@ -1,6 +1,12 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, onMounted, onUnmounted, ref } from 'vue'
-import type { ContentHit, FileHashResult, FileHit, IndexStatus } from '../../../shared/contract'
+import type {
+  ContentHit,
+  DuplicateScanResult,
+  FileHashResult,
+  FileHit,
+  IndexStatus
+} from '../../../shared/contract'
 import { defaultShortcuts, matchesShortcut } from '../../../shared/shortcuts'
 import PageHead from '../components/PageHead.vue'
 import { SettingsKey } from '../settings-context'
@@ -19,7 +25,7 @@ const settingsCtx = inject(SettingsKey, null)
 const shortcuts = computed(() => settingsCtx?.settings.value.shortcuts ?? defaultShortcuts())
 
 const rootRef = ref<HTMLElement | null>(null)
-const mode = ref<'name' | 'content'>('name')
+const mode = ref<'name' | 'content' | 'duplicates'>('name')
 const status = ref<IndexStatus | null>(null)
 const hits = ref<FileHit[]>([])
 const keyword = ref('')
@@ -50,13 +56,24 @@ const contentSearched = ref(false)
 const contentCancelled = ref(false)
 const contentNotice = ref<string | null>(null)
 
-const activeHit = computed<FileHit | ContentHit | null>(() =>
-  mode.value === 'name'
-    ? (hits.value[activeIndex.value] ?? null)
-    : (contentHits.value[activeIndex.value] ?? null)
-)
-const visibleCount = computed(() =>
-  mode.value === 'name' ? hits.value.length : contentHits.value.length
+const activeHit = computed<FileHit | ContentHit | null>(() => {
+  if (mode.value === 'name') return hits.value[activeIndex.value] ?? null
+  if (mode.value === 'content') return contentHits.value[activeIndex.value] ?? null
+  return null
+})
+const visibleCount = computed(() => {
+  if (mode.value === 'name') return hits.value.length
+  if (mode.value === 'content') return contentHits.value.length
+  return 0
+})
+
+/* ---------- 重复文件（在索引里找，按需触发） ---------- */
+const dupBusy = ref(false)
+const dupResult = ref<DuplicateScanResult | null>(null)
+const dupError = ref<string | null>(null)
+
+const dupWasted = computed(() =>
+  (dupResult.value?.groups ?? []).reduce((sum, group) => sum + group.wastedBytes, 0)
 )
 
 /** 输入停顿后再搜，避免每敲一个字母都发一次 IPC。 */
@@ -122,13 +139,37 @@ async function rebuild(): Promise<void> {
   building.value = false
   if (result.ok) {
     status.value = result.data
+    // 索引变了，之前扫出来的重复文件不再作数。
+    dupResult.value = null
     if (keyword.value.trim() || extList.value.length > 0) await search()
   } else {
     error.value = result.error
   }
 }
 
-function switchMode(next: 'name' | 'content'): void {
+async function scanDuplicates(): Promise<void> {
+  if (dupBusy.value) return
+  dupBusy.value = true
+  dupError.value = null
+  actionError.value = null
+  clearNotice()
+  let result
+  try {
+    result = await window.toolset.duplicatesScan()
+  } catch (err) {
+    dupBusy.value = false
+    dupError.value = err instanceof Error ? err.message : String(err)
+    return
+  }
+  dupBusy.value = false
+  if (!result.ok) {
+    dupError.value = result.error
+    return
+  }
+  dupResult.value = result.data
+}
+
+function switchMode(next: 'name' | 'content' | 'duplicates'): void {
   if (mode.value === next) return
   mode.value = next
   activeIndex.value = -1
@@ -288,6 +329,8 @@ function moveActive(delta: number): void {
 function onKeydown(event: KeyboardEvent): void {
   // 页面切回首页后组件仍挂载（v-show），此时不接管按键
   if (!rootRef.value || rootRef.value.offsetParent === null) return
+  // 重复文件是分组列表，没有「当前行」的概念，不接管上下键与回车
+  if (mode.value === 'duplicates') return
   if (event.isComposing || visibleCount.value === 0) return
   const target = event.target as HTMLElement | null
   // 命令面板等浮层里的按键交给浮层
@@ -373,7 +416,9 @@ onUnmounted(() => {
       :sub="
         mode === 'name'
           ? '搜的是文件名，跳过 node_modules、.git 这些目录。'
-          : '按文件内容搜索所选目录。'
+          : mode === 'content'
+            ? '按文件内容搜索所选目录。'
+            : '在索引里找内容完全相同的文件，只读不删。'
       "
     >
       <template #actions>
@@ -408,7 +453,12 @@ onUnmounted(() => {
           已索引<b>{{ status?.entries ?? 0 }} 个文件</b>
         </div>
         <div class="fact">
-          建立于<b>{{ builtLabel() }}</b>
+          更新于<b>{{ builtLabel() }}</b>
+        </div>
+        <div v-if="hasIndex" class="fact">
+          自动更新<b :class="status?.watching ? 'ok' : ''">{{
+            status?.refreshing ? '刷新中' : status?.watching ? '已开启' : '未开启'
+          }}</b>
         </div>
         <div v-if="status?.scanning" class="fact">
           正在扫<b>{{ status.currentRoot }}</b>
@@ -416,6 +466,10 @@ onUnmounted(() => {
       </div>
 
       <p v-if="status?.error" class="notice danger">{{ status.error }}</p>
+
+      <p v-if="hasIndex && !status?.watching && !status?.scanning" class="notice">
+        没有在监听文件变化（权限不足或所在磁盘不支持），新文件不会自动进入索引；可点「重建索引」刷新。
+      </p>
 
       <p v-if="!hasIndex && !status?.scanning" class="empty">
         还没有索引。点右上角「建立索引」，之后搜索才快。
@@ -522,7 +576,7 @@ onUnmounted(() => {
       </template>
     </template>
 
-    <template v-else>
+    <template v-else-if="mode === 'content'">
       <form class="fs-content-bar" @submit.prevent="runContentSearch">
         <div class="fs-root-row">
           <input
@@ -627,10 +681,75 @@ onUnmounted(() => {
         双击打开 · ↑↓ 选择
       </p>
     </template>
+
+    <template v-else>
+      <div class="toolbar">
+        <button
+          class="ghost primary"
+          type="button"
+          :disabled="dupBusy || !hasIndex"
+          @click="scanDuplicates"
+        >
+          {{ dupBusy ? '扫描中…' : dupResult ? '重新扫描' : '开始扫描' }}
+        </button>
+        <span v-if="!hasIndex" class="rowmeta">先建立文件索引，再扫描重复文件</span>
+        <span v-else-if="dupResult && !dupBusy" class="rowmeta">
+          {{ dupResult.groups.length }} 组 · 可回收 {{ formatSize(dupWasted) }} · 算了
+          {{ dupResult.hashed }} 个文件的哈希（{{ (dupResult.elapsedMs / 1000).toFixed(1) }} 秒）
+        </span>
+      </div>
+
+      <p v-if="dupError" class="notice danger">{{ dupError }}</p>
+      <p v-if="actionError" class="notice danger">{{ actionError }}</p>
+      <p v-if="actionNotice" class="notice">{{ actionNotice }}</p>
+      <p v-if="dupBusy" class="notice loading-line">
+        <span class="spinner" aria-hidden="true" />
+        正在按体积挑候选、算哈希…
+      </p>
+      <p v-if="dupResult?.truncated && !dupBusy" class="notice">
+        候选太多或文件太大，这次只算了一部分；结果可能不全。
+      </p>
+
+      <p v-if="dupResult && !dupBusy && dupResult.groups.length === 0" class="empty">
+        没有发现内容完全相同的文件
+      </p>
+
+      <div
+        v-if="dupResult && dupResult.groups.length > 0 && !dupBusy"
+        class="fs-list"
+        role="list"
+        aria-label="重复文件分组"
+      >
+        <div v-for="group in dupResult.groups" :key="group.hash" class="fs-dup-group">
+          <div class="fs-dup-head">
+            <b>{{ formatSize(group.size) }} × {{ group.files.length }} 个</b>
+            <span class="rowmeta">可回收 {{ formatSize(group.wastedBytes) }}</span>
+          </div>
+          <div v-for="file in group.files" :key="file.path" class="row fs-row" :title="file.path">
+            <span class="rowtext">
+              <b>{{ file.name }}</b>
+              <span class="meta">{{ shortPath(file.path) }}</span>
+            </span>
+            <div class="fs-acts">
+              <button class="fs-act" type="button" @click.stop="openHit(file)">打开</button>
+              <button class="fs-act" type="button" @click.stop="revealHit(file)">定位</button>
+              <button class="fs-act" type="button" @click.stop="copyPath(file)">复制路径</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p v-if="dupResult && dupResult.groups.length > 0 && !dupBusy" class="fs-tip fs-content-tip">
+        只读：这里不删文件，要清理请到「磁盘清理」。
+      </p>
+    </template>
   </section>
 </template>
 
 <style scoped>
+.fact b.ok {
+  color: var(--ok);
+}
+
 .fs-tip {
   flex: none;
   color: var(--dim);
@@ -756,6 +875,33 @@ onUnmounted(() => {
   font-size: var(--fs-meta);
   white-space: nowrap;
   user-select: text;
+}
+
+.fs-dup-group + .fs-dup-group {
+  border-top: 1px solid var(--line-1);
+}
+
+.fs-dup-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--line-1);
+  background: var(--bg-1);
+}
+
+.fs-dup-head b {
+  color: var(--ink);
+  font-size: var(--fs-body);
+  font-weight: 600;
+}
+
+.fs-dup-head .rowmeta {
+  margin-left: 0;
+}
+
+.fs-dup-group .fs-row:last-child {
+  border-bottom: 0;
 }
 
 .fs-modes {

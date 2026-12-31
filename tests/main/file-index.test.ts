@@ -8,7 +8,14 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { dedupeEntries, filterEntries } from '../../src/main/file-index.ts'
+import {
+  dedupeEntries,
+  filterEntries,
+  isIgnoredDir,
+  parentKey,
+  pruneEntries,
+  watchRoots
+} from '../../src/main/file-index.ts'
 
 /** 造一批索引条目。名字都用小写，和真实索引一致。 */
 function pool() {
@@ -122,4 +129,50 @@ test('dedupeEntries：按路径去重并保留先出现的一条', () => {
   assert.equal(out[0]!.p, 'C:\\a\\x.txt')
   assert.equal(out[0]!.m, 3)
   assert.equal(out[1]!.p, 'C:\\b\\y.txt')
+})
+
+test('pruneEntries：去掉被重扫目录的直接子项，以及被删目录的整棵子树', () => {
+  const entries = [
+    { p: 'C:\\a\\x.txt', n: 'x.txt', s: 1, m: 1 },
+    { p: 'C:\\a\\y.txt', n: 'y.txt', s: 1, m: 1 },
+    { p: 'C:\\a\\sub\\z.txt', n: 'z.txt', s: 1, m: 1 },
+    { p: 'C:\\a\\sub\\deep\\w.txt', n: 'w.txt', s: 1, m: 1 },
+    { p: 'C:\\b\\keep.txt', n: 'keep.txt', s: 1, m: 1 }
+  ]
+  // 重扫 C:\a：它这一层的 x/y 被清掉；C:\a\sub 整棵被移走，子项也一起清掉
+  const kept = pruneEntries(entries, ['C:\\a'], ['C:\\a\\sub'])
+  assert.deepEqual(
+    kept.map((entry) => entry.p),
+    ['C:\\b\\keep.txt']
+  )
+  // 只清子树、不清同层其它文件
+  const kept2 = pruneEntries(entries, [], ['C:\\a\\sub'])
+  assert.deepEqual(
+    kept2.map((entry) => entry.p),
+    ['C:\\a\\x.txt', 'C:\\a\\y.txt', 'C:\\b\\keep.txt']
+  )
+})
+
+test('parentKey：取父目录并转小写', () => {
+  assert.equal(parentKey('C:\\Users\\Me\\Desktop\\a.txt'), 'c:\\users\\me\\desktop')
+  assert.equal(parentKey('C:\\a.txt'), 'c:\\')
+})
+
+test('watchRoots：只留最外层的根，避免父子重复监听', () => {
+  const roots = ['C:\\Users\\me', 'C:\\Users\\me\\Desktop', 'C:\\', 'D:\\']
+  assert.deepEqual(watchRoots(roots), ['C:\\', 'D:\\'])
+  // 没有盘符覆盖时，子目录自己留着
+  assert.deepEqual(watchRoots(['Z:\\work', 'Z:\\work\\sub']), ['Z:\\work'])
+})
+
+test('isIgnoredDir：依赖目录、系统目录与点开头目录不进索引', () => {
+  const roots = ['C:\\']
+  assert.equal(isIgnoredDir('C:\\Users\\me\\node_modules', roots), true)
+  assert.equal(isIgnoredDir('C:\\Users\\me\\proj\\node_modules\\pkg', roots), true)
+  assert.equal(isIgnoredDir('C:\\Users\\me\\proj\\dist\\index.js', roots), true)
+  assert.equal(isIgnoredDir('C:\\Windows\\System32', roots), true)
+  assert.equal(isIgnoredDir('C:\\Users\\me\\.cache', roots), true)
+  assert.equal(isIgnoredDir('C:\\Users\\me\\Desktop', roots), false)
+  // 不在任何根下
+  assert.equal(isIgnoredDir('Z:\\elsewhere', roots), true)
 })

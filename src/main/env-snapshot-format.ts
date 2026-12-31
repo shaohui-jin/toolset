@@ -1,5 +1,11 @@
-import type { HealthLevel, HealthReport } from '../shared/contract'
+import type { HealthLevel } from '../shared/contract'
 import type { PathFacts } from './path-health.ts'
+import {
+  redactProxyUrl,
+  type HealthSnapshotData,
+  type SnapshotPackageFacts,
+  type SnapshotProxyFacts
+} from '../shared/health-diff.ts'
 
 /**
  * 开发环境快照的纯格式化部分。
@@ -8,42 +14,16 @@ import type { PathFacts } from './path-health.ts'
  * 取数在 env-snapshot.ts。
  */
 
-export interface SnapshotPackage {
-  name: string
-  version: string
-}
-
-export interface SnapshotProxy {
-  system: string
-  git: string
-  npm: string
-  registry: string
-}
-
-export interface SnapshotData {
-  generatedAt: number
-  os: string
-  nodeCurrent: string | null
-  nodeInstalled: string[]
-  nodeMirror: string | null
-  gitVersion: string | null
-  proxy: SnapshotProxy | null
-  path: PathFacts | null
-  globalPackages: SnapshotPackage[]
-  report: HealthReport | null
-}
+export { redactProxyUrl }
+export type SnapshotPackage = SnapshotPackageFacts
+export type SnapshotProxy = SnapshotProxyFacts
+export type SnapshotData = HealthSnapshotData
 
 const LEVEL_TEXT: Record<HealthLevel, string> = {
   ok: '通过',
   warn: '警告',
   error: '问题',
   unknown: '未知'
-}
-
-/** 代理地址里可能带 user:pass@，写进快照前统一打码。 */
-export function redactProxyUrl(value: string): string {
-  if (!value) return ''
-  return value.replace(/([a-z][a-z0-9+.-]*:\/\/)([^/@\s]+)@/gi, '$1***@')
 }
 
 function pad(value: number): string {

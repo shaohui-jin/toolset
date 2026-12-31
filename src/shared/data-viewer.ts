@@ -237,16 +237,18 @@ export function delimiterLabel(delimiter: string): string {
 }
 
 /**
- * 解析 CSV（RFC 4180 风格：引号包裹、"" 转义、字段内可换行）。
+ * 解析成原始记录（不做表头处理，也不按列数补齐）。
  *
- * 超过 maxRows 的数据行会被截断并标记 truncated，避免大文件把 DOM 撑爆。
+ * RFC 4180 风格：引号包裹、"" 转义、字段内可换行；末尾空行去掉。
+ * maxRecords 限制记录条数（含表头那一条），超出时标记 truncated。
+ * 单独抽出来是为了大 CSV 的分页读取能直接复用同一套解析规则。
  */
-export function parseCsv(
+export function parseCsvRows(
   text: string,
-  options: { delimiter?: string; maxRows?: number } = {}
-): CsvTable {
-  const delimiter = options.delimiter ?? detectCsvDelimiter(text)
-  const maxRows = Math.max(0, options.maxRows ?? MAX_CSV_ROWS)
+  delimiter: string,
+  maxRecords: number = Infinity,
+  trimTrailingEmpty: boolean = true
+): { rows: string[][]; truncated: boolean } {
   const rawRows: string[][] = []
   let row: string[] = []
   let field = ''
@@ -278,29 +280,53 @@ export function parseCsv(
       if (ch === '\r' && text[i + 1] === '\n') i++
       row.push(field)
       field = ''
-      rawRows.push(row)
-      row = []
-      if (rawRows.length > maxRows + 1) {
-        rawRows.pop()
+      if (rawRows.length >= maxRecords) {
         truncated = true
         break
       }
+      rawRows.push(row)
+      row = []
     } else {
       field += ch
     }
   }
 
   if (!truncated && (field !== '' || row.length > 0)) {
-    row.push(field)
-    rawRows.push(row)
+    if (rawRows.length >= maxRecords) {
+      truncated = true
+    } else {
+      row.push(field)
+      rawRows.push(row)
+    }
   }
 
-  // 去掉末尾空行（结束换行或空文件）
-  while (rawRows.length > 0) {
-    const last = rawRows[rawRows.length - 1]!
-    if (last.length === 1 && last[0] === '') rawRows.pop()
-    else break
+  // 去掉末尾空行（结束换行或空文件）；分页读取时按记录边界切，不能丢末尾空行
+  if (trimTrailingEmpty) {
+    while (rawRows.length > 0) {
+      const last = rawRows[rawRows.length - 1]!
+      if (last.length === 1 && last[0] === '') rawRows.pop()
+      else break
+    }
   }
+
+  return { rows: rawRows, truncated }
+}
+
+/**
+ * 解析 CSV（RFC 4180 风格：引号包裹、"" 转义、字段内可换行）。
+ *
+ * 第一条记录当表头；超过 maxRows 的数据行会被截断并标记 truncated，
+ * 避免大文件把 DOM 撑爆。按列数补齐、空表头命名「列 N」。
+ */
+export function parseCsv(
+  text: string,
+  options: { delimiter?: string; maxRows?: number } = {}
+): CsvTable {
+  const delimiter = options.delimiter ?? detectCsvDelimiter(text)
+  const maxRows = Math.max(0, options.maxRows ?? MAX_CSV_ROWS)
+  const parsed = parseCsvRows(text, delimiter, maxRows + 1)
+  const rawRows = parsed.rows
+  const truncated = parsed.truncated
 
   if (rawRows.length === 0) {
     return { headers: [], rows: [], delimiter, truncated }

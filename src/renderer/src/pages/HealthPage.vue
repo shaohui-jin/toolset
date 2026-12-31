@@ -1,6 +1,13 @@
 <script setup lang="ts">
 import { computed, inject, onMounted, onUnmounted, ref } from 'vue'
-import type { HealthItem, HealthLevel, HealthReport } from '../../../shared/contract'
+import type {
+  HealthDiffEntry,
+  HealthItem,
+  HealthLevel,
+  HealthReport,
+  HealthSnapshotDiff,
+  HealthSnapshotSummary
+} from '../../../shared/contract'
 import PageHead from '../components/PageHead.vue'
 import { OpenToolKey } from '../tools/nav'
 
@@ -10,6 +17,9 @@ import { OpenToolKey } from '../tools/nav'
  * 只读：主进程把 Node、Git、代理、证书、残留、磁盘与索引各查一遍，
  * 这里只负责把结果按严重程度排好。不自动修任何东西 ——
  * 能跳去对应工具页的给按钮，能敲命令的给可复制的命令。
+ *
+ * 快照对比：把当前环境保存成快照（最近 20 份，落盘到 userData），
+ * 之后可随时与实时环境对比，变差的排最前，回答「昨天还好，今天坏了什么」。
  */
 
 const openTool = inject(OpenToolKey, null)
@@ -127,8 +137,81 @@ async function exportSnapshot(): Promise<void> {
   }
 }
 
+/* ---------- 环境快照：保存、列表、与当前实时环境对比 ---------- */
+
+const snapshots = ref<HealthSnapshotSummary[]>([])
+const snapError = ref<string | null>(null)
+const savingSnapshot = ref(false)
+const diffBusy = ref(false)
+const diffBaselineId = ref<string | null>(null)
+const diff = ref<HealthSnapshotDiff | null>(null)
+
+function diffBadge(entry: HealthDiffEntry): string {
+  if (entry.direction === 'worse') return '变差'
+  if (entry.direction === 'better') return '变好'
+  if (entry.kind === 'added') return '新增'
+  if (entry.kind === 'removed') return '移除'
+  return '变化'
+}
+
+async function loadSnapshots(): Promise<void> {
+  const result = await window.toolset.healthSnapshots()
+  if (result.ok) snapshots.value = result.data
+  else snapError.value = result.error
+}
+
+async function saveCurrentSnapshot(): Promise<void> {
+  if (savingSnapshot.value) return
+  savingSnapshot.value = true
+  snapError.value = null
+  try {
+    const result = await window.toolset.healthSnapshotSave()
+    if (!result.ok) {
+      snapError.value = result.error
+      return
+    }
+    snapshots.value = result.data
+    showNotice('已保存当前环境快照')
+  } finally {
+    savingSnapshot.value = false
+  }
+}
+
+async function compareSnapshot(id: string): Promise<void> {
+  if (diffBusy.value) return
+  diffBusy.value = true
+  diffBaselineId.value = id
+  snapError.value = null
+  try {
+    const result = await window.toolset.healthSnapshotDiff(id)
+    if (!result.ok) {
+      snapError.value = result.error
+      return
+    }
+    diff.value = result.data
+  } finally {
+    diffBusy.value = false
+  }
+}
+
+async function removeSnapshot(id: string): Promise<void> {
+  if (savingSnapshot.value) return
+  snapError.value = null
+  const result = await window.toolset.healthSnapshotRemove(id)
+  if (!result.ok) {
+    snapError.value = result.error
+    return
+  }
+  snapshots.value = result.data
+  if (diff.value && (diff.value.baseline.id === id || diff.value.current?.id === id)) {
+    diff.value = null
+    diffBaselineId.value = null
+  }
+}
+
 onMounted(() => {
   void run()
+  void loadSnapshots()
 })
 
 onUnmounted(() => {
@@ -141,7 +224,7 @@ onUnmounted(() => {
     <PageHead
       icon="health"
       title="环境体检"
-      sub="只读诊断。把 Node、Git、PATH、代理、证书、残留、磁盘与索引收成一页，回答这台机器能不能直接干活。"
+      sub="只读诊断。把 Node、Git、PATH、代理、证书、残留、磁盘与索引收成一页，回答这台机器能不能直接干活。可保存环境快照并与当前对比，看「昨天还好，今天坏了什么」。"
     >
       <template #actions>
         <button class="ghost" type="button" :disabled="!report" @click="copyReport">
@@ -217,6 +300,105 @@ onUnmounted(() => {
               去处理
             </button>
           </div>
+        </div>
+      </div>
+      <div class="snap-panel">
+        <div class="snap-head">
+          <div class="snap-head-text">
+            <b>环境快照对比</b>
+            <span class="snap-sub"
+              >保存当前环境，之后与实时状态对比，回答「昨天还好，今天坏了什么」；只保留最近 20
+              份，只读采集、不改系统。</span
+            >
+          </div>
+          <button
+            class="ghost"
+            type="button"
+            :disabled="savingSnapshot || loading"
+            @click="saveCurrentSnapshot"
+          >
+            {{ savingSnapshot ? '保存中…' : '保存当前快照' }}
+          </button>
+        </div>
+
+        <p v-if="snapError" class="notice danger">{{ snapError }}</p>
+        <p v-if="snapshots.length === 0" class="empty">还没有保存过快照</p>
+        <div v-else class="snap-list">
+          <div
+            v-for="snap in snapshots"
+            :key="snap.id"
+            class="snap-row"
+            :class="{ active: diffBaselineId === snap.id }"
+          >
+            <div class="snap-main">
+              <b>{{ timeLabel(snap.at, true) }}</b>
+              <span class="snap-meta">
+                <template v-if="snap.counts"
+                  >通过 {{ snap.counts.ok }} · 警告 {{ snap.counts.warn }} · 问题
+                  {{ snap.counts.error }} · 未知 {{ snap.counts.unknown }}</template
+                >
+                <template v-else>未执行体检</template>
+                · Node {{ snap.nodeCurrent || '未检测到' }}
+                <template v-if="snap.gitVersion"> · {{ snap.gitVersion }}</template>
+              </span>
+            </div>
+            <div class="snap-acts">
+              <button
+                class="ghost"
+                type="button"
+                :disabled="diffBusy"
+                @click="compareSnapshot(snap.id)"
+              >
+                {{ diffBusy && diffBaselineId === snap.id ? '对比中…' : '对比当前' }}
+              </button>
+              <button
+                class="ghost"
+                type="button"
+                :disabled="savingSnapshot"
+                @click="removeSnapshot(snap.id)"
+              >
+                删除
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div v-if="diff" class="snap-diff">
+          <div class="snap-diff-head">
+            <b>对比结果</b>
+            <span class="snap-meta">
+              {{ timeLabel(diff.baseline.at, true) }} →
+              {{
+                diff.current
+                  ? timeLabel(diff.current.at, true)
+                  : `当前（${timeLabel(diff.currentAt, true)}）`
+              }}
+            </span>
+            <span class="snap-summary">
+              <span class="diff-badge worse">变差 {{ diff.summary.worse }}</span>
+              <span class="diff-badge better">变好 {{ diff.summary.better }}</span>
+              <span class="diff-badge neutral">其他变化 {{ diff.summary.neutral }}</span>
+            </span>
+          </div>
+          <p v-if="diff.entries.length === 0" class="empty">与这份快照相比没有变化</p>
+          <ul v-else class="snap-entries">
+            <li
+              v-for="(entry, index) in diff.entries"
+              :key="`${index}-${entry.label}`"
+              class="snap-entry"
+              :class="entry.direction"
+            >
+              <span class="diff-badge" :class="entry.direction">{{ diffBadge(entry) }}</span>
+              <div class="snap-entry-main">
+                <div class="snap-entry-title">{{ entry.section }} · {{ entry.label }}</div>
+                <div class="snap-entry-change">
+                  <span class="snap-before">{{ entry.before }}</span>
+                  <span class="snap-arrow">→</span>
+                  <span class="snap-after">{{ entry.after }}</span>
+                </div>
+              </div>
+            </li>
+          </ul>
         </div>
       </div>
     </template>
@@ -345,5 +527,204 @@ onUnmounted(() => {
 .health-loading {
   justify-content: center;
   margin-top: 24px;
+}
+
+/* ---------- 环境快照对比 ---------- */
+
+.snap-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 14px;
+  padding: 12px;
+  border: 1px solid var(--line-1);
+  border-radius: 8px;
+  background: var(--bg-2);
+}
+
+.snap-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.snap-head-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.snap-head-text b {
+  color: var(--ink);
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+}
+
+.snap-sub,
+.snap-meta {
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  line-height: 17px;
+}
+
+.snap-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.snap-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 9px;
+  border: 1px solid var(--line-1);
+  border-radius: 6px;
+  background: var(--bg-1);
+}
+
+.snap-row.active {
+  border-color: var(--accent, var(--ink));
+}
+
+.snap-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.snap-main b {
+  color: var(--ink);
+  font-size: var(--fs-body);
+  font-weight: 600;
+}
+
+.snap-acts {
+  display: flex;
+  flex: none;
+  gap: 6px;
+}
+
+.snap-diff {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-1);
+}
+
+.snap-diff-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.snap-diff-head b {
+  color: var(--ink);
+  font-size: var(--fs-body);
+  font-weight: 600;
+}
+
+.snap-summary {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.diff-badge {
+  flex: none;
+  display: inline-block;
+  min-width: 36px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: var(--fs-meta);
+  line-height: 17px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.diff-badge.worse {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.diff-badge.better {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.diff-badge.neutral {
+  background: var(--bg-hover);
+  color: var(--muted);
+}
+
+.snap-entries {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.snap-entry {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--line-1);
+  border-radius: 6px;
+  background: var(--bg-1);
+}
+
+.snap-entry.worse {
+  border-left: 2px solid var(--danger);
+}
+
+.snap-entry.better {
+  border-left: 2px solid var(--ok);
+}
+
+.snap-entry-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.snap-entry-title {
+  color: var(--ink);
+  font-size: var(--fs-body);
+  font-weight: 600;
+  word-break: break-all;
+}
+
+.snap-entry-change {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--faint);
+  font-size: var(--fs-meta);
+  line-height: 17px;
+  word-break: break-all;
+  user-select: text;
+}
+
+.snap-before {
+  color: var(--muted);
+}
+
+.snap-arrow {
+  color: var(--faint);
+}
+
+.snap-after {
+  color: var(--ink);
 }
 </style>

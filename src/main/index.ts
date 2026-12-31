@@ -46,6 +46,7 @@ import * as desktop from './desktop'
 import * as desktopConfig from './desktop-config'
 import * as desktopBox from './desktop-box'
 import * as dataFile from './data-file'
+import * as csvPager from './csv-pager'
 import * as dataTail from './data-tail'
 import * as sshTunnel from './ssh-tunnel'
 import * as proxy from './proxy'
@@ -53,10 +54,13 @@ import * as repoCheck from './repo-check-io'
 import * as clip from './clipboard-watch'
 import * as archive from './archive'
 import * as index from './file-index'
+import * as duplicates from './duplicates'
+import * as netLocal from './net-local'
 import { assertExistingFile, assertFilePath } from './file-actions'
 import { hashFile } from './file-hash'
 import * as health from './health-collect'
 import * as envSnapshot from './env-snapshot'
+import * as healthSnapshots from './health-snapshots'
 import * as contentSearch from './content-search'
 import * as network from './network'
 import * as sysview from './sysview'
@@ -553,6 +557,12 @@ function registerIpc(): void {
     return image.pick(result.filePaths)
   })
   handle(IPC.imageSave, async (payload) => image.save(payload as ImageSaveInput))
+  handle(IPC.imagePickPaths, async (payload) => {
+    const paths = Array.isArray(payload)
+      ? payload.filter((item): item is string => typeof item === 'string' && item.trim() !== '')
+      : []
+    return image.pick(paths)
+  })
 
   /* ---- 屏幕录制：列可录来源、保存 webm ---- */
   handle(IPC.recordSources, async () => recorder.listSources())
@@ -934,9 +944,13 @@ function registerIpc(): void {
 
   /* ---- 文件索引：后台建，内存搜 ---- */
   handle(IPC.indexStatus, async () => index.status())
-  handle(IPC.indexBuild, async () =>
-    index.build(() => broadcast(IPC.indexProgress, index.status()))
-  )
+  handle(IPC.indexBuild, async () => {
+    const result = await index.build(() => broadcast(IPC.indexProgress, index.status()))
+    // 重建后重新挂监听：盘符或根目录可能变了，旧监听器未必还在。
+    index.startWatching(() => broadcast(IPC.indexProgress, index.status()))
+    return result
+  })
+  handle(IPC.indexDuplicates, async () => duplicates.scan())
   handle(IPC.indexContentSearch, async (payload) => {
     const value = (payload ?? {}) as {
       root?: unknown
@@ -1068,12 +1082,33 @@ function registerIpc(): void {
 
   /* ---- 环境体检：只读汇总；网络诊断：DNS / TCP / TLS ---- */
   handle(IPC.dataPickFile, async () => dataFile.pickDataFile())
+  handle(IPC.dataReadFile, async (payload) =>
+    dataFile.readDataFile(typeof payload === 'string' ? payload : '')
+  )
   handle(IPC.dataPickXsd, async () => dataFile.pickXsdFile())
   handle(IPC.dataPickSchema, async () => dataFile.pickSchemaFile())
   handle(IPC.dataTailFile, async (payload) => dataTail.tailFile(payload))
+  handle(IPC.dataCsvOpen, async (payload) => csvPager.openCsvFile(payload))
+  handle(IPC.dataCsvPage, async (payload) => csvPager.readCsvPage(payload))
   handle(IPC.healthCheck, async () => health.check())
   handle(IPC.healthSnapshot, async () => envSnapshot.collect())
-  handle(IPC.netDiag, async (payload) => network.diagnose(payload))
+  const healthSnapshotFile = join(app.getPath('userData'), 'health-snapshots.json')
+  handle(IPC.healthSnapshots, async () => healthSnapshots.listSnapshots(healthSnapshotFile))
+  handle(IPC.healthSnapshotSave, async () =>
+    healthSnapshots.saveSnapshot(healthSnapshotFile, envSnapshot.collectData)
+  )
+  handle(IPC.healthSnapshotDiff, async (payload) =>
+    healthSnapshots.diffSnapshot(healthSnapshotFile, payload, envSnapshot.collectData)
+  )
+  handle(IPC.healthSnapshotRemove, async (payload) =>
+    healthSnapshots.removeSnapshot(healthSnapshotFile, payload)
+  )
+  handle(IPC.netDiag, async (payload) => {
+    const result = await network.diagnose(payload)
+    // 本机上下文（hosts / 系统代理）读不到不影响探测结果，按 null 处理。
+    const localContext = await netLocal.collect(result.host, result.port).catch(() => null)
+    return { ...result, localContext }
+  })
 
   /* ---- SSH 隧道：通过系统自带 ssh 把本机端口转发到公网 ---- */
   handle(IPC.tunnelStart, async (payload) => sshTunnel.start(payload))
@@ -1511,13 +1546,20 @@ app.whenReady().then(async () => {
   )
   void index.load().then(() => {
     refreshTrayMenu()
-    // 首次启动（还没有索引）时后台建一次，不打扰用户。
-    if (!index.status().builtAt) {
+    const startWatch = (): void => {
+      index.startWatching(() => broadcast(IPC.indexProgress, index.status()))
+    }
+    // 首次启动（还没有索引）或索引太久没更新时后台重扫一次，不打扰用户。
+    // 后者补上应用没运行期间发生的变化 —— 监听只在应用活着的时候有效。
+    if (!index.status().builtAt || index.isStale()) {
       void index
         .build(() => broadcast(IPC.indexProgress, index.status()))
         .then(() => {
           refreshTrayMenu()
+          startWatch()
         })
+    } else {
+      startWatch()
     }
   })
 
@@ -1536,6 +1578,7 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
   clip.stop()
+  index.stopWatching()
   copyHint.destroy()
   desktopBox.destroy()
   void sshTunnel.stop()

@@ -7,6 +7,9 @@ import {
   type ClipItem,
   type DataFileContent,
   type DataTailResult,
+  type CsvPageInput,
+  type CsvPageResult,
+  type CsvPagedInfo,
   type DesktopApplyResult,
   type DesktopConfigSaveResult,
   type DesktopBoxMoveInput,
@@ -22,6 +25,7 @@ import {
   type DockerContainer,
   type DockerLogEvent,
   type DockerStatus,
+  type DuplicateScanResult,
   type DiskDeleteResult,
   type DiskListing,
   type DiskNodeSize,
@@ -29,6 +33,8 @@ import {
   type FileHit,
   type FileHashResult,
   type HealthReport,
+  type HealthSnapshotDiff,
+  type HealthSnapshotSummary,
   type IndexStatus,
   type NetDiagnosis,
   type TunnelSession,
@@ -141,6 +147,8 @@ const toolset: ToolsetApi = {
   },
   /* 图片压缩 */
   imagePick: (): Promise<Result<PickedImage[]>> => ipcRenderer.invoke(IPC.imagePick),
+  imagePickPaths: (paths: string[]): Promise<Result<PickedImage[]>> =>
+    ipcRenderer.invoke(IPC.imagePickPaths, paths),
   imageSave: (input: ImageSaveInput): Promise<Result<ImageSaveResult>> =>
     ipcRenderer.invoke(IPC.imageSave, input),
 
@@ -391,6 +399,8 @@ const toolset: ToolsetApi = {
   contentSearch: (options: ContentSearchOptions): Promise<Result<ContentSearchResult>> =>
     ipcRenderer.invoke(IPC.indexContentSearch, options),
   contentSearchCancel: (): Promise<Result<null>> => ipcRenderer.invoke(IPC.indexContentCancel),
+  duplicatesScan: (): Promise<Result<DuplicateScanResult>> =>
+    ipcRenderer.invoke(IPC.indexDuplicates),
   onIndexProgress: (listener: (status: IndexStatus) => void): (() => void) => {
     const handler = (_event: Electron.IpcRendererEvent, status: IndexStatus): void =>
       listener(status)
@@ -411,13 +421,27 @@ const toolset: ToolsetApi = {
   saveXlsxFile: (input: SaveXlsxInput): Promise<Result<SaveXlsxResult>> =>
     ipcRenderer.invoke(IPC.fileSaveXlsx, input),
   dataPickFile: (): Promise<Result<DataFileContent | null>> => ipcRenderer.invoke(IPC.dataPickFile),
+  dataReadFile: (path: string): Promise<Result<DataFileContent>> =>
+    ipcRenderer.invoke(IPC.dataReadFile, path),
   dataPickXsd: (): Promise<Result<DataFileContent | null>> => ipcRenderer.invoke(IPC.dataPickXsd),
   dataPickSchema: (): Promise<Result<DataFileContent | null>> =>
     ipcRenderer.invoke(IPC.dataPickSchema),
   dataTailFile: (path: string): Promise<Result<DataTailResult>> =>
     ipcRenderer.invoke(IPC.dataTailFile, path),
+  dataCsvOpen: (path: string): Promise<Result<CsvPagedInfo>> =>
+    ipcRenderer.invoke(IPC.dataCsvOpen, path),
+  dataCsvPage: (input: CsvPageInput): Promise<Result<CsvPageResult>> =>
+    ipcRenderer.invoke(IPC.dataCsvPage, input),
   healthCheck: (): Promise<Result<HealthReport>> => ipcRenderer.invoke(IPC.healthCheck),
   healthSnapshot: (): Promise<Result<string>> => ipcRenderer.invoke(IPC.healthSnapshot),
+  healthSnapshots: (): Promise<Result<HealthSnapshotSummary[]>> =>
+    ipcRenderer.invoke(IPC.healthSnapshots),
+  healthSnapshotSave: (): Promise<Result<HealthSnapshotSummary[]>> =>
+    ipcRenderer.invoke(IPC.healthSnapshotSave),
+  healthSnapshotDiff: (beforeId: string, afterId?: string): Promise<Result<HealthSnapshotDiff>> =>
+    ipcRenderer.invoke(IPC.healthSnapshotDiff, { beforeId, afterId }),
+  healthSnapshotRemove: (id: string): Promise<Result<HealthSnapshotSummary[]>> =>
+    ipcRenderer.invoke(IPC.healthSnapshotRemove, id),
   netDiag: (target: string): Promise<Result<NetDiagnosis>> =>
     ipcRenderer.invoke(IPC.netDiag, target),
   tunnelStart: (input: TunnelStartInput): Promise<Result<TunnelSession>> =>
