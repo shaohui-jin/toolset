@@ -1,9 +1,11 @@
-import { existsSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { dirname, isAbsolute, join } from 'node:path'
-import { BrowserWindow, dialog, screen, shell } from 'electron'
+import { basename, dirname, isAbsolute, join } from 'node:path'
+import { spawn } from 'node:child_process'
+import { BrowserWindow, screen, shell } from 'electron'
 import {
   IPC,
+  type DesktopBoxItem,
   type DesktopBoxMoveInput,
   type DesktopBoxOpenResult,
   type DesktopBoxState,
@@ -11,30 +13,39 @@ import {
 } from '../shared/contract.ts'
 import {
   BOX_COLLAPSED_HEIGHT,
+  BOX_MAX_ITEMS,
   BOX_MIN_WIDTH,
-  addItemsToPartition,
+  BOX_STATE_VERSION,
+  addEntriesToPartition,
   addPartition,
   defaultBoxState,
-  moveBoxItem,
-  removeItemFromPartitions,
+  moveBoxEntry,
+  nextEntryIds,
+  removeEntryFromPartitions,
   removePartition,
+  renameEntryInPartitions,
   renamePartition,
   sanitizeBoxState,
   sanitizeBoxTitle,
-  sortPartitionByName,
+  type DesktopBoxEntry,
   type DesktopBoxPersisted
 } from '../shared/desktop-box-state.ts'
-import { buildBoxItems, readShortcutTarget } from './desktop-icons.ts'
+import { normalizeIconDataUrls, readShortcutTarget, resolveBoxIcons } from './desktop-icons.ts'
+import { sanitizeLaunchEnv } from '../shared/launch-env.ts'
 import { isQuitting, refreshTrayMenu } from './tray'
 import { clampWindowBounds, type WindowRect } from '../shared/window-bounds.ts'
 
 /**
- * 桌面悬浮收纳盒（单窗口多分区）。
+ * 桌面悬浮收纳盒（单窗口多分区，记录模型）。
  *
  * 独立无边框透明小窗（第三个渲染入口 desktop.html）：可拖动、缩放、折叠、置顶切换；
- * 窗口内分区堆叠，每个分区自己收条目；条目只保存路径引用（不移动原文件），
- * 拖入或用对话框添加，双击打开，× 移出。状态落盘到 userData/desktop-box.json；
- * 关闭按钮只是隐藏，重开应用时 visible 为真才显示。
+ * 窗口内分区堆叠，每个分区自己收条目。
+ *
+ * 条目是自包含记录：加入时快照显示名、图标、以及快捷方式解析后的实际打开位置（.lnk 目标与参数、
+ * .url 地址或普通路径），落盘到 userData/desktop-box.json。之后：
+ *   - 打开直接用记录里的 target，不再读桌面上的原快捷方式，桌面删掉/改名都不影响；
+ *   - 重命名只改盒内显示名，移出只删记录，都不碰桌面文件；
+ *   - 旧版只存路径的数据在 init 时自动迁移并补全目标与图标后写回。
  */
 
 let stateFile = ''
@@ -52,16 +63,92 @@ export function configure(options: { file: string; theme: () => ThemeMode }): vo
   getTheme = options.theme
 }
 
+function createEntry(path: string, id: string, icon: string | null): DesktopBoxEntry {
+  const info = readShortcutTarget(path)
+  const entry: DesktopBoxEntry = {
+    id,
+    path,
+    name: basename(path) || path,
+    target: info.target ?? path,
+    icon
+  }
+  if (info.targetArgs) entry.targetArgs = info.targetArgs
+  if (info.targetKind === 'url') entry.targetKind = 'url'
+  return entry
+}
+
+/** 旧版迁移来的记录缺 target/图标：批量解析一次并去掉 resolved 标记。 */
+async function resolvePendingEntries(): Promise<boolean> {
+  const pending: DesktopBoxEntry[] = []
+  for (const partition of state.partitions) {
+    for (const entry of partition.entries) {
+      if (entry.resolved === false) pending.push(entry)
+    }
+  }
+  if (pending.length === 0) return false
+  const icons = await resolveBoxIcons(pending.map((entry) => entry.path))
+  for (const entry of pending) {
+    const info = readShortcutTarget(entry.path)
+    if (info.target) entry.target = info.target
+    if (info.targetArgs) entry.targetArgs = info.targetArgs
+    if (info.targetKind === 'url') entry.targetKind = 'url'
+    const icon = icons.get(entry.path)
+    if (icon) entry.icon = icon
+    delete entry.resolved
+  }
+  return true
+}
+
+/** 旧版（v2）存的图标还是未归一化的原始图：批量裁边缩放后回写，迁移只做一次（版本随之升到 v3）。 */
+async function normalizeStoredIcons(): Promise<void> {
+  const urls: string[] = []
+  for (const partition of state.partitions) {
+    for (const entry of partition.entries) {
+      if (typeof entry.icon === 'string' && entry.icon.startsWith('data:image/png;base64,')) {
+        urls.push(entry.icon)
+      }
+    }
+  }
+  if (urls.length === 0) return
+  const normalized = await normalizeIconDataUrls(urls)
+  if (normalized.size === 0) return
+  for (const partition of state.partitions) {
+    for (const entry of partition.entries) {
+      if (typeof entry.icon !== 'string') continue
+      const next = normalized.get(entry.icon)
+      if (next) entry.icon = next
+    }
+  }
+}
+
 export async function init(): Promise<void> {
   if (!stateFile) return
   bindScreenEvents()
+  let loadedVersion = 0
   try {
     const text = await readFile(stateFile, 'utf8')
-    state = sanitizeBoxState(JSON.parse(text) as unknown)
+    const parsed = JSON.parse(text) as unknown
+    if (parsed && typeof parsed === 'object') {
+      const rawVersion = (parsed as { version?: unknown }).version
+      if (typeof rawVersion === 'number') loadedVersion = rawVersion
+    }
+    state = sanitizeBoxState(parsed)
   } catch {
     state = sanitizeBoxState(null)
   }
-  if (state.visible) ensureWindow()
+  let changed = await resolvePendingEntries()
+  if (loadedVersion > 0 && loadedVersion < BOX_STATE_VERSION) {
+    await normalizeStoredIcons()
+    // 版本号升到当前值本身就需落盘（即使没有可归一化的图标）
+    changed = true
+  }
+  // 每次启动都把收纳盒显示在桌面：上次点 × 隐藏后，重启仍应能直接看到它
+  if (!state.visible) {
+    state.visible = true
+    changed = true
+  }
+  if (changed) saveState()
+  ensureWindow()
 }
 
 /** 托盘与全局快捷键用：当前是否显示。 */
@@ -229,29 +316,40 @@ function saveState(): void {
     .catch(() => undefined)
 }
 
-async function snapshotState(): Promise<DesktopBoxState> {
-  // 所有分区的条目合并成一次解析：图标会合成一个 PowerShell 批次，不按分区各起一轮。
-  const allPaths = state.partitions.flatMap((partition) => partition.items)
-  const resolved = await buildBoxItems(allPaths)
-  let offset = 0
-  const partitions = state.partitions.map((partition) => {
-    const items = resolved.slice(offset, offset + partition.items.length)
-    offset += partition.items.length
-    return { id: partition.id, title: partition.title, items }
-  })
+function toRuntimeItem(entry: DesktopBoxEntry): DesktopBoxItem {
+  const isUrl = entry.targetKind === 'url'
+  const target = entry.target || entry.path
+  const exists = isUrl || existsSync(target)
+  return {
+    id: entry.id,
+    path: entry.path,
+    name: entry.name,
+    target,
+    ...(entry.targetArgs ? { targetArgs: entry.targetArgs } : {}),
+    ...(isUrl ? { targetKind: 'url' as const } : {}),
+    exists,
+    icon: entry.icon
+  }
+}
+
+function snapshotState(): DesktopBoxState {
   return {
     title: state.title,
     visible: state.visible,
     collapsed: state.collapsed,
     pinned: state.pinned,
     theme: getTheme(),
-    partitions
+    partitions: state.partitions.map((partition) => ({
+      id: partition.id,
+      title: partition.title,
+      items: partition.entries.map(toRuntimeItem)
+    }))
   }
 }
 
 async function broadcastState(): Promise<void> {
   if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return
-  win.webContents.send(IPC.desktopBoxChanged, await snapshotState())
+  win.webContents.send(IPC.desktopBoxChanged, snapshotState())
 }
 
 async function commit(): Promise<DesktopBoxState> {
@@ -302,22 +400,36 @@ function validPaths(rawList: unknown): string[] {
 async function addToPartition(paths: string[], partitionId: string): Promise<DesktopBoxState> {
   const valid = validPaths(paths)
   if (valid.length === 0) throw new Error('没有可添加的文件或文件夹')
-  const merged = addItemsToPartition(state.partitions, partitionId, valid)
+
+  const seen = new Set<string>()
+  let total = 0
+  for (const partition of state.partitions) {
+    for (const entry of partition.entries) {
+      seen.add(entry.path.toLowerCase())
+      total += 1
+    }
+  }
+  const remaining = Math.max(0, BOX_MAX_ITEMS - total)
+  const fresh: string[] = []
+  for (const path of valid) {
+    if (fresh.length >= remaining) break
+    const key = path.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    fresh.push(path)
+  }
+  if (fresh.length === 0) return snapshotState()
+
+  // 加入时一次性快照：图标批量解析，快捷方式解析出实际打开目标；之后不再依赖来源文件。
+  const icons = await resolveBoxIcons(fresh)
+  const ids = nextEntryIds(state.partitions, fresh.length)
+  const entries = fresh.map((path, index) =>
+    createEntry(path, ids[index]!, icons.get(path) ?? null)
+  )
+  const merged = addEntriesToPartition(state.partitions, partitionId, entries)
   if (merged.added === 0) return snapshotState()
   state.partitions = merged.partitions
   return commit()
-}
-
-export async function pick(input: unknown): Promise<DesktopBoxState> {
-  const value = input && typeof input === 'object' ? (input as Record<string, unknown>) : {}
-  const folders = value.kind === 'folders'
-  const partitionId = typeof value.partitionId === 'string' ? value.partitionId : ''
-  const result = await dialog.showOpenDialog({
-    title: folders ? '选择要放进收纳盒的文件夹' : '选择要放进收纳盒的文件',
-    properties: folders ? ['openDirectory', 'multiSelections'] : ['openFile', 'multiSelections']
-  })
-  if (result.canceled || result.filePaths.length === 0) return snapshotState()
-  return addToPartition(result.filePaths, partitionId)
 }
 
 export async function add(input: unknown): Promise<DesktopBoxState> {
@@ -328,27 +440,32 @@ export async function add(input: unknown): Promise<DesktopBoxState> {
 }
 
 export async function remove(input: unknown): Promise<DesktopBoxState> {
-  if (typeof input !== 'string' || !input.trim()) throw new Error('缺少路径')
-  state.partitions = removeItemFromPartitions(state.partitions, input)
+  if (typeof input !== 'string' || !input.trim()) throw new Error('缺少条目 id')
+  state.partitions = removeEntryFromPartitions(state.partitions, input)
+  return commit()
+}
+
+export async function renameItem(input: unknown): Promise<DesktopBoxState> {
+  const value = input && typeof input === 'object' ? (input as Record<string, unknown>) : {}
+  if (typeof value.id !== 'string' || !value.id.trim()) throw new Error('缺少条目 id')
+  state.partitions = renameEntryInPartitions(
+    state.partitions,
+    value.id,
+    typeof value.name === 'string' ? value.name : ''
+  )
   return commit()
 }
 
 export async function moveItem(input: unknown): Promise<DesktopBoxState> {
   if (!input || typeof input !== 'object') throw new Error('参数无效')
   const value = input as Partial<DesktopBoxMoveInput>
-  if (typeof value.path !== 'string' || !value.path.trim()) throw new Error('缺少路径')
+  if (typeof value.id !== 'string' || !value.id.trim()) throw new Error('缺少条目 id')
   if (typeof value.toPartitionId !== 'string') throw new Error('缺少目标分区')
-  state.partitions = moveBoxItem(state.partitions, {
-    path: value.path,
+  state.partitions = moveBoxEntry(state.partitions, {
+    id: value.id,
     toPartitionId: value.toPartitionId,
     index: typeof value.index === 'number' && Number.isFinite(value.index) ? value.index : 0
   })
-  return commit()
-}
-
-export async function sort(input: unknown): Promise<DesktopBoxState> {
-  if (typeof input !== 'string' || !input) throw new Error('缺少分区 id')
-  state.partitions = sortPartitionByName(state.partitions, input)
   return commit()
 }
 
@@ -411,21 +528,89 @@ export async function setPinned(input: unknown): Promise<DesktopBoxState> {
   return snapshotState()
 }
 
-export async function openItem(input: unknown): Promise<DesktopBoxOpenResult> {
-  if (typeof input !== 'string' || !input.trim()) throw new Error('缺少路径')
-  const target = input.trim()
-  const known = state.partitions.some((partition) =>
-    partition.items.some((item) => item.toLowerCase() === target.toLowerCase())
-  )
-  if (!known) throw new Error('这个条目不在收纳盒里')
-  if (!existsSync(target)) throw new Error('文件不存在，可能已被移动或删除')
-  const targetInfo = readShortcutTarget(target)
-  const message = await shell.openPath(target)
-  if (message) {
-    const suffix = targetInfo.target ? `（目标：${targetInfo.target}）` : ''
-    throw new Error(`打开失败：${message}${suffix}`)
+function findEntry(id: string): DesktopBoxEntry | undefined {
+  for (const partition of state.partitions) {
+    const found = partition.entries.find((entry) => entry.id === id)
+    if (found) return found
   }
-  return targetInfo
+  return undefined
+}
+
+/**
+ * 以记录的目标直接启动（不经由桌面 .lnk）。
+ *
+ * 两个细节都对齐资源管理器双击的行为：
+ *   1. 环境变量走 sanitizeLaunchEnv：dev 模式下本进程带 ELECTRON_RENDERER_URL，
+ *      原样传给同样是 Electron 的应用会让它误以为自己在开发模式，转而去加载
+ *      我们的 dev server（窗口里显示出工具集的页面）；
+ *   2. -WorkingDirectory 给目标所在目录，缺省会继承本进程的工作目录。
+ */
+function launchTarget(target: string, args?: string): Promise<string> {
+  if (process.platform !== 'win32') return shell.openPath(target)
+  return new Promise((resolve) => {
+    const quote = (value: string): string => `'${value.replace(/'/g, "''")}'`
+    const workDir = statSync(target).isDirectory() ? target : dirname(target)
+    let command = `Start-Process -FilePath ${quote(target)} -WorkingDirectory ${quote(workDir)}`
+    if (args) command += ` -ArgumentList ${quote(args)}`
+    let child: ReturnType<typeof spawn> | null = null
+    try {
+      child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], {
+        windowsHide: true,
+        stdio: 'ignore',
+        env: sanitizeLaunchEnv(process.env)
+      })
+    } catch {
+      child = null
+    }
+    if (!child) {
+      resolve('启动失败')
+      return
+    }
+    const running = child
+    let settled = false
+    const timer = setTimeout(() => {
+      if (settled) return
+      settled = true
+      try {
+        running.kill()
+      } catch {
+        // 进程可能已经退出
+      }
+      resolve('启动超时')
+    }, 10000)
+    const finish = (message: string): void => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve(message)
+    }
+    running.on('error', (error) => finish(error.message))
+    running.on('close', (code) => finish(code === 0 ? '' : `退出码 ${String(code)}`))
+  })
+}
+
+export async function openItem(input: unknown): Promise<DesktopBoxOpenResult> {
+  if (typeof input !== 'string' || !input.trim()) throw new Error('缺少条目 id')
+  const entry = findEntry(input.trim())
+  if (!entry) throw new Error('这个条目不在收纳盒里')
+
+  if (entry.targetKind === 'url') {
+    try {
+      await shell.openExternal(entry.target)
+    } catch (error) {
+      throw new Error(`打开失败：${error instanceof Error ? error.message : '无法打开网址'}`)
+    }
+    return { target: entry.target }
+  }
+
+  const target = entry.target || entry.path
+  if (!existsSync(target)) throw new Error(`目标不存在：${target}`)
+  const message = await launchTarget(target, entry.targetArgs)
+  if (message) throw new Error(`打开失败：${message}（目标：${target}）`)
+  return {
+    target,
+    ...(entry.targetArgs ? { targetArgs: entry.targetArgs } : {})
+  }
 }
 
 export function refreshTheme(): void {

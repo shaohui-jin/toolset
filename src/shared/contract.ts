@@ -414,20 +414,27 @@ export interface DesktopOverview {
   runs: DesktopRunInfo[]
 }
 
+/** 收纳盒条目记录：加入时快照，打开/重命名/移出都只针对记录本身，与桌面原文件无关。 */
 export interface DesktopBoxItem {
+  id: string
+  /** 添加时的来源路径（.lnk / 文件 / 文件夹）；仅作记录与提示，不作为打开依据。 */
   path: string
+  /** 盒内显示名；重命名只改记录。 */
   name: string
-  /** 路径当前是否还存在；被删/被移走的条目标灰但可移出。 */
+  /** 实际打开位置：快捷方式解析后的目标 / .url 地址 / 普通路径自身。 */
+  target: string
+  /** 打开参数（.lnk 解析得到）；无则省略。 */
+  targetArgs?: string
+  /** 目标类型；仅网址快捷方式标记为 url。 */
+  targetKind?: 'url'
+  /** 记录的目标当前是否可用；不可用标灰但可重命名/移出。 */
   exists: boolean
   icon: string | null
-  /** 快捷方式的真实目标与参数；仅 Windows `.lnk` 且解析成功时存在。 */
-  target?: string
-  targetArgs?: string
 }
 
 export interface DesktopBoxOpenResult {
-  /** 快捷方式解析出的真实目标；普通文件为空。 */
-  target?: string
+  /** 实际打开的位置。 */
+  target: string
   targetArgs?: string
 }
 
@@ -448,7 +455,7 @@ export interface DesktopBoxState {
 }
 
 export interface DesktopBoxMoveInput {
-  path: string
+  id: string
   toPartitionId: string
   /** 摘除自身后的插入位置（越界按 0..len 收窄） */
   index: number
@@ -1677,20 +1684,16 @@ export interface ToolsetApi {
   desktopBoxState: () => Promise<Result<DesktopBoxState>>
   desktopBoxShow: (visible: boolean) => Promise<Result<DesktopBoxState>>
   desktopBoxRename: (title: string) => Promise<Result<DesktopBoxState>>
-  desktopBoxPick: (
-    kind: 'files' | 'folders',
-    partitionId: string
-  ) => Promise<Result<DesktopBoxState>>
   desktopBoxAdd: (paths: string[], partitionId: string) => Promise<Result<DesktopBoxState>>
-  desktopBoxRemove: (path: string) => Promise<Result<DesktopBoxState>>
+  desktopBoxRemove: (id: string) => Promise<Result<DesktopBoxState>>
+  desktopBoxRenameItem: (id: string, name: string) => Promise<Result<DesktopBoxState>>
   desktopBoxMoveItem: (input: DesktopBoxMoveInput) => Promise<Result<DesktopBoxState>>
-  desktopBoxSort: (partitionId: string) => Promise<Result<DesktopBoxState>>
   desktopBoxAddPartition: () => Promise<Result<DesktopBoxState>>
   desktopBoxRenamePartition: (id: string, title: string) => Promise<Result<DesktopBoxState>>
   desktopBoxRemovePartition: (id: string) => Promise<Result<DesktopBoxState>>
   desktopBoxCollapsed: (collapsed: boolean) => Promise<Result<DesktopBoxState>>
   desktopBoxPinned: (pinned: boolean) => Promise<Result<DesktopBoxState>>
-  desktopBoxOpen: (path: string) => Promise<Result<DesktopBoxOpenResult>>
+  desktopBoxOpen: (id: string) => Promise<Result<DesktopBoxOpenResult>>
   desktopOpenOrganize: () => Promise<Result<null>>
   /** 拖放的 File 取真实路径（preload 里的 webUtils.getPathForFile），不走 IPC、同步返回。 */
   desktopPathForFile: (file: unknown) => string
@@ -2031,11 +2034,10 @@ export const IPC = {
   desktopBoxState: 'desktop-box:state',
   desktopBoxShow: 'desktop-box:show',
   desktopBoxRename: 'desktop-box:rename',
-  desktopBoxPick: 'desktop-box:pick',
   desktopBoxAdd: 'desktop-box:add',
   desktopBoxRemove: 'desktop-box:remove',
+  desktopBoxRenameItem: 'desktop-box:rename-item',
   desktopBoxMoveItem: 'desktop-box:move-item',
-  desktopBoxSort: 'desktop-box:sort',
   desktopBoxAddPartition: 'desktop-box:add-partition',
   desktopBoxRenamePartition: 'desktop-box:rename-partition',
   desktopBoxRemovePartition: 'desktop-box:remove-partition',

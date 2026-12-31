@@ -1,9 +1,10 @@
 /**
- * 桌面收纳盒条目的展示提示：快捷方式目标目录、悬停完整信息、同名条目区分。
+ * 桌面收纳盒条目的展示提示：打开位置、悬停完整信息、同名条目区分标签。
  * 纯字符串处理，渲染层与单测共用，不依赖 node:path 与 electron。
  */
 
 export interface BoxHintItem {
+  id: string
   name: string
   path: string
   target?: string
@@ -19,16 +20,26 @@ function parentDir(path: string): string {
   return trimmed.slice(0, index)
 }
 
+/** 取路径最后一段（目录名或文件名）。 */
+function baseName(path: string): string {
+  const trimmed = path.trim().replace(/[\\/]+$/, '')
+  if (!trimmed) return ''
+  const index = Math.max(trimmed.lastIndexOf('\\'), trimmed.lastIndexOf('/'))
+  return index >= 0 ? trimmed.slice(index + 1) : trimmed
+}
+
 /** 快捷方式目标所在目录；目标为空时返回空串。 */
 export function shortcutTargetDir(target?: string): string {
   const value = target?.trim()
   return value ? parentDir(value) : ''
 }
 
-/** 条目悬停提示：完整路径，快捷方式再补真实目标与参数。 */
+/** 条目悬停提示：显示名、打开位置；目标与来源不同再补来源，有参数补参数。 */
 export function boxItemTooltip(item: BoxHintItem): string {
-  const lines = [item.name, item.path]
-  if (item.target) lines.push(`快捷方式 → ${item.target}`)
+  const target = item.target?.trim() ?? ''
+  const location = target || item.path
+  const lines = [item.name, location]
+  if (target && item.path && target !== item.path) lines.push(`来源：${item.path}`)
   if (item.targetArgs) lines.push(`参数：${item.targetArgs}`)
   return lines.join('\n')
 }
@@ -44,21 +55,50 @@ function visualNameKey(name: string): string {
 }
 
 /**
- * 视觉上同名的条目才需要区分：返回 path → 目标目录（无目标时取快捷方式所在目录）。
- * 不冲突的条目不出现在结果里，界面保持紧凑。
+ * 候选短标签，按「短且直观」到「长但唯一」排列：
+ * 目标目录的末段名（WorkBuddyAI / WorkBuddy）→ 目标目录全路径 → 目标文件名 → 完整位置。
+ */
+function candidateLabels(item: BoxHintItem): string[] {
+  const location = item.target?.trim() || item.path
+  const dir = parentDir(location)
+  const labels = [baseName(dir), dir, baseName(location), location]
+  return labels.filter((label) => label !== '')
+}
+
+/**
+ * 视觉上同名的条目才需要区分：返回 条目 id → 能彼此区分的短标签。
+ * 取候选里第一个组内互不相同的层级，避免两条路径前缀相同、截断后仍一样。
+ * 不冲突的条目不出现，界面保持紧凑。
  */
 export function duplicateNameHints(items: readonly BoxHintItem[]): Map<string, string> {
-  const counts = new Map<string, number>()
+  const groups = new Map<string, BoxHintItem[]>()
   for (const item of items) {
     const key = visualNameKey(item.name)
-    counts.set(key, (counts.get(key) ?? 0) + 1)
+    const list = groups.get(key) ?? []
+    list.push(item)
+    groups.set(key, list)
   }
+
   const hints = new Map<string, string>()
-  for (const item of items) {
-    const key = visualNameKey(item.name)
-    if ((counts.get(key) ?? 0) < 2) continue
-    const hint = shortcutTargetDir(item.target) || parentDir(item.path)
-    if (hint) hints.set(item.path, hint)
+  for (const group of groups.values()) {
+    if (group.length < 2) continue
+    const candidates = group.map(candidateLabels)
+    const levelCount = Math.max(...candidates.map((list) => list.length))
+    let picked: string[] | null = null
+    for (let level = 0; level < levelCount && !picked; level += 1) {
+      const attempt = group.map((_, index) => {
+        const list = candidates[index]!
+        return list[level] ?? list[list.length - 1] ?? ''
+      })
+      if (attempt.every((label) => label !== '') && new Set(attempt).size === attempt.length) {
+        picked = attempt
+      }
+    }
+    group.forEach((item, index) => {
+      const label =
+        picked?.[index] ?? candidates[index]![candidates[index]!.length - 1] ?? item.path
+      if (label) hints.set(item.id, label)
+    })
   }
   return hints
 }

@@ -164,19 +164,14 @@ const toolset: ToolsetApi = {
     ipcRenderer.invoke(IPC.desktopBoxShow, visible),
   desktopBoxRename: (title: string): Promise<Result<DesktopBoxState>> =>
     ipcRenderer.invoke(IPC.desktopBoxRename, title),
-  desktopBoxPick: (
-    kind: 'files' | 'folders',
-    partitionId: string
-  ): Promise<Result<DesktopBoxState>> =>
-    ipcRenderer.invoke(IPC.desktopBoxPick, { kind, partitionId }),
   desktopBoxAdd: (paths: string[], partitionId: string): Promise<Result<DesktopBoxState>> =>
     ipcRenderer.invoke(IPC.desktopBoxAdd, { paths, partitionId }),
-  desktopBoxRemove: (path: string): Promise<Result<DesktopBoxState>> =>
-    ipcRenderer.invoke(IPC.desktopBoxRemove, path),
+  desktopBoxRemove: (id: string): Promise<Result<DesktopBoxState>> =>
+    ipcRenderer.invoke(IPC.desktopBoxRemove, id),
+  desktopBoxRenameItem: (id: string, name: string): Promise<Result<DesktopBoxState>> =>
+    ipcRenderer.invoke(IPC.desktopBoxRenameItem, { id, name }),
   desktopBoxMoveItem: (input: DesktopBoxMoveInput): Promise<Result<DesktopBoxState>> =>
     ipcRenderer.invoke(IPC.desktopBoxMoveItem, input),
-  desktopBoxSort: (partitionId: string): Promise<Result<DesktopBoxState>> =>
-    ipcRenderer.invoke(IPC.desktopBoxSort, partitionId),
   desktopBoxAddPartition: (): Promise<Result<DesktopBoxState>> =>
     ipcRenderer.invoke(IPC.desktopBoxAddPartition),
   desktopBoxRenamePartition: (id: string, title: string): Promise<Result<DesktopBoxState>> =>
@@ -187,8 +182,8 @@ const toolset: ToolsetApi = {
     ipcRenderer.invoke(IPC.desktopBoxCollapsed, collapsed),
   desktopBoxPinned: (pinned: boolean): Promise<Result<DesktopBoxState>> =>
     ipcRenderer.invoke(IPC.desktopBoxPinned, pinned),
-  desktopBoxOpen: (path: string): Promise<Result<DesktopBoxOpenResult>> =>
-    ipcRenderer.invoke(IPC.desktopBoxOpen, path),
+  desktopBoxOpen: (id: string): Promise<Result<DesktopBoxOpenResult>> =>
+    ipcRenderer.invoke(IPC.desktopBoxOpen, id),
   desktopOpenOrganize: (): Promise<Result<null>> => ipcRenderer.invoke(IPC.desktopOpenOrganize),
   desktopPathForFile: (file: unknown): string => {
     try {
