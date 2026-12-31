@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { basename } from 'node:path'
 import { spawn } from 'node:child_process'
-import { app } from 'electron'
+import { app, shell } from 'electron'
 import type { DesktopBoxItem } from '../shared/contract.ts'
 
 /**
@@ -275,6 +275,22 @@ function resolveIcon(target: string): Promise<string | null> {
   return promise
 }
 
+/** 读取 `.lnk` 的真实目标；失败或非 Windows 时返回空对象，不影响图标与打开。 */
+export function readShortcutTarget(target: string): { target?: string; targetArgs?: string } {
+  if (process.platform !== 'win32' || extensionOf(target) !== 'lnk') return {}
+  try {
+    const detail = shell.readShortcutLink(target)
+    const resolved = detail.target?.trim()
+    const args = detail.args?.trim()
+    return {
+      ...(resolved ? { target: resolved } : {}),
+      ...(args ? { targetArgs: args } : {})
+    }
+  } catch {
+    return {}
+  }
+}
+
 export async function buildBoxItems(paths: string[]): Promise<DesktopBoxItem[]> {
   return Promise.all(
     paths.map(async (path) => {
@@ -283,7 +299,8 @@ export async function buildBoxItems(paths: string[]): Promise<DesktopBoxItem[]> 
         path,
         name: basename(path),
         exists,
-        icon: exists ? await resolveIcon(path) : null
+        icon: exists ? await resolveIcon(path) : null,
+        ...(exists ? readShortcutTarget(path) : {})
       }
     })
   )

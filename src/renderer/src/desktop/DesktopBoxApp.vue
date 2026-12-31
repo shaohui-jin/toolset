@@ -6,6 +6,7 @@ import type {
   DesktopBoxState,
   Result
 } from '../../../shared/contract'
+import { boxItemTooltip, duplicateNameHints } from '../../../shared/desktop-item-hints'
 import DesktopBoxMenu from './DesktopBoxMenu.vue'
 import type { BoxMenuItem } from './menu-types'
 
@@ -64,6 +65,18 @@ const searching = computed(() => searchQuery.value.trim().length > 0)
 const totalCount = computed(() =>
   partitions.value.reduce((sum, partition) => sum + partition.items.length, 0)
 )
+/** 同名条目才显示目标目录，避免两个 WorkBuddy 无法区分。 */
+const duplicateHints = computed(() =>
+  duplicateNameHints(partitions.value.flatMap((partition) => partition.items))
+)
+
+function itemHint(item: DesktopBoxItem): string {
+  return duplicateHints.value.get(item.path) ?? ''
+}
+
+function itemTitle(item: DesktopBoxItem): string {
+  return `${boxItemTooltip(item)}\n双击打开，右键或 ⋯ 更多操作`
+}
 
 const displayPartitions = computed<PartitionView[]>(() => {
   const query = searchQuery.value.trim().toLowerCase()
@@ -302,9 +315,13 @@ function openItemMenu(event: MouseEvent, item: DesktopBoxItem, partitionId: stri
   const items: BoxMenuItem[] = [
     { id: 'open', label: '打开', disabled: !item.exists },
     { id: 'reveal', label: '在资源管理器中显示', disabled: !item.exists },
-    { id: 'copy', label: '复制路径' },
-    { id: 'sep1', label: '', divider: true }
+    { id: 'copy', label: '复制路径' }
   ]
+  if (item.target) {
+    items.push({ id: 'copy-target', label: '复制目标路径' })
+    items.push({ id: 'reveal-target', label: '打开目标所在位置' })
+  }
+  items.push({ id: 'sep1', label: '', divider: true })
   for (const other of others) {
     items.push({ id: `move:${other.id}`, label: `移到「${other.title}」` })
   }
@@ -325,6 +342,17 @@ function openItemMenu(event: MouseEvent, item: DesktopBoxItem, partitionId: stri
       const result = await window.toolset.copyText(item.path)
       if (result.ok) showToast('已复制路径', 'notice')
       else showToast(result.error)
+      return
+    }
+    if (id === 'copy-target' && item.target) {
+      const result = await window.toolset.copyText(item.target)
+      if (result.ok) showToast('已复制目标路径', 'notice')
+      else showToast(result.error)
+      return
+    }
+    if (id === 'reveal-target' && item.target) {
+      const result = await window.toolset.revealPath(item.target)
+      if (!result.ok) showToast(result.error)
       return
     }
     if (id === 'remove') {
@@ -378,7 +406,14 @@ async function openItem(item: DesktopBoxItem): Promise<void> {
     return
   }
   const result = await window.toolset.desktopBoxOpen(item.path)
-  if (!result.ok) showToast(result.error)
+  if (!result.ok) {
+    showToast(result.error)
+    return
+  }
+  if (result.data.target) {
+    const label = item.name.replace(/\.lnk$/i, '')
+    showToast(`已打开 ${label}（目标：${result.data.target}）`, 'notice')
+  }
 }
 
 /* ---------- 拖拽：内部排序 / 跨分区 / 外部文件 ---------- */
@@ -676,7 +711,7 @@ onUnmounted(() => {
                 tabindex="0"
                 :draggable="!searching"
                 :aria-label="`打开 ${item.name}`"
-                :title="`${item.path}\n双击打开，右键或 ⋯ 更多操作`"
+                :title="itemTitle(item)"
                 @dragstart="onItemDragStart($event, item, group.id)"
                 @dragend="onItemDragEnd"
                 @dragover="onItemDragOver($event, item, group.id)"
@@ -692,6 +727,9 @@ onUnmounted(() => {
                   </span>
                 </span>
                 <span class="item-name">{{ item.name }}</span>
+                <span v-if="itemHint(item)" class="item-hint" :title="itemHint(item)">
+                  {{ itemHint(item) }}
+                </span>
                 <span class="item-actions">
                   <button
                     class="item-act"
@@ -1078,6 +1116,17 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 
+.item-hint {
+  width: 100%;
+  overflow: hidden;
+  color: var(--dim);
+  font-size: var(--fs-caption);
+  line-height: 1.1;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .item-actions {
   position: absolute;
   top: 0;
@@ -1167,6 +1216,7 @@ onUnmounted(() => {
   color: var(--notice-ink);
   font-size: var(--fs-caption);
   line-height: var(--lh-caption);
+  overflow-wrap: anywhere;
   transform: translateX(-50%);
 }
 

@@ -420,6 +420,15 @@ export interface DesktopBoxItem {
   /** 路径当前是否还存在；被删/被移走的条目标灰但可移出。 */
   exists: boolean
   icon: string | null
+  /** 快捷方式的真实目标与参数；仅 Windows `.lnk` 且解析成功时存在。 */
+  target?: string
+  targetArgs?: string
+}
+
+export interface DesktopBoxOpenResult {
+  /** 快捷方式解析出的真实目标；普通文件为空。 */
+  target?: string
+  targetArgs?: string
 }
 
 export interface DesktopBoxPartitionState {
@@ -1681,7 +1690,7 @@ export interface ToolsetApi {
   desktopBoxRemovePartition: (id: string) => Promise<Result<DesktopBoxState>>
   desktopBoxCollapsed: (collapsed: boolean) => Promise<Result<DesktopBoxState>>
   desktopBoxPinned: (pinned: boolean) => Promise<Result<DesktopBoxState>>
-  desktopBoxOpen: (path: string) => Promise<Result<null>>
+  desktopBoxOpen: (path: string) => Promise<Result<DesktopBoxOpenResult>>
   desktopOpenOrganize: () => Promise<Result<null>>
   /** 拖放的 File 取真实路径（preload 里的 webUtils.getPathForFile），不走 IPC、同步返回。 */
   desktopPathForFile: (file: unknown) => string

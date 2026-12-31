@@ -9,6 +9,7 @@ import {
   type DataTailResult,
   type DesktopApplyResult,
   type DesktopBoxMoveInput,
+  type DesktopBoxOpenResult,
   type DesktopBoxState,
   type DesktopOrganizeConfig,
   type DesktopOverview,
@@ -186,7 +187,7 @@ const toolset: ToolsetApi = {
     ipcRenderer.invoke(IPC.desktopBoxCollapsed, collapsed),
   desktopBoxPinned: (pinned: boolean): Promise<Result<DesktopBoxState>> =>
     ipcRenderer.invoke(IPC.desktopBoxPinned, pinned),
-  desktopBoxOpen: (path: string): Promise<Result<null>> =>
+  desktopBoxOpen: (path: string): Promise<Result<DesktopBoxOpenResult>> =>
     ipcRenderer.invoke(IPC.desktopBoxOpen, path),
   desktopOpenOrganize: (): Promise<Result<null>> => ipcRenderer.invoke(IPC.desktopOpenOrganize),
   desktopPathForFile: (file: unknown): string => {

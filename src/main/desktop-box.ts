@@ -5,6 +5,7 @@ import { BrowserWindow, dialog, screen, shell } from 'electron'
 import {
   IPC,
   type DesktopBoxMoveInput,
+  type DesktopBoxOpenResult,
   type DesktopBoxState,
   type ThemeMode
 } from '../shared/contract.ts'
@@ -23,8 +24,9 @@ import {
   sortPartitionByName,
   type DesktopBoxPersisted
 } from '../shared/desktop-box-state.ts'
-import { buildBoxItems } from './desktop-icons.ts'
+import { buildBoxItems, readShortcutTarget } from './desktop-icons.ts'
 import { isQuitting, refreshTrayMenu } from './tray'
+import { clampWindowBounds, type WindowRect } from '../shared/window-bounds.ts'
 
 /**
  * 桌面悬浮收纳盒（单窗口多分区）。
@@ -42,6 +44,8 @@ let win: BrowserWindow | null = null
 let loaded = false
 let destroying = false
 let saveTimer: ReturnType<typeof setTimeout> | undefined
+let clamping = false
+let screenEventsBound = false
 
 export function configure(options: { file: string; theme: () => ThemeMode }): void {
   stateFile = options.file
@@ -50,6 +54,7 @@ export function configure(options: { file: string; theme: () => ThemeMode }): vo
 
 export async function init(): Promise<void> {
   if (!stateFile) return
+  bindScreenEvents()
   try {
     const text = await readFile(stateFile, 'utf8')
     state = sanitizeBoxState(JSON.parse(text) as unknown)
@@ -64,26 +69,57 @@ export function isVisible(): boolean {
   return state.visible
 }
 
-function resolveBounds(): { x: number; y: number; width: number; height: number } {
+function workAreas(): WindowRect[] {
+  return screen.getAllDisplays().map((display) => display.workArea)
+}
+
+function boxMinSize(): { minWidth: number; minHeight: number } {
+  return { minWidth: BOX_MIN_WIDTH, minHeight: BOX_COLLAPSED_HEIGHT }
+}
+
+function resolveBounds(): WindowRect {
   const width = Math.max(BOX_MIN_WIDTH, Math.round(state.bounds.width))
   const height = state.collapsed ? BOX_COLLAPSED_HEIGHT : Math.max(80, state.expandedHeight)
-  const displays = screen.getAllDisplays()
-  const onScreen = displays.some((display) => {
-    const area = display.workArea
-    const x = state.bounds.x + 48
-    const y = state.bounds.y + 20
-    return x >= area.x && x <= area.x + area.width && y >= area.y && y <= area.y + area.height
-  })
-  if (onScreen) {
-    return { x: Math.round(state.bounds.x), y: Math.round(state.bounds.y), width, height }
-  }
-  const area = screen.getPrimaryDisplay().workArea
-  return {
-    x: Math.round(area.x + area.width - width - 24),
-    y: Math.round(area.y + 48),
+  const raw: WindowRect = {
+    x: Math.round(state.bounds.x),
+    y: Math.round(state.bounds.y),
     width,
     height
   }
+  return clampWindowBounds(raw, workAreas(), boxMinSize())
+}
+
+/** 窗口移动/缩放/展开后把矩形收回工作区；重入保护避免 setBounds 再次触发 move。 */
+function constrainWindowBounds(): void {
+  if (!win || win.isDestroyed() || clamping) return
+  const current = win.getBounds()
+  const next = clampWindowBounds(current, workAreas(), boxMinSize())
+  if (
+    next.x === current.x &&
+    next.y === current.y &&
+    next.width === current.width &&
+    next.height === current.height
+  ) {
+    return
+  }
+  clamping = true
+  try {
+    win.setBounds(next)
+  } finally {
+    clamping = false
+  }
+}
+
+function captureBounds(): void {
+  if (!win || win.isDestroyed()) return
+  const bounds = win.getBounds()
+  state.bounds = {
+    x: bounds.x,
+    y: bounds.y,
+    width: bounds.width,
+    height: state.collapsed ? state.expandedHeight : bounds.height
+  }
+  if (!state.collapsed) state.expandedHeight = Math.max(80, bounds.height)
 }
 
 function scheduleBoundsSave(): void {
@@ -91,16 +127,29 @@ function scheduleBoundsSave(): void {
   saveTimer = setTimeout(() => {
     saveTimer = undefined
     if (!win || win.isDestroyed()) return
-    const bounds = win.getBounds()
-    state.bounds = {
-      x: bounds.x,
-      y: bounds.y,
-      width: bounds.width,
-      height: state.collapsed ? state.expandedHeight : bounds.height
-    }
-    if (!state.collapsed) state.expandedHeight = Math.max(80, bounds.height)
+    constrainWindowBounds()
+    captureBounds()
     saveState()
   }, 300)
+}
+
+function onDisplayChanged(): void {
+  constrainWindowBounds()
+  scheduleBoundsSave()
+}
+
+function bindScreenEvents(): void {
+  if (screenEventsBound) return
+  screenEventsBound = true
+  screen.on('display-removed', onDisplayChanged)
+  screen.on('display-metrics-changed', onDisplayChanged)
+}
+
+function unbindScreenEvents(): void {
+  if (!screenEventsBound) return
+  screenEventsBound = false
+  screen.removeListener('display-removed', onDisplayChanged)
+  screen.removeListener('display-metrics-changed', onDisplayChanged)
 }
 
 function ensureWindow(): BrowserWindow {
@@ -137,6 +186,7 @@ function ensureWindow(): BrowserWindow {
   created.once('ready-to-show', () => {
     if (win !== created) return
     loaded = true
+    constrainWindowBounds()
     if (state.visible) created.showInactive()
     void broadcastState()
   })
@@ -153,8 +203,14 @@ function ensureWindow(): BrowserWindow {
     event.preventDefault()
     void setVisible(false)
   })
-  created.on('move', scheduleBoundsSave)
-  created.on('resize', scheduleBoundsSave)
+  created.on('move', () => {
+    constrainWindowBounds()
+    scheduleBoundsSave()
+  })
+  created.on('resize', () => {
+    constrainWindowBounds()
+    scheduleBoundsSave()
+  })
 
   const devUrl = process.env.ELECTRON_RENDERER_URL
   if (devUrl) {
@@ -213,6 +269,7 @@ export async function setVisible(input: unknown): Promise<DesktopBoxState> {
   state.visible = visible
   if (visible) {
     const created = ensureWindow()
+    constrainWindowBounds()
     if (loaded) created.showInactive()
   } else if (win && !win.isDestroyed()) {
     win.hide()
@@ -337,6 +394,8 @@ export async function setCollapsed(input: unknown): Promise<DesktopBoxState> {
           height: Math.max(80, state.expandedHeight)
         })
       }
+      constrainWindowBounds()
+      captureBounds()
     }
     saveState()
   }
@@ -352,7 +411,7 @@ export async function setPinned(input: unknown): Promise<DesktopBoxState> {
   return snapshotState()
 }
 
-export async function openItem(input: unknown): Promise<null> {
+export async function openItem(input: unknown): Promise<DesktopBoxOpenResult> {
   if (typeof input !== 'string' || !input.trim()) throw new Error('缺少路径')
   const target = input.trim()
   const known = state.partitions.some((partition) =>
@@ -360,9 +419,13 @@ export async function openItem(input: unknown): Promise<null> {
   )
   if (!known) throw new Error('这个条目不在收纳盒里')
   if (!existsSync(target)) throw new Error('文件不存在，可能已被移动或删除')
+  const targetInfo = readShortcutTarget(target)
   const message = await shell.openPath(target)
-  if (message) throw new Error(`打开失败：${message}`)
-  return null
+  if (message) {
+    const suffix = targetInfo.target ? `（目标：${targetInfo.target}）` : ''
+    throw new Error(`打开失败：${message}${suffix}`)
+  }
+  return targetInfo
 }
 
 export function refreshTheme(): void {
@@ -371,6 +434,7 @@ export function refreshTheme(): void {
 
 export function destroy(): void {
   destroying = true
+  unbindScreenEvents()
   if (saveTimer) clearTimeout(saveTimer)
   saveTimer = undefined
   if (win && !win.isDestroyed()) win.destroy()
