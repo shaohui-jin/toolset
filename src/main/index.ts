@@ -573,9 +573,22 @@ function registerIpc(): void {
   )
   handle(IPC.desktopUndo, async () => desktop.undoDesktop(app.getPath('desktop'), desktopLog))
   handle(IPC.desktopConfigGet, async () => readDesktopConfig())
-  handle(IPC.desktopConfigSet, async (payload) =>
-    desktopConfig.writeConfig(desktopConfigFile, payload, app.getPath('desktop'))
-  )
+  handle(IPC.desktopConfigSet, async (payload) => {
+    const desktopDir = app.getPath('desktop')
+    const before = await readDesktopConfig()
+    const config = await desktopConfig.writeConfig(desktopConfigFile, payload, desktopDir)
+    const oldRoot = desktop.resolveOrganizeRoot(desktopDir, before)
+    const nextRoot = desktop.resolveOrganizeRoot(desktopDir, config)
+    let relocated = 0
+    let relocateFailed: { name: string; error: string }[] = []
+    if (oldRoot.toLowerCase() !== nextRoot.toLowerCase()) {
+      // 整理目录变化：收纳盒里托管的文件/文件夹跟着迁到新目录对应的分区子目录
+      const outcome = await desktopBox.setOrganizeRoot(nextRoot)
+      relocated = outcome.relocated
+      relocateFailed = outcome.failed
+    }
+    return { config, relocated, relocateFailed }
+  })
   handle(IPC.desktopPickOrganizeDir, async () => {
     const result = await dialog.showOpenDialog({
       title: '选择整理根目录',
@@ -1424,9 +1437,14 @@ app.whenReady().then(async () => {
   registerIpc()
 
   // 桌面悬浮收纳盒：读上次的状态，之前是显示的就直接出现（关闭只是隐藏，可再从工具页打开）。
+  const initialDesktopConfig = await desktopConfig.readConfig(
+    join(app.getPath('userData'), 'desktop-organize-config.json')
+  )
   desktopBox.configure({
     file: join(app.getPath('userData'), 'desktop-box.json'),
-    theme: () => settings.get().theme
+    theme: () => settings.get().theme,
+    organizeRoot: desktop.resolveOrganizeRoot(app.getPath('desktop'), initialDesktopConfig),
+    desktopDir: () => app.getPath('desktop')
   })
   await desktopBox.init()
 

@@ -1,6 +1,6 @@
 import { existsSync, statSync } from 'node:fs'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join } from 'node:path'
+import { mkdir, readFile, rmdir, writeFile } from 'node:fs/promises'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { spawn } from 'node:child_process'
 import { BrowserWindow, screen, shell } from 'electron'
 import {
@@ -16,6 +16,7 @@ import {
   BOX_MAX_ITEMS,
   BOX_MIN_WIDTH,
   BOX_STATE_VERSION,
+  PARTITION_TITLE_MAX_LENGTH,
   addEntriesToPartition,
   addPartition,
   defaultBoxState,
@@ -32,6 +33,7 @@ import {
 } from '../shared/desktop-box-state.ts'
 import { normalizeIconDataUrls, readShortcutTarget, resolveBoxIcons } from './desktop-icons.ts'
 import { sanitizeLaunchEnv } from '../shared/launch-env.ts'
+import { moveBackToDir, moveIntoDir, movePath, uniqueNameInDir } from './desktop-box-store.ts'
 import { isQuitting, refreshTrayMenu } from './tray'
 import { clampWindowBounds, type WindowRect } from '../shared/window-bounds.ts'
 
@@ -44,12 +46,18 @@ import { clampWindowBounds, type WindowRect } from '../shared/window-bounds.ts'
  * 条目是自包含记录：加入时快照显示名、图标、以及快捷方式解析后的实际打开位置（.lnk 目标与参数、
  * .url 地址或普通路径），落盘到 userData/desktop-box.json。之后：
  *   - 打开直接用记录里的 target，不再读桌面上的原快捷方式，桌面删掉/改名都不影响；
- *   - 重命名只改盒内显示名，移出只删记录，都不碰桌面文件；
- *   - 旧版只存路径的数据在 init 时自动迁移并补全目标与图标后写回。
+ *   - 普通文件/文件夹（含解析失败的快捷方式）拖入时移入整理目录下按分区名建的子目录
+ *     （<整理目录>\<分区名>\，managed 标记），桌面原件清掉也能打开；与一键整理共用同一个
+ *     整理目录，一键整理按文件类型建目录、收纳盒按分区名建目录；
+ *   - 分区改名 / 条目跨分区移动时，托管实物与目录跟着联动；修改整理目录时整批迁移；
+ *   - 移出盒子 / 删除分区时把托管实物移回原目录（通常桌面），不丢文件；
+ *   - 重命名条目只改盒内显示名，不碰实物；旧版只存路径的数据在 init 时自动迁移并补全后写回。
  */
 
 let stateFile = ''
 let getTheme: () => ThemeMode = () => 'light'
+let organizeRoot = ''
+let getDesktopDir: () => string = () => ''
 let state: DesktopBoxPersisted = defaultBoxState()
 let win: BrowserWindow | null = null
 let loaded = false
@@ -58,23 +66,111 @@ let saveTimer: ReturnType<typeof setTimeout> | undefined
 let clamping = false
 let screenEventsBound = false
 
-export function configure(options: { file: string; theme: () => ThemeMode }): void {
+export function configure(options: {
+  file: string
+  theme: () => ThemeMode
+  organizeRoot: string
+  desktopDir: () => string
+}): void {
   stateFile = options.file
   getTheme = options.theme
+  organizeRoot = resolve(options.organizeRoot)
+  getDesktopDir = options.desktopDir
 }
 
-function createEntry(path: string, id: string, icon: string | null): DesktopBoxEntry {
+/** 分区标题转安全的目录名（Windows 非法字符换成下划线，去掉尾部点/空格，保留字加前缀）。 */
+function safeDirName(title: string): string {
+  const cleaned = title
+    .replace(/[\\/:*?"<>|]/g, '_')
+    .replace(/[. ]+$/g, '')
+    .trim()
+  const name = cleaned || '分区'
+  return /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(name) ? `_${name}` : name
+}
+
+/** 分区对应的整理目录子目录：<整理目录>\<分区名>。 */
+function partitionDir(title: string): string {
+  return join(organizeRoot, safeDirName(title))
+}
+
+function errorMessage(error: unknown, fallback: string): string {
+  return error instanceof Error && error.message ? error.message : fallback
+}
+
+/**
+ * 生成条目记录：快捷方式（.lnk 解析出目标 / .url 有网址）只记录目标，不动原件；
+ * 其余（文件夹、普通文件、解析失败的快捷方式）移入目标分区的目录，记录指向新路径并标记 managed。
+ */
+async function materializeEntry(
+  path: string,
+  id: string,
+  icon: string | null,
+  partitionTitle: string
+): Promise<DesktopBoxEntry> {
   const info = readShortcutTarget(path)
-  const entry: DesktopBoxEntry = {
+  if (info.target || info.targetKind === 'url') {
+    const entry: DesktopBoxEntry = {
+      id,
+      path,
+      name: basename(path) || path,
+      target: info.target ?? path,
+      icon
+    }
+    if (info.targetArgs) entry.targetArgs = info.targetArgs
+    if (info.targetKind === 'url') entry.targetKind = 'url'
+    return entry
+  }
+  const target = await moveIntoDir(path, partitionDir(partitionTitle))
+  return {
     id,
     path,
     name: basename(path) || path,
-    target: info.target ?? path,
-    icon
+    target,
+    icon,
+    managed: true
   }
-  if (info.targetArgs) entry.targetArgs = info.targetArgs
-  if (info.targetKind === 'url') entry.targetKind = 'url'
-  return entry
+}
+
+/** 旧版（v3 及更早）未托管的直接引用条目：把仍存在的实物移入所属分区目录并更新记录，单条失败保留原样。 */
+async function migrateUnmanagedEntries(): Promise<boolean> {
+  let changed = false
+  for (const partition of state.partitions) {
+    for (const entry of partition.entries) {
+      if (entry.managed === true) continue
+      if (entry.targetKind === 'url') continue
+      if (entry.target !== entry.path) continue
+      if (!existsSync(entry.target)) continue
+      try {
+        entry.target = await moveIntoDir(entry.target, partitionDir(partition.title))
+        entry.managed = true
+        changed = true
+      } catch {
+        // 移入失败保持原样（原位置仍可打开），下次启动再试
+      }
+    }
+  }
+  return changed
+}
+
+/** 把托管条目校到所属分区目录里：旧版 userData 仓库或分区改名遗留的路径会一并迁过来。 */
+async function normalizeManagedLayout(): Promise<boolean> {
+  let changed = false
+  for (const partition of state.partitions) {
+    const dir = partitionDir(partition.title)
+    for (const entry of partition.entries) {
+      if (entry.managed !== true) continue
+      if (!existsSync(entry.target)) continue
+      const expected = join(dir, basename(entry.target) || entry.name)
+      if (entry.target.toLowerCase() === expected.toLowerCase()) continue
+      try {
+        entry.target = await moveIntoDir(entry.target, dir)
+        changed = true
+      } catch {
+        // 迁移失败保留旧位置（仍可打开），下次启动再试
+      }
+    }
+  }
+  return changed
 }
 
 /** 旧版迁移来的记录缺 target/图标：批量解析一次并去掉 resolved 标记。 */
@@ -137,9 +233,13 @@ export async function init(): Promise<void> {
     state = sanitizeBoxState(null)
   }
   let changed = await resolvePendingEntries()
-  if (loadedVersion > 0 && loadedVersion < BOX_STATE_VERSION) {
+  if (loadedVersion > 0 && loadedVersion < 3) {
     await normalizeStoredIcons()
-    // 版本号升到当前值本身就需落盘（即使没有可归一化的图标）
+  }
+  if (await migrateUnmanagedEntries()) changed = true
+  if (await normalizeManagedLayout()) changed = true
+  if (loadedVersion > 0 && loadedVersion < BOX_STATE_VERSION) {
+    // 版本号升到当前值本身就需落盘（即使没有可迁移的条目）
     changed = true
   }
   // 每次启动都把收纳盒显示在桌面：上次点 × 隐藏后，重启仍应能直接看到它
@@ -420,15 +520,36 @@ async function addToPartition(paths: string[], partitionId: string): Promise<Des
   }
   if (fresh.length === 0) return snapshotState()
 
-  // 加入时一次性快照：图标批量解析，快捷方式解析出实际打开目标；之后不再依赖来源文件。
+  // 加入时一次性快照：图标批量解析（在移动前从原路径取），快捷方式解析目标，其余移入所属分区目录。
   const icons = await resolveBoxIcons(fresh)
   const ids = nextEntryIds(state.partitions, fresh.length)
-  const entries = fresh.map((path, index) =>
-    createEntry(path, ids[index]!, icons.get(path) ?? null)
-  )
-  const merged = addEntriesToPartition(state.partitions, partitionId, entries)
-  if (merged.added === 0) return snapshotState()
-  state.partitions = merged.partitions
+  const targetPartition =
+    state.partitions.find((item) => item.id === partitionId) ?? state.partitions[0]
+  const partitionTitle = targetPartition?.title ?? ''
+  const entries: DesktopBoxEntry[] = []
+  const failed: string[] = []
+  for (let index = 0; index < fresh.length; index += 1) {
+    const path = fresh[index]!
+    try {
+      entries.push(
+        await materializeEntry(path, ids[index]!, icons.get(path) ?? null, partitionTitle)
+      )
+    } catch (error) {
+      failed.push(`${basename(path) || path}（${errorMessage(error, '移入失败')}）`)
+    }
+  }
+  if (entries.length > 0) {
+    const merged = addEntriesToPartition(state.partitions, partitionId, entries)
+    if (merged.added > 0) state.partitions = merged.partitions
+  }
+  if (failed.length > 0) {
+    // 成功的条目照常提交并广播，失败的报出来让用户看到；全部失败只抛错误
+    saveState()
+    void broadcastState()
+    const added = entries.length > 0 ? `已添加 ${entries.length} 个，` : ''
+    throw new Error(`${added}${failed.length} 个未能移入收纳盒：${failed.join('、')}`)
+  }
+  if (entries.length === 0) return snapshotState()
   return commit()
 }
 
@@ -439,9 +560,29 @@ export async function add(input: unknown): Promise<DesktopBoxState> {
   return addToPartition(paths, partitionId)
 }
 
+/** 托管条目移出前把实物放回原目录（通常是桌面）；返回新位置，未移动返回 null。 */
+async function restoreManagedEntry(entry: DesktopBoxEntry): Promise<string | null> {
+  if (entry.managed !== true) return null
+  if (!existsSync(entry.target)) return null
+  return moveBackToDir(entry.target, dirname(entry.path), getDesktopDir())
+}
+
 export async function remove(input: unknown): Promise<DesktopBoxState> {
   if (typeof input !== 'string' || !input.trim()) throw new Error('缺少条目 id')
+  const entry = findEntry(input)
+  if (!entry) return commit()
+  try {
+    await restoreManagedEntry(entry)
+  } catch (error) {
+    throw new Error(
+      `移出失败：${errorMessage(error, '文件未能移回原目录')}（文件仍在收纳目录：${entry.target}）`
+    )
+  }
+  const partition = state.partitions.find((item) =>
+    item.entries.some((candidate) => candidate.id === input)
+  )
   state.partitions = removeEntryFromPartitions(state.partitions, input)
+  if (partition) await rmdir(partitionDir(partition.title)).catch(() => undefined)
   return commit()
 }
 
@@ -461,11 +602,30 @@ export async function moveItem(input: unknown): Promise<DesktopBoxState> {
   const value = input as Partial<DesktopBoxMoveInput>
   if (typeof value.id !== 'string' || !value.id.trim()) throw new Error('缺少条目 id')
   if (typeof value.toPartitionId !== 'string') throw new Error('缺少目标分区')
+  const entryId = value.id.trim()
+  const source = state.partitions.find((item) =>
+    item.entries.some((candidate) => candidate.id === entryId)
+  )
+  const entry = source?.entries.find((candidate) => candidate.id === entryId)
+  const target = state.partitions.find((item) => item.id === value.toPartitionId)
+  if (
+    source &&
+    target &&
+    source.id !== target.id &&
+    entry?.managed === true &&
+    existsSync(entry.target)
+  ) {
+    // 跨分区移动：托管实物跟着移到目标分区的目录，记录指向新路径
+    entry.target = await moveIntoDir(entry.target, partitionDir(target.title))
+  }
   state.partitions = moveBoxEntry(state.partitions, {
     id: value.id,
     toPartitionId: value.toPartitionId,
     index: typeof value.index === 'number' && Number.isFinite(value.index) ? value.index : 0
   })
+  if (source && target && source.id !== target.id && source !== target) {
+    await rmdir(partitionDir(source.title)).catch(() => undefined)
+  }
   return commit()
 }
 
@@ -479,14 +639,90 @@ export async function renamePartitionTitle(input: unknown): Promise<DesktopBoxSt
   const value = input && typeof input === 'object' ? (input as Record<string, unknown>) : {}
   if (typeof value.id !== 'string' || !value.id) throw new Error('缺少分区 id')
   const title = typeof value.title === 'string' ? value.title : ''
+  const trimmed = title.trim()
+  const partition = state.partitions.find((item) => item.id === value.id)
+  if (partition && trimmed) {
+    const oldDir = partitionDir(partition.title)
+    const nextName = safeDirName(trimmed.slice(0, PARTITION_TITLE_MAX_LENGTH))
+    const desired = join(organizeRoot, nextName)
+    if (existsSync(oldDir) && oldDir.toLowerCase() !== desired.toLowerCase()) {
+      // 目标目录名已被占用（别的分区/类型目录）时自动加序号，避免混合数据
+      const destDir = existsSync(desired)
+        ? join(organizeRoot, await uniqueNameInDir(organizeRoot, nextName))
+        : desired
+      await movePath(oldDir, destDir)
+      for (const entry of partition.entries) {
+        if (entry.managed !== true) continue
+        entry.target = join(destDir, basename(entry.target) || entry.name)
+      }
+    }
+  }
   state.partitions = renamePartition(state.partitions, value.id, title)
   return commit()
 }
 
 export async function deletePartition(input: unknown): Promise<DesktopBoxState> {
   if (typeof input !== 'string' || !input) throw new Error('缺少分区 id')
+  const partition = state.partitions.find((item) => item.id === input)
+  const managed =
+    partition && state.partitions.length > 1
+      ? partition.entries.filter((entry) => entry.managed === true)
+      : []
+  const moved: { entry: DesktopBoxEntry; dest: string }[] = []
+  const failed: string[] = []
+  for (const entry of managed) {
+    try {
+      const dest = await restoreManagedEntry(entry)
+      if (dest) moved.push({ entry, dest })
+    } catch (error) {
+      failed.push(`${entry.name}（${errorMessage(error, '移回失败')}）`)
+    }
+  }
+  if (failed.length > 0) {
+    // 有失败就整个分区不删，并把已移出的实物放回仓库，保证记录与实物一致
+    for (const item of moved) {
+      await movePath(item.dest, item.entry.target).catch(() => undefined)
+    }
+    throw new Error(`未能删除分区：${failed.length} 个条目未能移回原目录：${failed.join('、')}`)
+  }
   state.partitions = removePartition(state.partitions, input)
+  if (partition) await rmdir(partitionDir(partition.title)).catch(() => undefined)
   return commit()
+}
+
+/** 切换整理目录：把已托管的实物迁到新目录对应的分区子目录并更新记录；单条失败保留旧位置。 */
+export async function setOrganizeRoot(newRoot: string): Promise<{
+  relocated: number
+  failed: { name: string; error: string }[]
+}> {
+  const targetRoot = resolve(newRoot)
+  if (targetRoot.toLowerCase() === organizeRoot.toLowerCase()) return { relocated: 0, failed: [] }
+  const oldRoot = organizeRoot
+  let relocated = 0
+  const failed: { name: string; error: string }[] = []
+  for (const partition of state.partitions) {
+    const oldPartitionDir = join(oldRoot, safeDirName(partition.title))
+    const dir = join(targetRoot, safeDirName(partition.title))
+    for (const entry of partition.entries) {
+      if (entry.managed !== true) continue
+      if (!existsSync(entry.target)) continue
+      try {
+        entry.target = await moveIntoDir(entry.target, dir)
+        relocated += 1
+      } catch (error) {
+        failed.push({ name: entry.name, error: errorMessage(error, '迁移失败') })
+      }
+    }
+    // 旧目录已空的顺手清掉（有残余文件时 rmdir 会失败，忽略）
+    await rmdir(oldPartitionDir).catch(() => undefined)
+  }
+  await rmdir(oldRoot).catch(() => undefined)
+  organizeRoot = targetRoot
+  if (relocated > 0) {
+    saveState()
+    void broadcastState()
+  }
+  return { relocated, failed }
 }
 
 export async function setCollapsed(input: unknown): Promise<DesktopBoxState> {

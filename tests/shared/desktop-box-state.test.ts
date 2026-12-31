@@ -32,7 +32,7 @@ test('收纳盒状态：缺省与脏数据回退默认值', () => {
   assert.deepEqual(sanitizeBoxState(null), defaults)
   assert.deepEqual(sanitizeBoxState('nope'), defaults)
   assert.deepEqual(sanitizeBoxState({ visible: 'yes', pinned: 'no' }), defaults)
-  assert.equal(defaults.version, 3)
+  assert.equal(defaults.version, 4)
   assert.deepEqual(defaults.partitions, [{ id: 'p1', title: '常用', entries: [] }])
 
   const state = sanitizeBoxState({
@@ -44,7 +44,7 @@ test('收纳盒状态：缺省与脏数据回退默认值', () => {
     expandedHeight: 400,
     items: ['C:\\a.txt', 'c:\\A.TXT', '', 3, 'D:\\b.txt']
   })
-  assert.equal(state.version, 3)
+  assert.equal(state.version, 4)
   assert.equal(state.title, '我的常用')
   assert.equal(state.visible, true)
   assert.equal(state.collapsed, true)
@@ -133,7 +133,7 @@ test('收纳盒状态：v2 记录清洗与版本升级（字段兜底、去重�
     ]
   })
 
-  assert.equal(state.version, 3)
+  assert.equal(state.version, 4)
   assert.equal(state.partitions[0]!.entries.length, 2)
   const [first, second] = state.partitions[0]!.entries
   assert.equal(first!.id, 'e1')
@@ -193,6 +193,45 @@ test('收纳盒状态：v2 记录清洗与版本升级（字段兜底、去重�
   )
   assert.equal(sanitizeBoxTitle('  '), '桌面收纳')
   assert.equal(sanitizeBoxTitle('x'.repeat(40)).length, 30)
+})
+
+test('收纳盒状态：v4 托管条目标记保留，v3 记录仍按记录解析', () => {
+  const state = sanitizeBoxState({
+    version: 4,
+    partitions: [
+      {
+        id: 'p1',
+        title: '常用',
+        entries: [
+          {
+            id: 'e1',
+            path: 'C:\\Users\\me\\Desktop\\资料',
+            name: '资料',
+            target: 'C:\\Users\\me\\AppData\\Roaming\\toolset\\box-store\\资料',
+            icon: null,
+            managed: true
+          }
+        ]
+      }
+    ]
+  })
+  assert.equal(state.version, 4)
+  const managed = state.partitions[0]!.entries[0]!
+  assert.equal(managed.managed, true)
+  assert.equal(managed.target, 'C:\\Users\\me\\AppData\\Roaming\\toolset\\box-store\\资料')
+
+  const legacy = sanitizeBoxState({
+    version: 3,
+    partitions: [
+      {
+        id: 'p1',
+        title: '常用',
+        entries: [{ id: 'e1', path: 'D:\\a.txt', name: 'a.txt', target: 'D:\\a.txt', icon: null }]
+      }
+    ]
+  })
+  assert.equal(legacy.version, 4)
+  assert.equal(legacy.partitions[0]!.entries[0]!.managed, undefined)
 })
 
 test('收纳盒记录：追加到指定分区、跨分区去重与移出', () => {

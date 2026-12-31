@@ -51,7 +51,6 @@ const applying = ref(false)
 const undoPrompt = ref(false)
 const undoing = ref(false)
 const boxBusy = ref(false)
-const configOpen = ref(false)
 const configBusy = ref(false)
 
 const runs = computed(() => overview.value?.runs ?? [])
@@ -154,20 +153,46 @@ async function toggleBox(): Promise<void> {
 
 /* ---------- 整理设置（目标目录 + 分类规则） ---------- */
 
+/** 转成纯对象再走 IPC：Vue 响应式代理不能直接结构化克隆（会抛 An object could not be cloned）。 */
+function plainConfig(next: DesktopOrganizeConfig): DesktopOrganizeConfig {
+  const rules = {} as DesktopRules
+  for (const category of RULE_CATEGORIES) {
+    rules[category] = [...(next.rules[category] ?? DEFAULT_RULES[category])]
+  }
+  return { targetDir: next.targetDir, rules }
+}
+
 async function saveConfig(next: DesktopOrganizeConfig, message: string): Promise<boolean> {
   if (configBusy.value) return false
   configBusy.value = true
   clearMessages()
-  const result = await window.toolset.desktopConfigSet(next)
+  let result: Awaited<ReturnType<typeof window.toolset.desktopConfigSet>>
+  try {
+    result = await window.toolset.desktopConfigSet(plainConfig(next))
+  } catch (cause) {
+    configBusy.value = false
+    error.value = `保存设置失败：${cause instanceof Error ? cause.message : String(cause)}`
+    return false
+  }
   configBusy.value = false
   if (!result.ok) {
     error.value = result.error
     return false
   }
-  config.value = result.data
-  fillRuleDrafts(result.data.rules)
-  notice.value = message
+  config.value = result.data.config
+  fillRuleDrafts(result.data.config.rules)
   plan.value = null
+  const notes = [message]
+  if (result.data.relocated > 0) {
+    notes.push(`已迁移 ${result.data.relocated} 个收纳条目到新目录`)
+  }
+  notice.value = notes.join('，')
+  if (result.data.relocateFailed.length > 0) {
+    const detail = result.data.relocateFailed
+      .map((item) => `${item.name}（${item.error}）`)
+      .join('、')
+    error.value = `${result.data.relocateFailed.length} 个条目未能迁移（仍保留在原位置）：${detail}`
+  }
   await load()
   return true
 }
@@ -331,13 +356,10 @@ onMounted(() => {
         </button>
       </div>
       <p class="desk-desc">
-        一个独立的置顶小窗，窗口里按分区堆叠：把文件、文件夹或快捷方式拖进指定分区；双击按记录的目标打开，悬停
+        独立的置顶小窗：拖入文件、文件夹或快捷方式即可添加到分区。快捷方式只记录目标；文件夹与普通文件移入「整理设置」目标目录里按分区名建的子目录，桌面原件可以放心清理。双击打开，右键或
         ⋯
-        或右键可重命名（只改盒内显示名）、定位、复制路径、移到其它分区、移出盒子。条目是自包含记录：加入时快照图标与快捷方式解析后的实际位置，重命名
-        /
-        移出只改记录，与桌面上的原快捷方式无关。条目可拖拽排序、在分区间拖动；窗口标题与分区名双击可改，分区头
-        × 删除分区；齿轮按钮直达本页。小窗可拖动、缩放、折叠与置顶切换；×
-        只是隐藏，可从本页、托盘菜单或「设置 → 快捷键」录制的全局热键再次开关。
+        可重命名、定位、复制路径、移到其它分区、移出盒子；支持拖拽排序、分区改名/删除、折叠与置顶，×
+        只是隐藏。
       </p>
     </div>
 
@@ -356,9 +378,6 @@ onMounted(() => {
         >
           {{ planning ? '生成预览中…' : '预览并整理' }}
         </button>
-        <button class="ghost" type="button" @click="configOpen = !configOpen">
-          {{ configOpen ? '收起设置' : '整理设置' }}
-        </button>
         <button
           class="ghost"
           type="button"
@@ -370,60 +389,11 @@ onMounted(() => {
       </div>
 
       <p class="desk-desc">
-        会把桌面根目录的散落文件按类型移到
+        把桌面根目录的散落文件按类型移到
         <code>{{ overview?.organizeRoot || '桌面\\整理' }}\类别\</code>
-        （图片、文档、压缩包、安装包、音视频、其他）。文件夹、快捷方式与隐藏/系统文件不动；重名自动加
-        <code> (2)</code>，绝不覆盖；不删除任何文件。整理记录保留最近 10
-        次，可按记录从新到旧逐次撤销。
+        （图片、文档、压缩包、安装包、音视频、其他）；文件夹、快捷方式与隐藏/系统文件不动，重名自动加
+        <code> (2)</code>，可先预览确认，支持逐次撤销。
       </p>
-
-      <div v-if="configOpen && config" class="desk-panel desk-config">
-        <div class="desk-panel-head">
-          <b>整理设置</b>
-          <span class="desk-meta">改动只影响之后的预览与整理</span>
-        </div>
-        <div class="desk-config-row">
-          <span class="desk-config-label">目标目录</span>
-          <code class="desk-path" :title="overview?.organizeRoot">
-            {{ overview?.organizeRoot || config.targetDir || '…' }}
-          </code>
-          <span v-if="!config.targetDir" class="desk-tag">默认</span>
-          <span class="desk-grow" />
-          <button class="ghost" type="button" :disabled="configBusy" @click="pickTargetDir">
-            选择目录…
-          </button>
-          <button
-            class="ghost"
-            type="button"
-            :disabled="configBusy || !config.targetDir"
-            @click="resetTargetDir"
-          >
-            恢复默认
-          </button>
-        </div>
-        <div class="desk-rules">
-          <div v-for="category in RULE_CATEGORIES" :key="category" class="desk-rule-row">
-            <span class="desk-rule-label">{{ CATEGORY_LABELS[category] }}</span>
-            <input
-              v-model="ruleDrafts[category]"
-              type="text"
-              spellcheck="false"
-              :placeholder="`扩展名，空格或逗号分隔（如 ${DEFAULT_RULES[category].slice(0, 3).join(' ')}）`"
-            />
-          </div>
-        </div>
-        <p class="desk-skip">
-          用空格或逗号分隔扩展名，不含点；同一扩展名出现在多个类别时按靠前的类别算；清空某类会恢复该类默认规则。
-        </p>
-        <div class="desk-panel-acts">
-          <button class="ghost primary" type="button" :disabled="configBusy" @click="saveRules">
-            保存规则
-          </button>
-          <button class="ghost" type="button" :disabled="configBusy" @click="resetRuleDrafts">
-            恢复默认规则
-          </button>
-        </div>
-      </div>
 
       <div v-if="plan" class="desk-panel">
         <div class="desk-panel-head">
@@ -502,6 +472,62 @@ onMounted(() => {
         </div>
       </div>
     </div>
+
+    <div class="desk-card">
+      <div class="desk-card-head">
+        <b>整理设置</b>
+        <span class="desk-meta">悬浮收纳盒与一键整理共用</span>
+        <span class="desk-grow" />
+      </div>
+      <p class="desk-desc">
+        悬浮收纳盒按分区名建子目录（<code>{{ overview?.organizeRoot || '桌面\\整理' }}\分区名\</code
+        >），一键整理按文件类型建子目录（<code
+          >{{ overview?.organizeRoot || '桌面\\整理' }}\类别\</code
+        >）；切换目录会迁移已托管的收纳条目。
+      </p>
+
+      <template v-if="config">
+        <div class="desk-config-row">
+          <span class="desk-config-label">目标目录</span>
+          <code class="desk-path" :title="overview?.organizeRoot">
+            {{ overview?.organizeRoot || config.targetDir || '…' }}
+          </code>
+          <span v-if="!config.targetDir" class="desk-tag">默认</span>
+          <span class="desk-grow" />
+          <button class="ghost" type="button" :disabled="configBusy" @click="pickTargetDir">
+            选择目录…
+          </button>
+          <button
+            class="ghost"
+            type="button"
+            :disabled="configBusy || !config.targetDir"
+            @click="resetTargetDir"
+          >
+            恢复默认
+          </button>
+        </div>
+        <p class="desk-skip">以下分类规则仅用于一键整理按文件类型建目录：</p>
+        <div class="desk-rules">
+          <div v-for="category in RULE_CATEGORIES" :key="category" class="desk-rule-row">
+            <span class="desk-rule-label">{{ CATEGORY_LABELS[category] }}</span>
+            <input
+              v-model="ruleDrafts[category]"
+              type="text"
+              spellcheck="false"
+              :placeholder="`扩展名，空格或逗号分隔（如 ${DEFAULT_RULES[category].slice(0, 3).join(' ')}）`"
+            />
+          </div>
+        </div>
+        <div class="desk-panel-acts">
+          <button class="ghost primary" type="button" :disabled="configBusy" @click="saveRules">
+            保存规则
+          </button>
+          <button class="ghost" type="button" :disabled="configBusy" @click="resetRuleDrafts">
+            恢复默认规则
+          </button>
+        </div>
+      </template>
+    </div>
   </section>
 </template>
 
@@ -579,11 +605,6 @@ onMounted(() => {
   border: 1px solid var(--accent-line);
   border-radius: var(--radius-card);
   background: var(--accent-soft);
-}
-
-.desk-config {
-  border-color: var(--line-1);
-  background: var(--bg-1);
 }
 
 .desk-panel-head {

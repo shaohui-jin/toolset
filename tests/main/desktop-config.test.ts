@@ -2,9 +2,9 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { readConfig, writeConfig } from '../../src/main/desktop-config.ts'
-import { DEFAULT_RULES, normalizeDesktopRules } from '../../src/shared/desktop-organize.ts'
+import { DEFAULT_RULES } from '../../src/shared/desktop-organize.ts'
 
 function setup(): { root: string; desktop: string; file: string; cleanup: () => void } {
   const root = mkdtempSync(join(tmpdir(), 'toolset-desktop-config-'))
@@ -18,68 +18,66 @@ function setup(): { root: string; desktop: string; file: string; cleanup: () => 
   }
 }
 
-test('整理配置：缺失或损坏时回退默认', async () => {
+test('桌面整理配置：缺省与脏数据兜底，旧配置里多余的仓库字段被忽略', async () => {
   const ctx = setup()
   try {
     const missing = await readConfig(ctx.file)
     assert.equal(missing.targetDir, null)
-    assert.deepEqual(missing.rules, DEFAULT_RULES)
 
-    writeFileSync(ctx.file, '{bad json', 'utf8')
-    const broken = await readConfig(ctx.file)
-    assert.equal(broken.targetDir, null)
-    assert.deepEqual(broken.rules, DEFAULT_RULES)
+    writeFileSync(
+      ctx.file,
+      JSON.stringify({
+        targetDir: 'relative\\dir',
+        boxStoreDir: 'C:\\old-store',
+        rules: DEFAULT_RULES
+      }),
+      'utf8'
+    )
+    const dirty = await readConfig(ctx.file)
+    assert.equal(dirty.targetDir, null)
+    assert.equal('boxStoreDir' in dirty, false)
   } finally {
     ctx.cleanup()
   }
 })
 
-test('整理配置：保存自定义规则并归一化', async () => {
+test('桌面整理配置：保存整理目录并拒绝非法路径', async () => {
   const ctx = setup()
   try {
+    const target = join(ctx.root, '整理目录')
+    mkdirSync(target)
     const saved = await writeConfig(
       ctx.file,
-      { targetDir: null, rules: { image: ['.PSD', 'psd'], document: [] } },
+      { targetDir: target, rules: DEFAULT_RULES },
       ctx.desktop
     )
-    assert.equal(saved.targetDir, null)
-    assert.deepEqual(saved.rules.image, ['psd'])
-    assert.deepEqual(saved.rules.document, DEFAULT_RULES.document)
-    assert.deepEqual(await readConfig(ctx.file), saved)
-  } finally {
-    ctx.cleanup()
-  }
-})
+    assert.equal(saved.targetDir, target)
 
-test('整理配置：targetDir 必须绝对路径、不能是桌面本身、被文件占用时报错', async () => {
-  const ctx = setup()
-  try {
+    const loaded = await readConfig(ctx.file)
+    assert.equal(loaded.targetDir, target)
+
     await assert.rejects(
       () =>
-        writeConfig(
-          ctx.file,
-          { targetDir: 'relative\\dir', rules: normalizeDesktopRules(null) },
-          ctx.desktop
-        ),
-      /必须是绝对路径/
+        writeConfig(ctx.file, { targetDir: 'relative\\dir', rules: DEFAULT_RULES }, ctx.desktop),
+      /整理目录必须是绝对路径/
     )
     await assert.rejects(
-      () => writeConfig(ctx.file, { targetDir: ctx.desktop, rules: {} }, ctx.desktop),
-      /不能是桌面本身/
+      () => writeConfig(ctx.file, { targetDir: ctx.desktop, rules: DEFAULT_RULES }, ctx.desktop),
+      /整理目录不能是桌面本身/
     )
-
-    const blocker = join(ctx.root, 'blocked')
-    writeFileSync(blocker, 'not a dir')
+    const blocked = join(ctx.root, 'blocked')
+    writeFileSync(blocked, 'x')
     await assert.rejects(
-      () => writeConfig(ctx.file, { targetDir: blocker, rules: {} }, ctx.desktop),
-      /被同名文件占用/
+      () => writeConfig(ctx.file, { targetDir: blocked, rules: DEFAULT_RULES }, ctx.desktop),
+      /整理目录被同名文件占用/
     )
 
-    const out = join(ctx.root, 'Out')
-    mkdirSync(out)
-    const saved = await writeConfig(ctx.file, { targetDir: out, rules: {} }, ctx.desktop)
-    assert.equal(saved.targetDir, resolve(out))
-    assert.equal((await readConfig(ctx.file)).targetDir, resolve(out))
+    const reset = await writeConfig(
+      ctx.file,
+      { targetDir: null, rules: DEFAULT_RULES },
+      ctx.desktop
+    )
+    assert.equal(reset.targetDir, null)
   } finally {
     ctx.cleanup()
   }

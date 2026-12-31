@@ -8,6 +8,7 @@ import {
   type DataFileContent,
   type DataTailResult,
   type DesktopApplyResult,
+  type DesktopConfigSaveResult,
   type DesktopBoxMoveInput,
   type DesktopBoxOpenResult,
   type DesktopBoxState,
@@ -155,7 +156,7 @@ const toolset: ToolsetApi = {
   desktopUndo: (): Promise<Result<DesktopUndoResult>> => ipcRenderer.invoke(IPC.desktopUndo),
   desktopConfigGet: (): Promise<Result<DesktopOrganizeConfig>> =>
     ipcRenderer.invoke(IPC.desktopConfigGet),
-  desktopConfigSet: (config: DesktopOrganizeConfig): Promise<Result<DesktopOrganizeConfig>> =>
+  desktopConfigSet: (config: DesktopOrganizeConfig): Promise<Result<DesktopConfigSaveResult>> =>
     ipcRenderer.invoke(IPC.desktopConfigSet, config),
   desktopPickOrganizeDir: (): Promise<Result<string | null>> =>
     ipcRenderer.invoke(IPC.desktopPickOrganizeDir),

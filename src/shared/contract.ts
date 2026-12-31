@@ -393,9 +393,18 @@ export type DesktopRuleCategory = 'image' | 'document' | 'archive' | 'installer'
 export type DesktopRules = Record<DesktopRuleCategory, string[]>
 
 export interface DesktopOrganizeConfig {
-  /** 整理根目录绝对路径；null 表示默认 <桌面>\整理 */
+  /** 整理根目录绝对路径；null 表示默认 <桌面>\整理。收纳盒拖入的文件夹/普通文件也放在此目录下按分区名建子目录 */
   targetDir: string | null
   rules: DesktopRules
+}
+
+/** 桌面整理设置保存结果：切换整理目录时附带收纳条目的迁移统计。 */
+export interface DesktopConfigSaveResult {
+  config: DesktopOrganizeConfig
+  /** 本次成功迁到新整理目录（分区子目录）的收纳条目数 */
+  relocated: number
+  /** 未能迁移的收纳条目（仍保留在原位置，记录不变） */
+  relocateFailed: { name: string; error: string }[]
 }
 
 export interface DesktopRunInfo {
@@ -406,7 +415,7 @@ export interface DesktopRunInfo {
 /** 桌面整理工具页总览（不含列表，页面只看数量与整理记录）。 */
 export interface DesktopOverview {
   dir: string
-  /** 一键整理的目标根目录：默认 <桌面>\整理，或自定义目录 */
+  /** 整理根目录（一键整理按类型建子目录、收纳盒按分区名建子目录都在这）：默认 <桌面>\整理，或自定义目录 */
   organizeRoot: string
   total: number
   movable: number
@@ -1679,7 +1688,7 @@ export interface ToolsetApi {
   desktopApply: () => Promise<Result<DesktopApplyResult>>
   desktopUndo: () => Promise<Result<DesktopUndoResult>>
   desktopConfigGet: () => Promise<Result<DesktopOrganizeConfig>>
-  desktopConfigSet: (config: DesktopOrganizeConfig) => Promise<Result<DesktopOrganizeConfig>>
+  desktopConfigSet: (config: DesktopOrganizeConfig) => Promise<Result<DesktopConfigSaveResult>>
   desktopPickOrganizeDir: () => Promise<Result<string | null>>
   desktopBoxState: () => Promise<Result<DesktopBoxState>>
   desktopBoxShow: (visible: boolean) => Promise<Result<DesktopBoxState>>

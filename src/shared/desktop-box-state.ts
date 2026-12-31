@@ -16,8 +16,8 @@ export const BOX_MAX_PARTITIONS = 8
 export const BOX_TITLE_MAX_LENGTH = 30
 export const PARTITION_TITLE_MAX_LENGTH = 20
 export const BOX_ITEM_NAME_MAX_LENGTH = 60
-/** 磁盘结构版本：2 起条目是自包含记录；3 起图标统一归一化为 32×32 画布（28×28 内容区）。 */
-export const BOX_STATE_VERSION = 3
+/** 磁盘结构版本：2 起条目是自包含记录；3 起图标归一化；4 起支持 managed 托管条目。 */
+export const BOX_STATE_VERSION = 4
 
 export interface DesktopBoxBounds {
   x: number
@@ -41,6 +41,8 @@ export interface DesktopBoxEntry {
   targetKind?: 'url'
   /** 添加时快照的图标 data URL；null 表示未取到。 */
   icon: string | null
+  /** 普通文件/文件夹已移入整理目录下所属分区的子目录（target 是该子目录内路径，实物由应用管理）。 */
+  managed?: true
   /** 旧版仅存路径迁移来的条目为 false，主进程 init 时补解析目标与图标后落盘。 */
   resolved?: false
 }
@@ -256,6 +258,7 @@ function sanitizeEntry(
   }
   if (rawArgs) entry.targetArgs = rawArgs
   if (value.targetKind === 'url') entry.targetKind = 'url'
+  if (value.managed === true) entry.managed = true
   if (value.resolved === false) entry.resolved = false
   return entry
 }
